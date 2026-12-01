@@ -131,7 +131,7 @@ artifact에서 확인한다.
 - `devtools run check:skill-release`: 공식 검증, archive 구성·checksum·소스 일치·잘못된 fixture 거절.
 - `devtools run test:installed proxies`: Unix에서 실제 배포 archive를 설치해 HTTP·WebSocket·동적 port·daemon 재시작·reservation 검증.
 
-저장소는 pnpm 12.16.1과 `skills` 1.7.6을 정확히 고정한다. `pnpm install --frozen-lockfile` 후
+저장소는 pnpm 12.25.1과 `skills` 1.9.1을 정확히 고정한다. `pnpm install --frozen-lockfile` 후
 `devtools run check:skill-discovery`로 로컬 발견을 확인한다.
 `check:skill-discovery-public`은 공개 `jinyongp/devtools`를 확인하므로 현재 checkout 검증과 구분한다.
 CI의 uv는 공식 Skill 검증에만 사용하며 Python dependency manifest가 없어 setup-uv cache는 비활성화한다.
@@ -250,7 +250,7 @@ devtools run test:dashboard-browser
 Smoke는 dashboard 로그인, Values 화면의 변수 수정, URL navigation과 session 유지 상태의 reload,
 CLI에서 확인한 최종 값을 한 흐름으로 검증한다. Release의 Linux CI에서는 Chromium의 OS 의존성도
 함께 설치하며 이 smoke가 통과한 뒤 설치된 release 시나리오를 실행한다. Playwright는
-`@playwright/test` 1.64.1으로 정확히 고정하며 proxy 검증용 Docker 이미지도 같은 버전을 사용한다.
+`@playwright/test` 1.65.1로 정확히 고정하며 proxy 검증용 Docker 이미지도 같은 버전을 사용한다.
 
 ## Agent Skill 검증
 

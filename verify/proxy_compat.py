@@ -41,7 +41,7 @@ CASES = {
     "ws": (None, [], None),
     "socketio": (None, [], None),
 }
-IMAGE = "devtools-proxy-browser:1.64.1"
+IMAGE = "devtools-proxy-browser:1.65.1"
 
 
 def redact(value, secrets=()):

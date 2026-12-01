@@ -29,7 +29,7 @@ func TestProbeUsesPreparedContext(t *testing.T) {
 		t.Fatal(r)
 	}
 	p.Exec = []string{"/missing/probe"}
-	if r = runProbe(context.Background(), p, dir, nil); r.Reason != "probe_execution_failed" {
+	if r = runProbe(context.Background(), p, dir, nil); r.Reason != "probe_execution_failed" || r.FailureCode != "executable_not_found" || r.ExitCode != nil {
 		t.Fatal(r)
 	}
 }

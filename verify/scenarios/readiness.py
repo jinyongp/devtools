@@ -40,8 +40,15 @@ exec=["python3","-c","import time;time.sleep(60)"]
 [commands.slow.ready]
 exec=["python3","-c","import time;time.sleep(60)"]
 timeout="100ms"
+[commands.removed-probe]
+exec=["python3","-c","import time;time.sleep(60)"]
+[commands.removed-probe.ready]
+exec=["./probe-executable"]
 '''
 (root/'devtools.toml').write_text(config)
+probe_executable = root/'probe-executable'
+probe_executable.write_text('#!/bin/sh\nexit 0\n')
+probe_executable.chmod(0o700)
 (root/'server.py').write_text('''import http.server,os,socketserver
 class Handler(http.server.BaseHTTPRequestHandler):
  def do_GET(self):
@@ -117,6 +124,20 @@ try:
     out,err=waiter.communicate(timeout=5)
     assert waiter.returncode==130 and canary not in out+err,(out,err)
     assert api('process','status',slow['id'])['item']['state']=='running'
+    removed=mutate('start','removed-probe');live.append(removed['id'])
+    assert api('process','check',removed['id'])['readiness']['ready']
+    probe_executable.unlink()
+    failed=api('process','check',removed['id'])['readiness']
+    assert failed['reason']=='probe_execution_failed' and failed['failure_code']=='executable_not_found' and failed['exit_code'] is None, failed
+    timed_out=api('process','wait',removed['id'],'--timeout','700ms',expected=3)
+    last=timed_out['details']['facts']['last_readiness']
+    assert timed_out['code']=='readiness_timeout' and last['checked_at']>=failed['checked_at'], timed_out
+    assert last['reason']==failed['reason'] and last['failure_code']==failed['failure_code'] and last['exit_code'] is None, last
+    text_result=subprocess.run(['devtools','--format','text','process','wait',removed['id'],'--timeout','700ms'],
+                               cwd=root,env=env,text=True,capture_output=True,timeout=10)
+    assert text_result.returncode==3 and not text_result.stdout and canary not in text_result.stderr, text_result
+    assert 'Last completed readiness check' in text_result.stderr and 'executable could not be found or run' in text_result.stderr, text_result.stderr
+    assert api('process','status',removed['id'])['item']['state']=='running'
     waiter=subprocess.Popen(['devtools','process','wait',slow['id'],'--timeout','10s'],cwd=root,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
     time.sleep(.05)
     mutate('stop',slow['id'])

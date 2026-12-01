@@ -44,7 +44,11 @@ async function processDetails(section,current,id,version,visible) {
     if(item.reason)text("p",item.reason.replaceAll("_"," ")+(item.exit_code==null?"":" · exit "+item.exit_code),section);
     if(item.control?.check){
       button(section,"Check readiness",async()=>{
-        try{const data=(await api("/api/actions",processRequest(current,{action:"check",id}))).data;if(generation===version)text("p",(data.readiness.ready?"Ready":"Not ready")+" · "+data.readiness.reason,section);}
+        try{
+          const {readiness}=(await api("/api/actions",processRequest(current,{action:"check",id}))).data;
+          const reason=(readiness.failure_code||readiness.reason).replaceAll("_"," ");
+          if(generation===version)text("p",(readiness.ready?"Ready":"Not ready")+" · "+reason,section);
+        }
         catch(e){if(generation===version)notice(e.message);}
       });
     }

@@ -284,6 +284,9 @@ required_checks/passed/failed/unknown_checks는 전역 및 모든 명령 row의 
 
 1. 잘못된 호출·설정·미등록 명령: 해당 invalid_argument/invalid_config/command_not_found.
 2. 확정한 실행 환경에서 argv[0] 미발견: executable_not_found/127.
+   Unix에서 실행 파일과 작업 디렉터리가 있는데 OS가 경로 누락을 보고하면
+   `executable_dependency_missing` 원인을 반환한다. 스크립트 인터프리터나
+   런타임 로더를 확인한다.
 3. 그 밖의 필수 fail/unknown: requirements_failed/3.
 4. 준비 통과 뒤 실제 spawn/스트림/child 종료: 기존 실행 계약과 typed OS 원인.
 

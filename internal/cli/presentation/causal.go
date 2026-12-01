@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jinyongp/devtools/internal/cliui"
+	"github.com/jinyongp/devtools/internal/protocol"
 )
 
 func causalErrorView(e map[string]any) (cliui.Document, bool) {
@@ -21,7 +22,8 @@ func causalErrorView(e map[string]any) (cliui.Document, bool) {
 	if e["code"] == "config_format_required" && report != nil {
 		return cliui.NewDocument(append([]cliui.Block{errorLine(text(e["message"]))}, formattingReviewBlocks(report)...)...), true
 	}
-	if len(causes) == 0 && facts["owner"] == nil && facts["related_items"] == nil && report == nil && details["reason"] != "output_exists" {
+	lastReadiness, _ := facts["last_readiness"].(map[string]any)
+	if len(causes) == 0 && facts["owner"] == nil && facts["related_items"] == nil && lastReadiness == nil && report == nil && details["reason"] != "output_exists" {
 		return cliui.Document{}, false
 	}
 	target, _ := details["target"].(map[string]any)
@@ -76,6 +78,9 @@ func causalErrorView(e map[string]any) (cliui.Document, bool) {
 		}
 	}
 	blocks = append(blocks, resourceFacts(facts, text(e["message"]))...)
+	if lastReadiness != nil {
+		blocks = append(blocks, cliui.Section(cliui.Literal("Last completed readiness check"), readinessBlocks(lastReadiness)...))
+	}
 	if details["reason"] == "output_exists" {
 		if target["kind"] == "file" {
 			blocks = append(blocks, cliui.Fields(cliui.Field{Label: cliui.Literal("Output"), Value: display(target["name"])}))
@@ -445,21 +450,42 @@ func diagnosisPurposeView(d Definition, data map[string]any) cliui.Document {
 		}
 	}
 	if readiness, ok := data["readiness"].(map[string]any); ok {
-		if readiness["reason"] == "not_configured" {
-			blocks = append(blocks, cliui.Paragraph(cliui.Literal("No readiness check is configured.")))
-		} else if readiness["ready"] == false {
-			message := map[string]string{"probe_timeout": "The readiness check timed out.", "probe_execution_failed": "The readiness check could not start.", "probe_failed": "The readiness check failed."}[text(readiness["reason"])]
-			if message == "" {
-				message = "The configured readiness condition has not been satisfied."
-			}
-			blocks = append(blocks, cliui.Paragraph(cliui.Words(message)))
-			if code, exists := readiness["exit_code"]; exists && code != nil && fmt.Sprint(code) != "0" {
-				blocks = append(blocks, cliui.Paragraph(cliui.Literal("Readiness check exit code: "+fmt.Sprint(code))))
-			}
-		}
+		blocks = append(blocks, readinessBlocks(readiness)...)
 	}
 	blocks = append(blocks, inventoryNotes(data)...)
 	return cliui.NewDocument(blocks...)
+}
+
+func readinessBlocks(readiness map[string]any) []cliui.Block {
+	if readiness["ready"] == true {
+		return nil
+	}
+	message := "The configured readiness condition has not been satisfied."
+	switch text(readiness["reason"]) {
+	case "not_configured":
+		message = "No readiness check is configured."
+	case "probe_timeout":
+		message = "The readiness check timed out."
+	case "probe_failed":
+		message = "The readiness check failed."
+	case "probe_execution_failed":
+		message = "The readiness check could not start."
+		switch text(readiness["failure_code"]) {
+		case "executable_not_found":
+			message = "The readiness check executable could not be found or run."
+		case protocol.ExecutableDependencyMissing:
+			message = "Check that the readiness executable's script interpreter or runtime loader is installed."
+		case "invalid_argument":
+			message = "The readiness executable or its arguments are invalid for this launcher."
+		case "unsupported_platform":
+			message = "This platform cannot manage the readiness executable. Use the native environment for the executable."
+		}
+	}
+	blocks := []cliui.Block{cliui.Paragraph(cliui.Words(message))}
+	if code := readiness["exit_code"]; code != nil && fmt.Sprint(code) != "0" {
+		blocks = append(blocks, cliui.Paragraph(cliui.Literal("Readiness check exit code: "+fmt.Sprint(code))))
+	}
+	return blocks
 }
 
 func doctorReportBlocks(data map[string]any, heading bool) []cliui.Block {

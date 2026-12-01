@@ -12,10 +12,11 @@ import (
 )
 
 type Readiness struct {
-	Ready     bool      `json:"ready"`
-	CheckedAt time.Time `json:"checked_at"`
-	Reason    string    `json:"reason"`
-	ExitCode  *int      `json:"exit_code"`
+	Ready       bool      `json:"ready"`
+	CheckedAt   time.Time `json:"checked_at"`
+	Reason      string    `json:"reason"`
+	ExitCode    *int      `json:"exit_code"`
+	FailureCode string    `json:"failure_code,omitempty"`
 }
 
 func runProbe(ctx context.Context, p project.ReadyProbe, dir string, env []string) Readiness {
@@ -24,14 +25,12 @@ func runProbe(ctx context.Context, p project.ReadyProbe, dir string, env []strin
 	if ctx.Err() != nil {
 		return Readiness{CheckedAt: time.Now().UTC(), Reason: "probe_timeout"}
 	}
-	if err := process.ValidateManaged(p.Exec, dir, env); err != nil {
-		reason := "probe_execution_failed"
-		if ctx.Err() != nil {
-			reason = "probe_timeout"
-		}
-		return Readiness{CheckedAt: time.Now().UTC(), Reason: reason}
+	env = process.CompleteEnvironment(env)
+	path, err := process.ResolveInvocation(p.Exec, dir, env, true)
+	code := 0
+	if err == nil {
+		code, err = process.Execute(process.WithExecutablePath(ctx, path), p.Exec, dir, env, nil, io.Discard, io.Discard)
 	}
-	code, err := process.Execute(ctx, p.Exec, dir, env, nil, io.Discard, io.Discard)
 	r := Readiness{CheckedAt: time.Now().UTC(), Reason: "probe_failed"}
 	if ctx.Err() != nil {
 		r.Reason = "probe_timeout"
@@ -39,6 +38,7 @@ func runProbe(ctx context.Context, p project.ReadyProbe, dir string, env []strin
 	}
 	if err != nil {
 		r.Reason = "probe_execution_failed"
+		r.FailureCode = protocol.ReadinessFailureCode(err)
 		return r
 	}
 	r.ExitCode = &code
@@ -84,18 +84,18 @@ func (s Store) Wait(ctx context.Context, id string, timeout time.Duration) (Reco
 	wait, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var last Record
-	for {
+	for wait.Err() == nil {
 		r, err := s.Check(wait, id)
-		last = r
-		if ctx.Err() != nil {
-			return last, protocol.NewError("canceled", "Readiness wait canceled.", 130, nil)
-		}
 		if wait.Err() != nil {
-			return last, protocol.NewError("readiness_timeout", "Process readiness wait timed out.", 3, map[string]any{"id": id})
+			if last.ID == "" {
+				last = r
+			}
+			break
 		}
 		if err != nil {
-			return last, err
+			return r, err
 		}
+		last = r
 		if r.Readiness.Ready {
 			return r, nil
 		}
@@ -106,4 +106,12 @@ func (s Store) Wait(ctx context.Context, id string, timeout time.Duration) (Reco
 		case <-timer.C:
 		}
 	}
+	if ctx.Err() != nil {
+		return last, protocol.NewError("canceled", "Readiness wait canceled.", 130, nil)
+	}
+	details := map[string]any{"id": id}
+	if last.Readiness != nil {
+		details["facts"] = map[string]any{"last_readiness": last.Readiness}
+	}
+	return last, protocol.NewError("readiness_timeout", "Process readiness wait timed out.", 3, details)
 }

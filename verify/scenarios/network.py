@@ -194,6 +194,14 @@ try:
     error = api("proxy", "run", "invalid-launch", "--global", "--", str(home / "missing-launcher"),
                 error="executable_not_found", cwd=home)
     assert error["details"]["effects"] == "none" and registry.read_bytes() == before, error
+    no_interpreter = home / "unlaunchable-script"
+    no_interpreter.write_text("#!/devtools-fixture-absent-interpreter\nexit 0\n")
+    no_interpreter.chmod(0o700)
+    for effects in ("partial", "none"):
+        error = api("proxy", "run", "invalid-launch", "--global", "--", str(no_interpreter),
+                    error="executable_not_found", cwd=home)
+        assert error["details"]["reason"] == "executable_dependency_missing", error
+        assert "interpreter or runtime loader" in error["message"] and error["details"]["effects"] == effects, error
     mutate("proxy", "rm", "invalid-launch", "--global", cwd=home)
 
     # Already busy external backend is referenced without taking its process claim.

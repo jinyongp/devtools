@@ -1,9 +1,7 @@
 package presentation
 
 import (
-	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/jinyongp/devtools/internal/cliui"
 )
@@ -221,16 +219,7 @@ func operationView(definition Definition, data map[string]any) (cliui.Document, 
 			}
 		} else if definition.Family == "diagnostic" && key == "readiness" {
 			if readiness, ok := value.(map[string]any); ok {
-				reason, _ := readiness["reason"].(string)
-				message := map[string]string{"probe_timeout": "The readiness check timed out.", "probe_execution_failed": "The readiness check could not start.", "probe_failed": "The readiness check failed.", "not_configured": "No readiness check is configured."}[reason]
-				if message != "" {
-					blocks = append(blocks, cliui.Paragraph(cliui.Words(message)))
-				} else if readiness["ready"] != true && reason != "" {
-					blocks = append(blocks, cliui.Paragraph(cliui.Words(strings.ReplaceAll(reason, "_", " "))))
-				}
-				if code, ok := readiness["exit_code"].(json.Number); ok && code != "0" {
-					blocks = append(blocks, cliui.Paragraph(cliui.Words("Readiness check exit code: "+string(code))))
-				}
+				blocks = append(blocks, readinessBlocks(readiness)...)
 			}
 		} else if definition.Family == "task" && key == "documents" {
 			blocks = append(blocks, documentBodies(value)...)

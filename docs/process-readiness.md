@@ -115,6 +115,8 @@ restart로 생성한 새 실행은 최신 설정과 값을 사용한다.
 `reason`은 `probe_passed`, `probe_failed`, `probe_timeout`,
 `probe_execution_failed`, `process_stopped` 중 하나다.
 종료 코드가 확인되지 않은 검사는 `exit_code: null`이다.
+`probe_execution_failed`이면 `failure_code`에서 실행 파일 누락, 인터프리터나
+런타임 로더 누락 가능성, 인수 오류 등 실행 실패 원인을 확인할 수 있다.
 결과는 응답 시점의 관측값이며 다음 `check` 또는 `wait` 호출에서 새로 검사한다.
 `ready_configured`만 실행 메타데이터에 보관한다.
 
@@ -123,7 +125,7 @@ restart로 생성한 새 실행은 최신 설정과 값을 사용한다.
 | `readiness_not_configured` | 준비 검사 선언을 추가하고 restart로 새 실행을 만든다. |
 | `process_not_running` | status로 종료 원인을 확인하고 필요한 실행을 새로 시작한다. |
 | `readiness_unavailable` | supervisor 통신 또는 검사 기능 확인 실패. status와 실행 파일 업데이트 여부를 확인한다. |
-| `readiness_timeout` | 전체 대기 시간 사용. 서버와 준비 조건을 점검한 뒤 다시 대기한다. |
+| `readiness_timeout` | 전체 대기 시간 사용. 완료된 검사가 있으면 `error.details.facts.last_readiness`에 마지막 결과를 반환한다. |
 
 이 오류들의 종료 코드는 3이다. 잘못된 대기 시간은 `invalid_argument`와 종료 코드 2,
 호출 취소는 `canceled`와 종료 코드 130으로 처리한다.
@@ -136,7 +138,7 @@ restart로 생성한 새 실행은 최신 설정과 값을 사용한다.
 같은 실행의 검사는 한 번에 하나씩 수행한다. status·stop은 검사와 별도로 처리하며,
 대상 종료와 호출 취소는 진행 중 검사에도 전달한다.
 환경변수는 supervisor 메모리에서 전달한다. 검사 stdout·stderr는 버리고,
-조회 응답과 로그에는 준비 여부·시각·원인·종료 코드만 제공한다.
+조회 응답은 준비 여부, 시각, 원인, 종료 코드와 정해진 실행 실패 코드만 제공한다.
 준비 검사는 상태 확인 용도로 작성하고 반복 실행을 안전하게 처리해야 한다.
 
 Dashboard의 Processes 화면에서 `Check readiness`로 동일 검사를 수행한다.

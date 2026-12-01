@@ -28,7 +28,9 @@ func Public(e *Error, operation string) *Error {
 	}
 	if e.Code == "command_not_found" && e.ExitCode == 127 {
 		copy.Code = "executable_not_found"
-		reason = "not_found"
+		if reason != ExecutableDependencyMissing {
+			reason = "not_found"
+		}
 	}
 	target := map[string]any{"kind": "command", "name": operation}
 	if value := diagnosticObject(old["target"]); value != nil {
@@ -66,6 +68,9 @@ func Public(e *Error, operation string) *Error {
 		}
 		projectCorrectionFacts(facts, value)
 		projectHostsFacts(facts, diagnosticObject(value["hosts"]))
+		if e.Code == "readiness_timeout" {
+			projectReadinessFacts(facts, diagnosticObject(value["last_readiness"]))
+		}
 	}
 	// Process failures expose outcome metadata, never the complete private record.
 	if value, ok := old["facts"].(map[string]any); ok {

@@ -62,6 +62,11 @@ func ExecuteOwned(ctx context.Context, args []string, dir string, env []string, 
 			_ = tty.restoreAfterStartFailure()
 		}
 		if errors.Is(err, os.ErrNotExist) {
+			executable, fileErr := os.Stat(path)
+			directory, dirErr := os.Stat(absolute)
+			if fileErr == nil && IsExecutable(executable) && dirErr == nil && directory.IsDir() {
+				return 0, protocol.NewError("command_not_found", "The operating system could not start the selected file. Check that its script interpreter or runtime loader is installed.", 127, map[string]any{"reason": protocol.ExecutableDependencyMissing, "phase": "spawn"})
+			}
 			return 0, protocol.NewError("command_not_found", "Executable or execution directory was not found.", 127, nil)
 		}
 		return 0, protocol.NewError("execution_failed", "Cannot start the requested command.", 126, nil)

@@ -15,10 +15,11 @@ import (
 
 func readinessSchema() map[string]any {
 	return object(map[string]any{
-		"ready":      map[string]any{"type": "boolean"},
-		"checked_at": stringSchema(),
-		"reason":     stringSchema(),
-		"exit_code":  map[string]any{"type": []string{"integer", "null"}},
+		"ready":        map[string]any{"type": "boolean"},
+		"checked_at":   stringSchema(),
+		"reason":       stringSchema(),
+		"exit_code":    map[string]any{"type": []string{"integer", "null"}},
+		"failure_code": stringSchema(),
 	}, "ready", "checked_at", "reason", "exit_code")
 }
 

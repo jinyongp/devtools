@@ -106,19 +106,13 @@ func profileDetailSchema() map[string]any {
 		"alias":       map[string]any{"type": []string{"string", "null"}},
 		"directory":   stringSchema(),
 	}, "instance_id", "alias", "directory")
-	readiness := object(map[string]any{
-		"ready":      map[string]any{"type": "boolean"},
-		"checked_at": stringSchema(),
-		"reason":     stringSchema(),
-		"exit_code":  map[string]any{"type": []string{"integer", "null"}},
-	}, "ready", "checked_at", "reason", "exit_code")
 	process := object(map[string]any{
 		"execution_id":     stringSchema(),
 		"command":          stringSchema(),
 		"env":              stringSchema(),
 		"state":            stringSchema(),
 		"ready_configured": map[string]any{"type": "boolean"},
-		"readiness":        readiness,
+		"readiness":        readinessSchema(),
 	}, "execution_id", "command", "env", "state", "ready_configured")
 	fields := profileSummarySchema()["properties"].(map[string]any)
 	fields["envs"] = map[string]any{"type": "array", "items": stringSchema()}

@@ -52,7 +52,7 @@ func TestWindowsReadinessUsesPreparedContext(t *testing.T) {
 		t.Fatal(result)
 	}
 	probe.Exec = []string{filepath.Join(dir, "missing.exe")}
-	if result = runProbe(context.Background(), probe, dir, nil); result.Reason != "probe_execution_failed" {
+	if result = runProbe(context.Background(), probe, dir, nil); result.Reason != "probe_execution_failed" || result.FailureCode != "executable_not_found" || result.ExitCode != nil {
 		t.Fatal(result)
 	}
 }

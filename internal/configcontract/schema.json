@@ -1741,6 +1741,18 @@
       "type":"object","properties":{"status":{"enum":["partial","unavailable"]},"reason":{"type":"string"},"missing":{"type":"array","items":{"type":"string"}}},
       "required":["status","reason","missing"],"additionalProperties":false
     },
+    "ReadinessObservation": {
+      "type": "object",
+      "properties": {
+        "ready": {"type": "boolean"},
+        "checked_at": {"type": "string", "format": "date-time"},
+        "reason": {"enum": ["probe_passed", "probe_failed", "probe_timeout", "probe_execution_failed", "process_stopped"]},
+        "exit_code": {"type": ["integer", "null"]},
+        "failure_code": {"enum": ["executable_not_found", "executable_dependency_missing", "invalid_argument", "unsupported_platform", "execution_failed"]}
+      },
+      "required": ["ready", "checked_at", "reason", "exit_code"],
+      "additionalProperties": false
+    },
     "RelatedItem": {
       "type":"object",
       "properties":{"id":{"type":"string"},"kind":{"type":"string"},"state":{"type":"string"},"completion_status":{"type":"string"},"execution_status":{"type":"string"},"blockers":{"type":"array","items":{"type":"object","properties":{"code":{"type":"string"},"message":{"type":"string"},"target_id":{"type":["string","null"]}},"required":["code","message","target_id"],"additionalProperties":false}}},
@@ -1758,6 +1770,7 @@
         "owner": {"$ref":"#/$defs/OwnerObservation"},
         "listener": {"$ref":"#/$defs/ListenerObservation"},
         "observation": {"$ref":"#/$defs/Observation"},
+        "last_readiness": {"$ref":"#/$defs/ReadinessObservation"},
         "related_items": {"type":"array","items":{"$ref":"#/$defs/RelatedItem"}},
         "expected_kind": {"type":"string"},
         "actual_kind": {"type":"string"},

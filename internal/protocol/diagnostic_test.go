@@ -13,13 +13,25 @@ func TestPublicReadinessTimeoutKeepsOnlyTheSafeObservation(t *testing.T) {
 		"ready": false, "reason": "probe_execution_failed", "checked_at": "2026-12-01T00:00:00Z",
 		"failure_code": "executable_not_found", "exit_code": nil, "stdout": "private",
 	}
-	error := NewError("readiness_timeout", "Timed out.", 3, map[string]any{"facts": map[string]any{"last_readiness": observation}})
-	projected := Public(error, "process wait").Details["facts"].(map[string]any)["last_readiness"].(map[string]any)
+	condition := NewError("readiness_timeout", "Timed out.", 3, map[string]any{"facts": map[string]any{"last_readiness": observation}})
+	public := Public(condition, "process wait")
+	projected := public.Details["facts"].(map[string]any)["last_readiness"].(map[string]any)
 	if len(projected) != 5 || projected["reason"] != observation["reason"] || projected["failure_code"] != observation["failure_code"] {
 		t.Fatal(projected)
 	}
+	var response bytes.Buffer
+	if err := Failure(&response, public); err != nil {
+		t.Fatal(err)
+	}
+	value, issue := configcontract.Decode(response.Bytes())
+	if issue != nil {
+		t.Fatal(issue)
+	}
+	if issues := configcontract.Validate("Failure", value); len(issues) != 0 {
+		t.Fatalf("published failure schema rejected the readiness observation: %+v", issues[0])
+	}
 	observation["failure_code"] = "private"
-	projected = Public(error, "process wait").Details["facts"].(map[string]any)["last_readiness"].(map[string]any)
+	projected = Public(condition, "process wait").Details["facts"].(map[string]any)["last_readiness"].(map[string]any)
 	if len(projected) != 4 {
 		t.Fatal(projected)
 	}

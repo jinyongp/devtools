@@ -166,6 +166,7 @@ runtime 도메인 상태 규칙은 별도 판단하되 정적인 입력 제약�
 - 이름 없는 프로젝트는 전역/project 검사 결과와 commands=[]를 반환한다. 실행할 명령이 없다는 scope를 숨기지 않는다.
 
 foreground는 run, managed는 process/project의 준비 제약을 검사한다.
+실행 파일과 인수가 확정되면 플랫폼에서 해당 인수를 전달할 수 있는지 검사한다.
 managed에서만 readiness executable·launcher 제약을 필수 검사한다.
 ready.exec 자체를 실행하거나 앱의 실제 readiness를 증명하지 않는다.
 proxy 활성화·DNS/trust/provider 호출, port 배정·reserve, process 시작과 task storage 변경을 수행하지 않는다.

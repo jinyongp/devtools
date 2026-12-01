@@ -30,6 +30,13 @@ func ValidateManaged(args []string, dir string, env []string) *protocol.Error {
 	if err != nil {
 		return nil
 	}
+	return validateManagedExecutable(path)
+}
+
+func validateManagedExecutable(path string) *protocol.Error {
+	if !runningInWSL() {
+		return nil
+	}
 	path, resolveErr := filepath.EvalSymlinks(path)
 	if resolveErr != nil {
 		return nil

@@ -122,6 +122,7 @@ type preparationOptions struct {
 	preview                  bool
 	injectValues             bool
 	managedParentEnvironment *[]string
+	validateInvocation       func(Prepared) *protocol.Error
 }
 
 func prepareResolved(ctx context.Context, command Command, state *values.State, dependencies Dependencies, options preparationOptions) (Prepared, *protocol.Error) {
@@ -145,8 +146,8 @@ func prepareResolved(ctx context.Context, command Command, state *values.State, 
 	if err := validateInjectedKeyspace(command, out.Injected); err != nil {
 		return Prepared{}, err
 	}
-	if options.managedParentEnvironment != nil {
-		environment, err := managedEnvironment(command, state, *options.managedParentEnvironment, nil)
+	if options.managedParentEnvironment != nil && !hasBoundExecutable(command) {
+		environment, err := managedEnvironment(command, state, *options.managedParentEnvironment)
 		if err != nil {
 			return Prepared{}, err
 		}
@@ -155,6 +156,11 @@ func prepareResolved(ctx context.Context, command Command, state *values.State, 
 		}
 	}
 	if len(command.Bind)+len(command.Serve) == 0 {
+		if options.validateInvocation != nil {
+			if e := options.validateInvocation(out); e != nil {
+				return out, e
+			}
+		}
 		return out, nil
 	}
 	if command.Network != nil {
@@ -177,32 +183,36 @@ func prepareResolved(ctx context.Context, command Command, state *values.State, 
 	if options.parentEnvironment != nil {
 		parent = *options.parentEnvironment
 	}
-	prepared, release, err := dependencies.Ports.PrepareForLauncher(ctx, command.Project, command.projectCommand(), command.Env, state, dependencies.PortDefaults, options.preview, parent, dependencies.DeferServing)
+	prepareBindings := func(bound ports.Prepared) *protocol.Error {
+		if command.Network != nil {
+			for key, value := range command.Network.Bindings {
+				if bound.Bind[key] != value {
+					return protocol.NewError("network_snapshot_changed", "The prepared network binding changed before launch.", 3, nil)
+				}
+			}
+		}
+		out.Args = append(append([]string{}, bound.Args...), command.ExtraArgs...)
+		for key, value := range bound.Bind {
+			out.Injected[key] = value
+		}
+		out.SearchOverrides = bindingSearchEnvironment(bound.Bind)
+		if path, ok := process.EnvironmentValue(bound.Bind, "PATH"); ok {
+			out.PathOverride = &path
+		}
+		if command.Network != nil && command.Network.IsolatedRoot != "" {
+			out.Injected["DEVTOOLS_ISOLATED_ROOT"] = command.Network.IsolatedRoot
+		}
+		if options.validateInvocation != nil {
+			return options.validateInvocation(out)
+		}
+		return nil
+	}
+	prepared, release, err := dependencies.Ports.PrepareForLauncher(ctx, command.Project, command.projectCommand(), command.Env, state, dependencies.PortDefaults, options.preview, parent, dependencies.DeferServing, prepareBindings)
 	if err != nil {
-		return Prepared{}, err
+		return out, err
 	}
 	out.Release = release
 	out.Assignments = prepared.Assignments
-	out.Args = append(append([]string{}, prepared.Args...), command.ExtraArgs...)
-	for key, value := range prepared.Bind {
-		out.Injected[key] = value
-	}
-	out.SearchOverrides = bindingSearchEnvironment(prepared.Bind)
-	if command.Network != nil {
-		for key, value := range command.Network.Bindings {
-			if prepared.Bind[key] != value {
-				release()
-				return Prepared{}, protocol.NewError("network_snapshot_changed", "The prepared network binding changed before launch.", 3, nil)
-			}
-		}
-		if root := command.Network.IsolatedRoot; root != "" {
-			out.Injected["DEVTOOLS_ISOLATED_ROOT"] = root
-		}
-	}
-	if path, ok := process.EnvironmentValue(prepared.Bind, "PATH"); ok {
-		path := path
-		out.PathOverride = &path
-	}
 	return out, nil
 }
 
@@ -416,14 +426,6 @@ func Validate(ctx context.Context, command Command, dependencies Dependencies, p
 		}
 		pathOverride = nil
 	}
-	if executable != "" {
-		environment, err := managedEnvironment(command, state, parentEnvironment, pathOverride)
-		if err != nil {
-			return err
-		}
-		_ = environment
-	}
-
 	checks := doctor.CheckRequirements(ctx, doctor.Input{
 		Command:          command.Name,
 		Args:             args,
@@ -434,6 +436,7 @@ func Validate(ctx context.Context, command Command, dependencies Dependencies, p
 		State:            state,
 		Inject:           command.Inject,
 		CheckInjection:   true,
+		CheckInvocation:  executable != "" && len(pendingBindings) == 0,
 		Executable:       executable,
 		ExecutableOffset: command.Invocation.ExecutableOffset,
 		Environment:      parentEnvironment,
@@ -463,11 +466,12 @@ func Preflight(ctx context.Context, command Command, dependencies Dependencies, 
 		}
 	}()
 	defer prepared.Release()
-	environment, environmentErr := managedEnvironment(command, prepared.State, parentEnvironment, prepared.PathOverride)
+	environment, environmentErr := managedEnvironment(command, prepared.State, parentEnvironment)
 	if environmentErr != nil {
 		return environmentErr
 	}
-	if err := checkManagedArguments(command, prepared.Args, environment); err != nil {
+	environment = process.Environment(environment, prepared.Injected)
+	if _, err := prepared.ResolveInvocation(environment, true); err != nil {
 		checks := prepared.Checks(ctx, parentEnvironment, true)
 		if failure := doctor.FailureFor(checks, command.Diagnostic("managed")); failure != nil {
 			return failure
@@ -497,6 +501,23 @@ func bindingSearchEnvironment(bindings map[string]string) map[string]string {
 		}
 	}
 	return selected
+}
+
+// ResolveInvocation validates the final command and, for managed execution,
+// the readiness launcher. It accepts the effective child environment.
+func (p Prepared) ResolveInvocation(environment []string, managed bool) (string, *protocol.Error) {
+	environment = process.CompleteEnvironment(environment)
+	path, err := process.ResolveInvocation(p.Args, p.Command.Directory, environment, managed)
+	if err != nil {
+		return "", err
+	}
+	if managed && p.Command.Ready != nil {
+		if _, e := process.ResolveInvocation(p.Command.Ready.Exec, p.Command.Directory, environment, true); e != nil {
+			e.Message = "Cannot launch the readiness check. " + e.Message
+			return "", e
+		}
+	}
+	return path, nil
 }
 
 // Environment overlays injected profile and binding values on the caller's
@@ -554,7 +575,7 @@ func ChecksPassed(checks []doctor.Check) bool {
 
 // Managed preflight checks run before port probes and repeat after binding
 // expansion. Only the selected execution environment determines PATH.
-func managedEnvironment(command Command, state *values.State, parent []string, pathOverride *string) ([]string, *protocol.Error) {
+func managedEnvironment(command Command, state *values.State, parent []string) ([]string, *protocol.Error) {
 	environment := parent
 	if command.Inject && state != nil {
 		injected, err := state.Environment(command.Env)
@@ -563,10 +584,16 @@ func managedEnvironment(command Command, state *values.State, parent []string, p
 		}
 		environment = process.Environment(environment, injected)
 	}
-	if pathOverride != nil {
-		environment = process.Environment(environment, map[string]string{"PATH": *pathOverride})
-	}
 	return environment, nil
+}
+
+func hasBoundExecutable(command Command) bool {
+	for key := range command.Bind {
+		if strings.EqualFold(key, "PATH") || strings.EqualFold(key, "PATHEXT") {
+			return true
+		}
+	}
+	return len(command.Bind) > 0 && len(command.Exec) > 0 && strings.Contains(command.Exec[0], "${")
 }
 func checkManagedArguments(command Command, args, environment []string) *protocol.Error {
 	if err := process.ValidateManaged(args, command.Directory, environment); err != nil {

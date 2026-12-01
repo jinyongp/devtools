@@ -71,24 +71,24 @@ func State(checks []Check) string {
 }
 
 type Input struct {
-	Prerequisites                          map[string]values.Prerequisite
-	Command                                string
-	Args                                   []string
-	Profile, Directory, Env                string
-	Requirements                           project.Requirements
-	State                                  *values.State
-	Inject, CheckInjection                 bool
-	Executable                             string
-	ExecutableOffset                       *int
-	Environment                            []string
-	PathOverride                           *string
-	SearchOverrides                        map[string]string
-	Public                                 map[string]string
-	Registration                           map[string]values.Kind
-	RegistrationKnown                      bool
-	EnvironmentUnknown, SearchOrigin, Mode string
-	ReadyExec                              []string
-	Source                                 func([]string) configcontract.Source
+	Prerequisites                           map[string]values.Prerequisite
+	Command                                 string
+	Args                                    []string
+	Profile, Directory, Env                 string
+	Requirements                            project.Requirements
+	State                                   *values.State
+	Inject, CheckInjection, CheckInvocation bool
+	Executable                              string
+	ExecutableOffset                        *int
+	Environment                             []string
+	PathOverride                            *string
+	SearchOverrides                         map[string]string
+	Public                                  map[string]string
+	Registration                            map[string]values.Kind
+	RegistrationKnown                       bool
+	EnvironmentUnknown, SearchOrigin, Mode  string
+	ReadyExec                               []string
+	Source                                  func([]string) configcontract.Source
 }
 
 func CheckRequirements(ctx context.Context, in Input) []Check {
@@ -205,6 +205,7 @@ func CheckRequirements(ctx context.Context, in Input) []Check {
 			facts["expected_version"] = t.Version
 		}
 		var identity os.FileInfo
+		var launchError *protocol.Error
 		independent := t.Version == "" && !strings.Contains(t.Executable, "${") && strings.ContainsAny(t.Executable, `/\`) && (runtime.GOOS != "windows" || filepath.Ext(t.Executable) != "")
 		if ctx.Err() != nil {
 			status, reason, message = "unknown", "deadline_exceeded", "The diagnosis deadline ended before this check."
@@ -270,6 +271,29 @@ func CheckRequirements(ctx context.Context, in Input) []Check {
 				}
 				message = "Executable " + t.Executable + " " + explanation + "."
 			}
+			if in.CheckInvocation && status == "pass" {
+				var argv []string
+				switch id {
+				case "command_executable":
+					argv = in.Args
+				case "readiness_executable":
+					argv = in.ReadyExec
+				}
+				if len(argv) > 0 {
+					launchError = process.ValidateExecInput(argv, parent)
+					if launchError == nil {
+						launchError = process.ValidateResolvedInvocation(path, argv[1:])
+					}
+					if launchError != nil {
+						status, reason, message = "fail", launchError.Code, launchError.Message
+						if field, ok := launchError.Details["facts"].(map[string]any); ok {
+							for key, value := range field {
+								facts[key] = value
+							}
+						}
+					}
+				}
+			}
 		}
 		i := add(id, status, reason, message)
 		checks[i].Target = map[string]any{"kind": "tool", "name": name, "profile": in.Profile, "env": in.Env}
@@ -279,7 +303,11 @@ func CheckRequirements(ctx context.Context, in Input) []Check {
 			lookups = append(lookups, lookedUp{info: identity, args: string(args), version: t.Version, check: i})
 		}
 		if status != "pass" {
-			checks[i].Remedies = []protocol.Remedy{toolRemedy(reason)}
+			if launchError != nil {
+				checks[i].Remedies = []protocol.Remedy{Remedy("Correct the selected executable or its arguments in devtools.toml.", nil)}
+			} else {
+				checks[i].Remedies = []protocol.Remedy{toolRemedy(reason)}
+			}
 			if reason == "version_mismatch" {
 				checks[i].Remedies[0].Message = fmt.Sprintf("Use %s %s in the selected execution environment, then retry the original command.", t.Executable, t.Version)
 			}

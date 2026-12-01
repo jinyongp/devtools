@@ -16,6 +16,10 @@ func ValidateManaged(args []string, dir string, env []string) *protocol.Error {
 	if err != nil {
 		return nil
 	} // ordinary diagnostics own missing tools
+	return validateManagedExecutable(path)
+}
+
+func validateManagedExecutable(path string) *protocol.Error {
 	if strings.EqualFold(strings.TrimRight(filepath.Base(path), " ."), "wsl.exe") {
 		return protocol.NewError("unsupported_platform", "Manage WSL commands with the Linux devtools inside that WSL distribution; a native Windows supervisor cannot own the cross-OS process tree.", 3, nil)
 	}

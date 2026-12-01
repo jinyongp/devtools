@@ -25,12 +25,12 @@ func (s Store) Prepare(ctx context.Context, p project.Context, c project.Command
 }
 
 func (s Store) PrepareWithEnvironment(ctx context.Context, p project.Context, c project.Command, env string, valuesState *values.State, defaults []int, preview bool, parent []string) (Prepared, func(), *protocol.Error) {
-	return s.PrepareForLauncher(ctx, p, c, env, valuesState, defaults, preview, parent, false)
+	return s.PrepareForLauncher(ctx, p, c, env, valuesState, defaults, preview, parent, false, nil)
 }
 
 // PrepareForLauncher freezes assignments/bindings before an old server stops.
 // Deferred serving claims are acquired against these exact assignments later.
-func (s Store) PrepareForLauncher(ctx context.Context, p project.Context, c project.Command, env string, valuesState *values.State, defaults []int, preview bool, parent []string, deferServing bool) (Prepared, func(), *protocol.Error) {
+func (s Store) PrepareForLauncher(ctx context.Context, p project.Context, c project.Command, env string, valuesState *values.State, defaults []int, preview bool, parent []string, deferServing bool, validate func(Prepared) *protocol.Error) (Prepared, func(), *protocol.Error) {
 	result := Prepared{}
 	var resolveErr *protocol.Error
 	p, resolveErr = p.ResolvePorts(parent, c.Serve)
@@ -103,6 +103,11 @@ func (s Store) PrepareForLauncher(ctx context.Context, p project.Context, c proj
 				return false, e
 			}
 			result.Args[n] = expanded
+		}
+		if validate != nil {
+			if e := validate(result); e != nil {
+				return false, e
+			}
 		}
 		if !preview && !deferServing && len(names) > 0 {
 			var e *protocol.Error

@@ -237,21 +237,36 @@ func Materialize(ctx context.Context, snapshot *AuthenticatedSnapshot, dependenc
 	defer cancel()
 	plan := snapshot.plan
 	state := snapshot.values.StateCopy()
-	prepared, e := prepareResolved(ctx, cloneCommand(plan.command), state, dependencies, preparationOptions{injectValues: true, parentEnvironment: &plan.parent})
+	var pathBefore string
+	var invocationError *protocol.Error
+	validate := func(p Prepared) *protocol.Error {
+		if dependencies.IsolatedRoot != "" {
+			p.Injected["DEVTOOLS_ISOLATED_ROOT"] = dependencies.IsolatedRoot
+		}
+		pathBefore, invocationError = p.ResolveInvocation(p.Environment(plan.parent), plan.mode == "managed")
+		return invocationError
+	}
+	prepared, e := prepareResolved(ctx, cloneCommand(plan.command), state, dependencies, preparationOptions{injectValues: true, parentEnvironment: &plan.parent, validateInvocation: validate})
 	if e != nil {
+		if invocationError != nil {
+			if invocationError.Code == "command_not_found" {
+				prepared.mode = plan.mode
+				checks := prepared.Checks(ctx, probeEnvironment(plan.parent, state, plan.command.Env), true)
+				if failure := doctor.FailureFor(checks, plan.command.Diagnostic(plan.mode)); failure != nil {
+					return Prepared{}, failure
+				}
+			}
+			return Prepared{}, invocationError
+		}
 		return Prepared{}, preparationFailure(ctx, plan.command, plan.parent, plan.mode, state, e)
 	}
 	prepared.mode = plan.mode
-	if dependencies.IsolatedRoot != "" {
-		prepared.Injected["DEVTOOLS_ISOLATED_ROOT"] = dependencies.IsolatedRoot
-	}
 	environment := process.CompleteEnvironment(process.Environment(plan.parent, prepared.Injected))
 	if e = process.ValidateExecInput(prepared.Args, environment); e != nil {
 		prepared.Release()
 		return Prepared{}, e
 	}
 	prepared.probeEnvironment = probeEnvironment(plan.parent, prepared.State, plan.command.Env)
-	pathBefore, _ := process.LookPath(prepared.Args[0], prepared.Command.Directory, environment)
 	stampBefore, stampErr := process.ExecutableStamp(pathBefore)
 	checks := prepared.Checks(ctx, prepared.probeEnvironment, true)
 	if failure := doctor.FailureFor(checks, plan.command.Diagnostic(plan.mode)); failure != nil {
@@ -269,7 +284,7 @@ func Materialize(ctx context.Context, snapshot *AuthenticatedSnapshot, dependenc
 		return Prepared{}, protocol.NewError("executable_not_found", "The executable changed after prerequisite validation; diagnose the command again.", 127, map[string]any{"reason": "executable_changed", "checks": checks})
 	}
 	stamp, err := process.ExecutableStamp(path)
-	if stampErr != nil || err != nil || stamp != stampBefore {
+	if stampErr != nil || err != nil || path != pathBefore || stamp != stampBefore {
 		prepared.Release()
 		return Prepared{}, protocol.NewError("input_changed", "The executable changed or could not be verified during prerequisite checks. Prepare this command again.", 3, map[string]any{"phase": "preflight", "reason": "executable_changed", "checks": checks, "retry": "after_refresh"})
 	}

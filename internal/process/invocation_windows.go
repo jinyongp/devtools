@@ -26,14 +26,10 @@ func prepareInvocation(ctx context.Context, args []string, dir string, env []str
 			return nil, protocol.NewError("invalid_argument", "Command arguments cannot contain NUL.", 2, nil)
 		}
 	}
-	canonical, err := location.ExistingDirectory(dir)
-	if err != nil {
-		if errors.Is(err, platformfs.ErrUnsafe) {
-			return nil, protocol.NewError("invalid_argument", "Windows execution requires a local NTFS directory.", 2, nil)
-		}
-		return nil, protocol.NewError("command_not_found", "Execution directory was not found.", 127, nil)
+	dir, condition := invocationDirectory(dir)
+	if condition != nil {
+		return nil, condition
 	}
-	dir = canonical
 	path := executablePath(ctx)
 	if path == "" {
 		var e *protocol.Error
@@ -63,6 +59,24 @@ func prepareInvocation(ctx context.Context, args []string, dir string, env []str
 	}
 	cmd.Dir, cmd.Env = dir, env
 	return cmd, nil
+}
+
+func invocationDirectory(dir string) (string, *protocol.Error) {
+	canonical, err := location.ExistingDirectory(dir)
+	if errors.Is(err, platformfs.ErrUnsafe) {
+		return "", protocol.NewError("invalid_argument", "Windows execution requires a local NTFS directory.", 2, nil)
+	}
+	if err != nil {
+		return "", protocol.NewError("command_not_found", "Execution directory was not found.", 127, nil)
+	}
+	return canonical, nil
+}
+
+// ValidateResolvedInvocation checks an already resolved executable and its
+// arguments, excluding argv[0].
+func ValidateResolvedInvocation(path string, args []string) *protocol.Error {
+	_, _, condition := windowsBatchInvocation(path, args)
+	return condition
 }
 
 func windowsBatchInvocation(path string, args []string) (string, string, *protocol.Error) {

@@ -279,7 +279,7 @@ func (a *App) passiveChecks(ctx context.Context, command execution.Command, dire
 			checks = append(checks, doctor.NewCheck("value_inputs", "pass", "authenticated", "Selected value metadata is authenticated without opening secret values."))
 		}
 	}
-	input := doctor.Input{Command: command.Name, Args: command.Arguments(), Profile: command.Project.Profile, Directory: command.Directory, Env: command.Env, Requirements: command.Requirements, Inject: command.Inject, CheckInjection: executable, Environment: os.Environ(), Public: public, Registration: registered, RegistrationKnown: known, EnvironmentUnknown: environmentUnknown, Mode: mode}
+	input := doctor.Input{Command: command.Name, Args: command.Arguments(), Profile: command.Project.Profile, Directory: command.Directory, Env: command.Env, Requirements: command.Requirements, Inject: command.Inject, CheckInjection: executable, CheckInvocation: executable, Environment: os.Environ(), Public: public, Registration: registered, RegistrationKnown: known, EnvironmentUnknown: environmentUnknown, Mode: mode}
 	input.Prerequisites = prerequisites
 	if command.Project.Document != nil {
 		input.Source = func(path []string) configcontract.Source {
@@ -295,6 +295,7 @@ func (a *App) passiveChecks(ctx context.Context, command execution.Command, dire
 	if len(command.Bind)+len(command.Serve) > 0 {
 		prepared, e := a.previewExecution(ctx, command, values.DiagnosticPublicState(command.Project.Profile, command.Env, public))
 		if e != nil {
+			input.CheckInvocation = false
 			status, message := "unknown", "Network/value bindings could not be resolved without execution."
 			switch e.Code {
 			case "port_run_active", "port_in_use", "port_not_found", "instance_not_found", "port_assignment_changed":

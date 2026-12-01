@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jinyongp/devtools/internal/profilekey"
 	"github.com/jinyongp/devtools/internal/protocol"
 )
 
@@ -172,6 +173,20 @@ func TestNonJSONOutputBoundaries(t *testing.T) {
 }
 
 func TestOutputModeCannotBypassJSON(t *testing.T) {
+	app := testApp(t)
+	profiles, _ := app.dataDirectory()
+	root := filepath.Dir(profiles)
+	registry, failure := profilekey.ReadRegistry(root)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	if _, failure := registry.Register("sample"); failure != nil {
+		t.Fatal(failure)
+	}
+	if failure := registry.Publish(root); failure != nil {
+		t.Fatal(failure)
+	}
+	commandCount := len(app.commands)
 	for _, tc := range []struct {
 		mode OutputMode
 		data any
@@ -181,7 +196,7 @@ func TestOutputModeCannotBypassJSON(t *testing.T) {
 		{OutputArtifact, "unexpected"},
 		{OutputPassthrough, map[string]any{}},
 	} {
-		app := New("test", "test")
+		app.commands = app.commands[:commandCount]
 		app.commands = append(app.commands, Command{Name: "fixture", OutputMode: tc.mode, Run: func(context.Context, IO, Request) (any, *protocol.Error) { return tc.data, nil }})
 		code, out, diagnostic := invoke(t, app, "", "fixture")
 		if code != 1 || out != "" || !strings.Contains(diagnostic, `"code":"internal_error"`) {

@@ -492,6 +492,10 @@ func (a *App) Run(ctx context.Context, args []string, streams IO) int {
 		return fail(err)
 	}
 	output.handlerReturned = true
+	if _, processOutput := data.(processResult); processOutput && selected.OutputMode != OutputPassthrough {
+		finishProgress()
+		return fail(protocol.NewError("internal_error", "Command output does not match its declared mode.", 1, nil))
+	}
 	if selected.OutputMode == OutputJSON && request.Options["cursor"] == "" && (selected.Collection == nil || selected.Collection.NativePage) {
 		data = a.displayProfileNames(selected.Name, data, false)
 	}
@@ -531,8 +535,7 @@ func (a *App) Run(ctx context.Context, args []string, streams IO) int {
 		}
 		return 0
 	}
-	_, processOutput := data.(processResult)
-	if selected.OutputMode != OutputJSON || processOutput {
+	if selected.OutputMode != OutputJSON {
 		return fail(protocol.NewError("internal_error", "Command output does not match its declared mode.", 1, nil))
 	}
 	return output.success(data)

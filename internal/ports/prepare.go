@@ -90,19 +90,9 @@ func (s Store) PrepareForLauncher(ctx context.Context, p project.Context, c proj
 			return false, e
 		}
 		result.Bind = bind
-		result.Args = make([]string, len(c.Exec))
-		for n, arg := range c.Exec {
-			expanded, e := project.Expand(arg, func(key string) (string, bool) {
-				if !strings.HasPrefix(key, "bind.") {
-					return "", false
-				}
-				v, ok := bind[strings.TrimPrefix(key, "bind.")]
-				return v, ok
-			})
-			if e != nil {
-				return false, e
-			}
-			result.Args[n] = expanded
+		result.Args, e = project.ExpandExec(c.Exec, bind)
+		if e != nil {
+			return false, e
 		}
 		if validate != nil {
 			if e := validate(result); e != nil {

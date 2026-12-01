@@ -38,7 +38,7 @@ type activationBatch struct {
 
 // ActivateProjectBatch prepares every DNS mapping and socket before atomically
 // activating the routes. Backend assignment is an earlier, independent commit.
-func (m Manager) ActivateProjectBatch(ctx context.Context, p project.Context, activations []network.Activation, hm hosts.Manager, id string, preserveDisabled ...bool) *protocol.Error {
+func (m Manager) ActivateProjectBatch(ctx context.Context, p project.Context, activations []network.Activation, hm hosts.Manager, id string, preserveDisabled ...bool) (bool, *protocol.Error) {
 	m.hostSystem = hm.System
 	guardDisabled := len(preserveDisabled) > 0 && preserveDisabled[0]
 	resources := []string{}
@@ -338,9 +338,14 @@ func (m Manager) ActivateProjectBatch(ctx context.Context, p project.Context, ac
 			}
 		}
 		for _, route := range batch.Routes {
-			if e := hm.ForRequest(id, "batch-cleanup", route.Activation.Route, route.Listener.ID).RemoveOtherOwners(ctx, route.Activation.Route.Key()+"/", route.Activation.Route.Key()+"/"+route.Listener.ID); e != nil {
+			result, e := hm.ForRequest(id, "batch-cleanup", route.Activation.Route, route.Listener.ID).RemoveOtherOwnersResult(ctx, route.Activation.Route.Key()+"/", route.Activation.Route.Key()+"/"+route.Listener.ID)
+			if e != nil {
+				if changed || activationChanged {
+					protocol.WithEffects(e, "partial")
+				}
 				return nil, e
 			}
+			changed = changed || result["changed"] == true
 		}
 		for _, route := range batch.Routes {
 			if e := m.verifyRoutePrepared(ctx, route.Activation.Route, hm, &route.Activation); e != nil {
@@ -349,16 +354,20 @@ func (m Manager) ActivateProjectBatch(ctx context.Context, p project.Context, ac
 		}
 		return map[string]any{"changed": changed || activationChanged}, nil
 	})
-	if e == nil && result.(map[string]any)["replayed"] == true {
+	if e != nil {
+		return false, e
+	}
+	data := result.(map[string]any)
+	if data["replayed"] == true {
 		for _, activation := range activations {
 			if activation.Mode == "active" {
 				if e := m.verifyRoutePrepared(ctx, activation.Route, hm, &activation); e != nil {
-					return e
+					return false, e
 				}
 			}
 		}
 	}
-	return e
+	return data["changed"] == true, nil
 }
 
 func validateDisabledActivations(st *ports.State, disabled []network.Activation) *protocol.Error {

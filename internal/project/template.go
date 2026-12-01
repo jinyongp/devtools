@@ -1,8 +1,9 @@
 package project
 
 import (
-	"github.com/jinyongp/devtools/internal/protocol"
 	"strings"
+
+	"github.com/jinyongp/devtools/internal/protocol"
 )
 
 // Expand performs one pass; inserted values are always literal.
@@ -32,6 +33,27 @@ func Expand(input string, resolve func(string) (string, bool)) (string, *protoco
 	}
 	return out.String(), nil
 }
+
+// ExpandExec applies bindings to the argv declared in the project file.
+func ExpandExec(args []string, bindings map[string]string) ([]string, *protocol.Error) {
+	expanded := make([]string, len(args))
+	for i, arg := range args {
+		value, err := Expand(arg, func(ref string) (string, bool) {
+			name, ok := strings.CutPrefix(ref, "bind.")
+			if !ok {
+				return "", false
+			}
+			value, found := bindings[name]
+			return value, found
+		})
+		if err != nil {
+			return nil, err
+		}
+		expanded[i] = value
+	}
+	return expanded, nil
+}
+
 func templateError() *protocol.Error {
 	return protocol.NewError("binding_reference_error", "A binding reference is invalid or unavailable.", 3, nil)
 }

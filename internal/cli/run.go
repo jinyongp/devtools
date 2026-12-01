@@ -16,7 +16,7 @@ import (
 	"github.com/jinyongp/devtools/internal/values"
 )
 
-func (a *App) runCommand(ctx context.Context, streams IO, request Request) (any, *protocol.Error) {
+func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ any, failure *protocol.Error) {
 	var command execution.Command
 	if len(request.Args) == 1 {
 		p, err := a.resolveStoredProject(".", "")
@@ -77,11 +77,13 @@ func (a *App) runCommand(ctx context.Context, streams IO, request Request) (any,
 		}
 	}
 	if needed {
-		var override *string
-		if env, explicit := request.Options["env"]; explicit {
-			override = &env
-		}
-		snapshots, e := a.prepareNetwork(ctx, command.Project, []string{command.Name}, nil, map[string]*string{command.Name: override}, streams, tasks.ID(), mode, false, map[string]string{command.Name: command.Selection})
+		foreground := &foregroundNetworkRun{command: command}
+		defer func() {
+			if foreground.changed {
+				protocol.WithEffects(failure, "partial")
+			}
+		}()
+		snapshots, e := a.prepareNetworkForExecution(ctx, command.Project, []string{command.Name}, nil, map[string]*string{command.Name: command.EnvOverride}, streams, tasks.ID(), mode, false, foreground, map[string]string{command.Name: command.Selection})
 		if e != nil {
 			return nil, e
 		}

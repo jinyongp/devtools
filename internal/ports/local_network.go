@@ -484,19 +484,25 @@ func GlobalReservation(id string) string { return "backend." + strings.ReplaceAl
 // AllocateUnion validates all selected peers against one temporary registry.
 // It assigns numbers but takes no runtime claims and launches no processes.
 // Returning an error from validate leaves the registry byte-for-byte unchanged.
-func (s Store) AllocateUnion(ctx context.Context, p project.Context, commands []project.Command, defaults []int, validate func(*State) *protocol.Error, prepare ...func(*State) *protocol.Error) ([]Assignment, *protocol.Error) {
+func (s Store) AllocateUnion(ctx context.Context, p project.Context, commands []project.Command, defaults []int, validate func(*State) *protocol.Error, prepare func(*State) (bool, *protocol.Error)) ([]Assignment, bool, *protocol.Error) {
 	var result []Assignment
+	var changed bool
 	err := s.Update(ctx, func(st *State) (bool, *protocol.Error) {
+		changed = st.Version < 3 || st.Reservations == nil || st.Network == nil
 		st.UpgradeNetwork()
-		for _, before := range prepare {
-			if e := before(st); e != nil {
+		if prepare != nil {
+			prepared, e := prepare(st)
+			if e != nil {
 				return false, e
 			}
+			changed = changed || prepared
 		}
+		before := len(st.Instances)
 		instance, e := st.Register(p.Profile, p.Root)
 		if e != nil {
 			return false, e
 		}
+		changed = changed || len(st.Instances) != before
 		selected := map[string]bool{}
 		for _, c := range commands {
 			for _, name := range c.Serve {
@@ -512,21 +518,22 @@ func (s Store) AllocateUnion(ctx context.Context, p project.Context, commands []
 		}
 		sort.Strings(names)
 		for _, name := range names {
-			a, _, e := s.Allocate(ctx, st, *instance, name, p.Ports[name], defaults)
+			a, created, e := s.Allocate(ctx, st, *instance, name, p.Ports[name], defaults)
 			if e != nil {
 				return false, e
 			}
 			result = append(result, a)
+			changed = changed || created
 		}
 		if validate != nil {
 			if e := validate(st); e != nil {
 				return false, e
 			}
 		}
-		return true, nil
+		return changed, nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return result, nil
+	return result, changed, nil
 }

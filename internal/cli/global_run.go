@@ -15,7 +15,7 @@ import (
 func (a *App) registerGlobalRun() {
 	c := Command{Name: "proxy run", Description: "Run a foreground program on an exact global backend port, with public peer URL bindings.", Arguments: []Argument{{Name: "name", Required: true, Pattern: project.ProfilePattern}}, Options: []Option{{Name: "global", Boolean: true, Description: "Select a projectless global route."}}, ChildArgs: true, OutputMode: OutputPassthrough}
 	c.Arguments[0].Completion = completeRoute
-	c.Run = func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
+	c.Run = func(ctx context.Context, streams IO, r Request) (_ any, failure *protocol.Error) {
 		if r.Options["global"] != "true" || len(r.Child) == 0 {
 			return nil, argumentError("Use proxy run --global NAME -- PROGRAM ARG...", "")
 		}
@@ -27,7 +27,9 @@ func (a *App) registerGlobalRun() {
 		if err != nil {
 			return nil, portFailure("io_error")
 		}
-		if _, e := process.LookPath(r.Child[0], dir, os.Environ()); e != nil {
+		parent := process.CompleteEnvironment(os.Environ())
+		executable, e := process.ResolveInvocation(r.Child, dir, parent, false)
+		if e != nil {
 			return nil, e
 		}
 		st, e := store.Read()
@@ -52,8 +54,12 @@ func (a *App) registerGlobalRun() {
 		if e != nil {
 			return nil, e
 		}
-		if _, e := m.RouteUp(ctx, ref, project.Context{}, os.Environ(), hm, tasks.ID()); e != nil {
+		activation, e := m.RouteUp(ctx, ref, project.Context{}, parent, hm, tasks.ID())
+		if e != nil {
 			return nil, e
+		}
+		if activation.(map[string]any)["changed"] == true {
+			defer func() { protocol.WithEffects(failure, "partial") }()
 		}
 		st, e = store.Read()
 		if e != nil {
@@ -79,7 +85,7 @@ func (a *App) registerGlobalRun() {
 			return nil, err
 		}
 		resume := progress.Suspend(ctx)
-		exit, e := process.Execute(ctx, r.Child, dir, process.Environment(os.Environ(), env), streams.In, streams.Out, streams.Err)
+		exit, e := process.Execute(process.WithExecutablePath(ctx, executable), r.Child, dir, process.Environment(parent, env), streams.In, streams.Out, streams.Err)
 		resume()
 		return processResult{ExitCode: exit}, e
 	}

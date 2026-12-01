@@ -31,16 +31,16 @@ func TestBatchPreparationReusesPinnedActivationAndRestartsStoppedListener(t *tes
 	if _, e := m.RouteDown(ctx, ref, hm, tasks.ID()); e != nil {
 		t.Fatal(e)
 	}
-	if e := m.ActivateProjectBatch(ctx, p, []network.Activation{a}, hm, tasks.ID(), true); e == nil || e.Code != "network_snapshot_changed" {
+	if _, e := m.ActivateProjectBatch(ctx, p, []network.Activation{a}, hm, tasks.ID(), true); e == nil || e.Code != "network_snapshot_changed" {
 		t.Fatal(e)
 	}
-	if e := m.ActivateProjectBatch(ctx, p, []network.Activation{a}, hm, tasks.ID()); e != nil {
+	if _, e := m.ActivateProjectBatch(ctx, p, []network.Activation{a}, hm, tasks.ID()); e != nil {
 		t.Fatal(e)
 	}
 	if _, e := m.NetworkApply(ctx, "stop", "default", false, tasks.ID()); e != nil {
 		t.Fatal(e)
 	}
-	if e := m.ActivateProjectBatch(ctx, p, []network.Activation{a}, hm, tasks.ID()); e != nil {
+	if _, e := m.ActivateProjectBatch(ctx, p, []network.Activation{a}, hm, tasks.ID()); e != nil {
 		t.Fatal(e)
 	}
 	status, e := m.NetworkStatus(ctx, "default")
@@ -54,11 +54,11 @@ func TestBatchPreparationReusesPinnedActivationAndRestartsStoppedListener(t *tes
 	}); e != nil {
 		t.Fatal(e)
 	}
-	if e := m.ActivateProjectBatch(ctx, p, []network.Activation{a}, hm, tasks.ID()); e != nil {
+	if _, e := m.ActivateProjectBatch(ctx, p, []network.Activation{a}, hm, tasks.ID()); e != nil {
 		t.Fatal(e)
 	}
 	a.Host = "changed.localhost"
-	if e := m.ActivateProjectBatch(ctx, p, []network.Activation{a}, hm, tasks.ID()); e == nil || e.Code != "pinned" {
+	if _, e := m.ActivateProjectBatch(ctx, p, []network.Activation{a}, hm, tasks.ID()); e == nil || e.Code != "pinned" {
 		t.Fatal(e)
 	}
 }
@@ -89,7 +89,7 @@ func TestBatchPreparationPreservesPinnedImplicitRoute(t *testing.T) {
 	}); e != nil {
 		t.Fatal(e)
 	}
-	if e := m.ActivateProjectBatch(ctx, p, []network.Activation{a}, hosts.Manager{Data: m.Data, Isolated: true}, tasks.ID()); e != nil {
+	if _, e := m.ActivateProjectBatch(ctx, p, []network.Activation{a}, hosts.Manager{Data: m.Data, Isolated: true}, tasks.ID()); e != nil {
 		t.Fatal(e)
 	}
 	st, e = m.portStore().Read()

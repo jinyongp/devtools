@@ -185,6 +185,17 @@ try:
     assert restarted["items"][0]["status"] == "ready"
     assert all(i["item"]["previous_id"] == old["item"]["id"] for i, old in zip(restarted["items"], up["items"]))
 
+    # Reject a missing absolute child before preparing a new global route.
+    vacant = free_port()
+    mutate("proxy", "add", "invalid-launch", str(vacant), "--global",
+           "--host", "invalid-launch.localhost", "--listener", "preview", cwd=home)
+    registry = isolated / "data/ports/registry.json"
+    before = registry.read_bytes()
+    error = api("proxy", "run", "invalid-launch", "--global", "--", str(home / "missing-launcher"),
+                error="executable_not_found", cwd=home)
+    assert error["details"]["effects"] == "none" and registry.read_bytes() == before, error
+    mutate("proxy", "rm", "invalid-launch", "--global", cwd=home)
+
     # Already busy external backend is referenced without taking its process claim.
     port = free_port()
     external = subprocess.Popen(["python3", "server.py"], cwd=project, env=dict(env, PORT=str(port)), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -169,16 +169,19 @@ func TestSelectedPeerUnionResolvesFreshBindingsAndFailureSavesNothing(t *testing
 	web := project.Command{Serve: []string{"web"}, Bind: map[string]project.Binding{"API_PORT": {Port: "api"}}}
 	api := project.Command{Serve: []string{"api"}}
 	check := func(st *State) *protocol.Error { _, e := st.Bind(p, web, "", nil); return e }
-	if _, e := s.AllocateUnion(context.Background(), p, []project.Command{web}, []int{32100, 32110}, check); e == nil || e.Code != "port_not_found" {
+	if _, changed, e := s.AllocateUnion(context.Background(), p, []project.Command{web}, []int{32100, 32110}, check, nil); e == nil || e.Code != "port_not_found" || changed {
 		t.Fatal(e)
 	}
 	st, e := s.Read()
 	if e != nil || len(st.Instances) != 0 || len(st.Assignments) != 0 {
 		t.Fatal(st, e)
 	}
-	a, e := s.AllocateUnion(context.Background(), p, []project.Command{web, api}, []int{32100, 32110}, check)
-	if e != nil || len(a) != 2 {
+	a, changed, e := s.AllocateUnion(context.Background(), p, []project.Command{web, api}, []int{32100, 32110}, check, nil)
+	if e != nil || len(a) != 2 || !changed {
 		t.Fatal(a, e)
+	}
+	if _, changed, e := s.AllocateUnion(context.Background(), p, []project.Command{web, api}, []int{32100, 32110}, check, nil); e != nil || changed {
+		t.Fatalf("unchanged union reported a change: %v", e)
 	}
 	st, e = s.Read()
 	if e != nil || len(st.Assignments) != 2 {

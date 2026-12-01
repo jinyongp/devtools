@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -94,5 +96,45 @@ func TestWindowsDoctorChecksReadinessInvocationWithoutExecuting(t *testing.T) {
 	code, out, diagnostic := invoke(t, app, "", "doctor", "--dir", root, "--mode", "managed", "--check", "web")
 	if code != 3 || out != "" || !strings.Contains(diagnostic, "readiness_executable") || !strings.Contains(diagnostic, "-File explicitly") {
 		t.Fatalf("doctor did not diagnose readiness invocation: %d %s %s", code, out, diagnostic)
+	}
+}
+
+func TestWindowsProxyRunChecksBoundLauncherBeforeRoutes(t *testing.T) {
+	root := privateTempDir(t)
+	t.Chdir(root)
+	t.Setenv("PATHEXT", ".EXE")
+	app, manager := preparationTestApp(t)
+	config := "profile='app'\n[ports.web]\n[proxies.front]\nhost='batch.localhost'\nport='web'\ndns='external'\n[commands.web]\nexec=['./fixture']\nserve=['web']\n[commands.web.bind]\nPATHEXT={template='.CMD'}\n"
+	if err := os.WriteFile("devtools.toml", []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("fixture.cmd", []byte("@echo %~1\r\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, diagnostic := invoke(t, app, "", "doctor", "--check", "web"); code != 0 {
+		t.Fatal(code, diagnostic)
+	}
+	registry := filepath.Join(managerPortStore(manager).Directory, "registry.json")
+	before, err := os.ReadFile(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, out, diagnostic := invoke(t, app, "", "run", "--proxy", "web", "50% complete")
+	if code != 2 || out != "" || !strings.Contains(diagnostic, "Windows batch argument 1") || strings.Contains(diagnostic, "50% complete") {
+		t.Fatalf("invalid proxied argument: %d %s %s", code, out, diagnostic)
+	}
+	after, err := os.ReadFile(registry)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("invalid invocation changed the registry: %v", err)
+	}
+	status, failure := manager.NetworkStatus(context.Background(), "default")
+	if failure != nil || status["running"] == true {
+		t.Fatalf("invalid invocation started a listener: %v %v", status, failure)
+	}
+	for _, mode := range []string{"--proxy", "--no-proxy"} {
+		code, out, diagnostic := invoke(t, app, "", "run", mode, "web", "selected")
+		if code != 0 || strings.TrimSpace(out) != "selected" {
+			t.Fatalf("%s failed with a bound PATHEXT: %d %s %s", mode, code, out, diagnostic)
+		}
 	}
 }

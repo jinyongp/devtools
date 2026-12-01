@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/jinyongp/devtools/internal/doctor"
@@ -15,6 +14,7 @@ import (
 	"github.com/jinyongp/devtools/internal/netops"
 	"github.com/jinyongp/devtools/internal/network"
 	"github.com/jinyongp/devtools/internal/ports"
+	"github.com/jinyongp/devtools/internal/process"
 	"github.com/jinyongp/devtools/internal/progress"
 	"github.com/jinyongp/devtools/internal/project"
 	"github.com/jinyongp/devtools/internal/protocol"
@@ -36,6 +36,11 @@ type networkCandidateFields struct {
 	Disabled                                   []network.Activation
 }
 
+type foregroundNetworkRun struct {
+	command execution.Command
+	changed bool
+}
+
 func (a *App) prepareProxyNetwork(ctx context.Context, p project.Context, names []string, originals []services.Record, overrides map[string]*string, streams IO, id string, selections ...map[string]string) (map[string]*network.ExecutionSnapshot, *protocol.Error) {
 	return a.prepareNetwork(ctx, p, names, originals, overrides, streams, id, network.PrepareOn, true, selections...)
 }
@@ -43,7 +48,20 @@ func (a *App) prepareProxyNetwork(ctx context.Context, p project.Context, names 
 // prepareNetwork also supports mixed and route-free snapshots for new requests.
 // Legacy preparation retains its exact journal input and per-command guards.
 func (a *App) prepareNetwork(ctx context.Context, p project.Context, names []string, originals []services.Record, overrides map[string]*string, streams IO, id string, mode network.PreparationMode, legacy bool, selections ...map[string]string) (map[string]*network.ExecutionSnapshot, *protocol.Error) {
+	return a.prepareNetworkForExecution(ctx, p, names, originals, overrides, streams, id, mode, legacy, nil, selections...)
+}
+
+func (a *App) prepareNetworkForExecution(ctx context.Context, p project.Context, names []string, originals []services.Record, overrides map[string]*string, streams IO, id string, mode network.PreparationMode, legacy bool, foreground *foregroundNetworkRun, selections ...map[string]string) (_ map[string]*network.ExecutionSnapshot, failure *protocol.Error) {
 	defer progress.Begin(ctx, "Preparing project routes and service connections")()
+	changed := false
+	defer func() {
+		if foreground != nil {
+			foreground.changed = changed
+		}
+		if changed {
+			protocol.WithEffects(failure, "partial")
+		}
+	}()
 	m, e := a.proxyStore()
 	if e != nil {
 		return nil, e
@@ -52,7 +70,8 @@ func (a *App) prepareNetwork(ctx context.Context, p project.Context, names []str
 	if e != nil {
 		return nil, e
 	}
-	if e := ensureInstalledNetwork(ctx, m, hm, id); e != nil {
+	changed, e = prepareInstalledNetwork(ctx, m, hm, id)
+	if e != nil {
 		return nil, e
 	}
 	directories, pathErr := a.currentPaths()
@@ -66,6 +85,11 @@ func (a *App) prepareNetwork(ctx context.Context, p project.Context, names []str
 	var bundleSelections map[string]string
 	if len(selections) > 0 {
 		bundleSelections = selections[0]
+	}
+	parent := process.CompleteEnvironment(os.Environ())
+	launchMode := "managed"
+	if foreground != nil {
+		launchMode = "foreground"
 	}
 	input := struct {
 		Action, Profile, Root string
@@ -206,24 +230,32 @@ func (a *App) prepareNetwork(ctx context.Context, p project.Context, names []str
 			}
 			states := map[string]*values.State{}
 			effective := map[string]execution.Command{}
-			bindings := map[string]map[string]string{}
+			invocations := map[string]execution.Prepared{}
 			for _, name := range names {
-				command, e := execution.ResolveConfigured(p, name, overrides[name], nil)
-				if e != nil {
-					return nil, e
-				}
-				if len(selections) > 0 {
-					if selected, ok := selections[0][name]; ok {
+				var command execution.Command
+				if foreground != nil && foreground.command.Name == name {
+					command = foreground.command
+				} else {
+					var e *protocol.Error
+					command, e = execution.ResolveConfigured(p, name, overrides[name], nil)
+					if e != nil {
+						return nil, e
+					}
+					if selected, ok := bundleSelections[name]; ok {
 						command.Selection = selected
 					}
 				}
+				command.Invocation.IsolatedRoot = directories.IsolatedRoot
 				effective[name] = command
 				if command.NeedsValues() {
 					directory, e := a.dataDirectory()
 					if e != nil {
 						return nil, e
 					}
-					observed, e := values.CaptureCurrent(ctx, filepath.Dir(directory), p.Profile, command.Env, false, time.Now(), command.Selection)
+					observed, e := values.CaptureCurrent(ctx, filepath.Dir(directory), p.Profile, command.Env, command.Inject, time.Now(), command.Selection)
+					if observed != nil && observed.Metadata().PreparationChanged {
+						changed = true
+					}
 					if e != nil {
 						return nil, e
 					}
@@ -236,7 +268,8 @@ func (a *App) prepareNetwork(ctx context.Context, p project.Context, names []str
 				}
 			}
 			snapshots = map[string]*network.ExecutionSnapshot{}
-			_, e := managerPortStore(m).AllocateUnion(ctx, resolvedProject, commands, defaults, func(st *ports.State) *protocol.Error {
+			var missing *execution.Prepared
+			_, allocated, e := managerPortStore(m).AllocateUnion(ctx, resolvedProject, commands, defaults, func(st *ports.State) *protocol.Error {
 				instance := st.Find(p.Profile, "", p.Root)
 				if instance == nil {
 					return portFailure("instance_not_found")
@@ -290,7 +323,17 @@ func (a *App) prepareNetwork(ctx context.Context, p project.Context, names []str
 					if e != nil {
 						return e
 					}
-					bindings[name] = bind
+					prepared, e := execution.PrepareWithBindings(command, states[name], bind, launchMode)
+					if e != nil {
+						return e
+					}
+					if _, e := prepared.ResolveInvocation(prepared.Environment(parent), launchMode == "managed"); e != nil {
+						if e.Code == "command_not_found" {
+							missing = &prepared
+						}
+						return e
+					}
+					invocations[name] = prepared
 					public := map[string]string{}
 					for key, definition := range command.Bind {
 						if definition.Template == nil {
@@ -300,43 +343,32 @@ func (a *App) prepareNetwork(ctx context.Context, p project.Context, names []str
 					snapshots[name] = &network.ExecutionSnapshot{ID: fields.SnapshotIDs[name], InstanceID: instance.ID, Ports: portNumbers, Bindings: public, Activations: activations, Listeners: listeners, SourceDigest: fields.SourceDigest, IsolatedRoot: directories.IsolatedRoot}
 				}
 				return nil
-			}, func(st *ports.State) *protocol.Error {
+			}, func(st *ports.State) (bool, *protocol.Error) {
+				if st.Listener(network.DefaultListener) != nil {
+					return false, nil
+				}
 				for _, name := range selectedProxies {
 					if network.ListenerName(p.Proxies[name].Listener) == network.DefaultListener {
-						return st.EnsureDefaultListener(fields.DefaultID, fields.DefaultGeneration)
+						return true, st.EnsureDefaultListener(fields.DefaultID, fields.DefaultGeneration)
 					}
 				}
-				return nil
+				return false, nil
 			})
 			if e != nil {
+				if missing != nil {
+					checks := missing.Checks(ctx, parent, true)
+					if failure := doctor.FailureFor(checks, missing.Command.Diagnostic(launchMode)); failure != nil {
+						return nil, failure
+					}
+				}
 				return nil, e
 			}
+			changed = changed || allocated
 			for _, name := range names {
-				command := effective[name]
-				args := make([]string, len(command.Exec))
-				for index, arg := range command.Exec {
-					expanded, e := project.Expand(arg, func(key string) (string, bool) {
-						if !strings.HasPrefix(key, "bind.") {
-							return "", false
-						}
-						v, ok := bindings[name][strings.TrimPrefix(key, "bind.")]
-						return v, ok
-					})
-					if e != nil {
-						return nil, e
-					}
-					args[index] = expanded
-				}
-				prepared := execution.Prepared{Command: command, Args: args, State: states[name]}
-				if path, ok := bindings[name]["PATH"]; ok {
-					prepared.PathOverride = &path
-				}
-				checks := prepared.Checks(ctx, os.Environ(), true)
+				prepared := invocations[name]
+				checks := prepared.Checks(ctx, parent, true)
 				if !execution.ChecksPassed(checks) {
-					if directories, e := a.currentPaths(); e == nil {
-						command.Invocation.IsolatedRoot = directories.IsolatedRoot
-					}
-					return nil, doctor.FailureFor(checks, command.Diagnostic("managed"))
+					return nil, doctor.FailureFor(checks, prepared.Command.Diagnostic(launchMode))
 				}
 			}
 			if e := j.Set("snapshots", snapshots); e != nil {
@@ -347,9 +379,13 @@ func (a *App) prepareNetwork(ctx context.Context, p project.Context, names []str
 		if len(names) > 0 {
 			activations = snapshots[names[0]].Activations
 		}
-		if e := m.ActivateProjectBatch(ctx, p, activations, hm, fields.ActivationID, mode == network.PrepareAuto); e != nil {
+		activated, e := m.ActivateProjectBatch(ctx, p, activations, hm, fields.ActivationID, mode == network.PrepareAuto)
+		if e != nil {
 			outcomes := []map[string]any{}
 			effects := "none"
+			if changed {
+				effects = "partial"
+			}
 			if len(names) > 0 {
 				services := make([]string, 0, len(snapshots[names[0]].Ports))
 				for service := range snapshots[names[0]].Ports {
@@ -358,17 +394,14 @@ func (a *App) prepareNetwork(ctx context.Context, p project.Context, names []str
 				sort.Strings(services)
 				for _, service := range services {
 					outcomes = append(outcomes, map[string]any{"kind": "assignment", "name": service, "state": "committed"})
-					effects = "partial"
 				}
 			}
 			for _, name := range names {
 				outcomes = append(outcomes, map[string]any{"kind": "backend", "name": name, "state": "not_attempted", "changed": false})
 			}
-			if e.Details != nil && e.Details["effects"] == "partial" {
-				effects = "partial"
-			}
 			return nil, protocol.WithOutcomes(e, effects, outcomes...)
 		}
+		changed = changed || activated
 		return map[string]any{"snapshots": snapshots, "changed": true}, nil
 	})
 	if e != nil {

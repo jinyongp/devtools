@@ -19,15 +19,21 @@ import (
 )
 
 func ensureInstalledNetwork(ctx context.Context, manager proxy.Manager, hostManager hosts.Manager, request string) *protocol.Error {
+	_, e := prepareInstalledNetwork(ctx, manager, hostManager, request)
+	return e
+}
+
+func prepareInstalledNetwork(ctx context.Context, manager proxy.Manager, hostManager hosts.Manager, request string) (bool, *protocol.Error) {
 	if (netops.Store{Data: manager.Data}).Completed(request) {
-		return nil
+		return false, nil
 	}
 	needed, e := manager.NeedsUpgrade(ctx)
 	if e != nil || !needed {
-		return e
+		return false, e
 	}
-	_, e = manager.UpgradeNetwork(ctx, manager.UpgradeRequestID(), hostManager)
-	return e
+	result, e := manager.UpgradeNetwork(ctx, manager.UpgradeRequestID(), hostManager)
+	data, _ := result.(map[string]any)
+	return data["changed"] == true, e
 }
 
 func installationDiagnostic(failure *protocol.Error, root string) map[string]any {

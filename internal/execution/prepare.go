@@ -129,21 +129,8 @@ func prepareResolved(ctx context.Context, command Command, state *values.State, 
 	if dependencies.Ports.Owner.Kind == "" {
 		dependencies.Ports.Owner = ports.RunOwner{Kind: "foreground", Command: command.Name, ExecutionID: command.ExecutionID}
 	}
-	out := Prepared{
-		Command:  command,
-		Args:     command.Arguments(),
-		Injected: map[string]string{},
-		State:    state,
-		Release:  func() {},
-	}
-	if options.injectValues && command.Inject && state != nil {
-		injected, envErr := state.Environment(command.Env)
-		if envErr != nil {
-			return Prepared{}, envErr
-		}
-		out.Injected = injected
-	}
-	if err := validateInjectedKeyspace(command, out.Injected); err != nil {
+	out, err := initialPreparation(command, state, options.injectValues)
+	if err != nil {
 		return Prepared{}, err
 	}
 	if options.managedParentEnvironment != nil && !hasBoundExecutable(command) {
@@ -191,14 +178,7 @@ func prepareResolved(ctx context.Context, command Command, state *values.State, 
 				}
 			}
 		}
-		out.Args = append(append([]string{}, bound.Args...), command.ExtraArgs...)
-		for key, value := range bound.Bind {
-			out.Injected[key] = value
-		}
-		out.SearchOverrides = bindingSearchEnvironment(bound.Bind)
-		if path, ok := process.EnvironmentValue(bound.Bind, "PATH"); ok {
-			out.PathOverride = &path
-		}
+		out.applyBindings(bound.Args, bound.Bind)
 		if command.Network != nil && command.Network.IsolatedRoot != "" {
 			out.Injected["DEVTOOLS_ISOLATED_ROOT"] = command.Network.IsolatedRoot
 		}
@@ -214,6 +194,53 @@ func prepareResolved(ctx context.Context, command Command, state *values.State, 
 	out.Release = release
 	out.Assignments = prepared.Assignments
 	return out, nil
+}
+
+func initialPreparation(command Command, state *values.State, injectValues bool) (Prepared, *protocol.Error) {
+	out := Prepared{Command: command, Args: command.Arguments(), Injected: map[string]string{}, State: state, Release: func() {}}
+	if injectValues && command.Inject && state != nil {
+		injected, err := state.Environment(command.Env)
+		if err != nil {
+			return Prepared{}, err
+		}
+		out.Injected = injected
+	}
+	if err := validateInjectedKeyspace(command, out.Injected); err != nil {
+		return Prepared{}, err
+	}
+	return out, nil
+}
+
+func (p *Prepared) applyBindings(args []string, bindings map[string]string) {
+	p.Args = append(args, p.Command.ExtraArgs...)
+	for key, value := range bindings {
+		p.Injected[key] = value
+	}
+	p.SearchOverrides = bindingSearchEnvironment(bindings)
+	if path, ok := p.SearchOverrides["PATH"]; ok {
+		p.PathOverride = &path
+	}
+}
+
+// PrepareWithBindings combines selected values and bindings. The network
+// planner uses temporary port assignments to do this before publication.
+func PrepareWithBindings(command Command, state *values.State, bindings map[string]string, mode string) (Prepared, *protocol.Error) {
+	p, err := initialPreparation(command, state, true)
+	if err != nil {
+		return Prepared{}, err
+	}
+	p.mode = mode
+	if len(command.Bind)+len(command.Serve) > 0 {
+		args, e := project.ExpandExec(command.Exec, bindings)
+		if e != nil {
+			return Prepared{}, e
+		}
+		p.applyBindings(args, bindings)
+	}
+	if root := command.Invocation.IsolatedRoot; root != "" {
+		p.Injected["DEVTOOLS_ISOLATED_ROOT"] = root
+	}
+	return p, nil
 }
 
 func ValidateNetwork(command Command, dependencies Dependencies) *protocol.Error {

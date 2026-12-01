@@ -121,12 +121,12 @@ devtools run check:proxy-compat --binary /absolute/candidate/devtools --case nux
 devtools run check:proxy-compat --binary /absolute/candidate/devtools --case nuxt --case ws --case socketio --scheme https --provider lan --live --auth-mode basic --client-mode docker
 ```
 
-`--auth-mode none`은 명시 no-auth control이다. Cloudflared 2026.10.7을 미리 준비한 뒤
+`--auth-mode none`은 명시 no-auth control이다. Cloudflared 2026.11.2을 미리 준비한 뒤
 `--provider cloudflared --live`로 실제 공개 ingress를 검사한다. Quick Tunnel SSE는 미지원으로
 제외한다. 공개 URL의 DNS·edge readiness도 실제 클라이언트의 검증된 HTTP 응답으로 확인한다.
 실패한 기능 검사를 자동 재시도하지 않는다.
 
-Tailscale은 host와 준비된 두 번째 tailnet 장치 모두 1.104.4여야 한다.
+Tailscale은 host와 준비된 두 번째 tailnet 장치 모두 1.104.7여야 한다.
 `--provider tailscale --live --peer-network container:tailscale-peer`를 사용한다.
 두 장치 IP가 같거나 로그인·HTTPS·전용 Serve 포트 8443/8444가 준비되지 않았으면 실패한다.
 Serve 설정의 전후 일치와 소유 handler 정리를 검사한다. 모의 LocalAPI 검사를 실제 tailnet

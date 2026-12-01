@@ -113,7 +113,7 @@ func LookPath(name, dir string, env []string) (string, *protocol.Error) {
 		}
 	}
 	reason := "not_found"
-	check := func(base string) (string, bool) {
+	check := func(base string) (string, *protocol.Error) {
 		for _, ext := range extensions {
 			path := base + ext
 			info, err := os.Stat(path)
@@ -124,17 +124,26 @@ func LookPath(name, dir string, env []string) (string, *protocol.Error) {
 				reason = "not_executable"
 			}
 			if err == nil && IsExecutable(info) {
-				return path, true
+				// Win32 can open a DOS filename with trailing dots or spaces.
+				// Classify and launch the same file using its normalized name.
+				normalized := strings.TrimRight(path, " .")
+				if normalized != path {
+					normalizedInfo, err := os.Stat(normalized)
+					if err != nil || !os.SameFile(info, normalizedInfo) {
+						return invalid("The Windows executable path has an ambiguous trailing dot or space.")
+					}
+				}
+				return normalized, nil
 			}
 		}
-		return "", false
+		return "", nil
 	}
 	if filepath.IsAbs(name) || strings.ContainsAny(name, `\/`) {
 		if !filepath.IsAbs(name) {
 			name = filepath.Join(dir, name)
 		}
-		if path, ok := check(name); ok {
-			return path, nil
+		if path, err := check(name); path != "" || err != nil {
+			return path, err
 		}
 	} else {
 		for _, part := range filepath.SplitList(selectedEnvironment(env, "PATH")) {
@@ -148,8 +157,8 @@ func LookPath(name, dir string, env []string) (string, *protocol.Error) {
 			if !filepath.IsAbs(part) {
 				part = filepath.Join(dir, part)
 			}
-			if path, ok := check(filepath.Join(part, name)); ok {
-				return path, nil
+			if path, err := check(filepath.Join(part, name)); path != "" || err != nil {
+				return path, err
 			}
 		}
 	}

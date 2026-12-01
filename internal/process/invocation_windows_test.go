@@ -33,6 +33,9 @@ func TestWindowsArgvChild(t *testing.T) {
 		_, _ = io.Copy(os.Stdout, os.Stdin)
 		_, _ = io.WriteString(os.Stderr, "diagnostic")
 		os.Exit(27)
+	case "positional":
+		_, _ = io.WriteString(os.Stdout, os.Getenv("DEVTOOLS_ARGV_POSITIONAL"))
+		os.Exit(0)
 	case "sleep":
 		time.Sleep(10 * time.Second)
 		os.Exit(0)
@@ -128,25 +131,27 @@ func TestWindowsExeLiteralArgv(t *testing.T) {
 func TestWindowsBatchLiteralDomain(t *testing.T) {
 	dir, _ := windowsChild(t)
 	script := filepath.Join(dir, "fixture.cmd")
-	if err := os.WriteFile(script, []byte("@\"%~dp0child.exe\" -test.run=TestWindowsArgvChild -- %*\r\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	args := []string{"", "two words", "한글", `C:\trailing\`, "!bang!", "a&b", "a|b", "a^b", "(x)", "<xml>"}
 	env := Environment(os.Environ(), map[string]string{"DEVTOOLS_ARGV_CHILD": "args"})
-	var out, diagnostic bytes.Buffer
-	code, e := Execute(context.Background(), append([]string{script}, args...), dir, env, nil, &out, &diagnostic)
-	if e != nil || code != 0 {
-		t.Fatalf("batch: %d %v %s", code, e, &diagnostic)
+	wrapper := []byte("@\"%~dp0child.exe\" -test.run=TestWindowsArgvChild -- %*\r\n")
+	for _, name := range []string{"fixture.cmd", "fixture.bat"} {
+		if err := os.WriteFile(filepath.Join(dir, name), wrapper, 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	var got []string
-	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"fixture.cmd", []string{"", "two words", "한글", `C:\trailing\`, "!bang!", "a&b", "a|b", "a^b", "(x)", "<xml>"}},
+		{"fixture.cmd.", []string{"--config", `{"build":{"devUrl":"http://127.0.0.1:1421","beforeDevCommand":"pnpm exec vite"}}`}},
+		{"fixture.bat ", []string{"", "한글", `"leading and trailing"`, `a"b""c`, `C:\space here\"a\`}},
+	} {
+		t.Run(strings.TrimRight(tc.name, " "), func(t *testing.T) {
+			checkWindowsArgv(t, append([]string{filepath.Join(dir, tc.name)}, tc.args...), tc.args, dir, env)
+		})
 	}
-	if !reflect.DeepEqual(got, args) {
-		t.Fatalf("batch argv mismatch: %q", got)
-	}
-	for _, arg := range []string{"%PATH%", `a"b`, "line\nfeed", "carriage\rreturn", "nul\x00byte"} {
-		if _, e := prepareInvocation(context.Background(), []string{script, arg}, dir, env); e == nil || e.Code != "invalid_argument" {
+	for _, args := range [][]string{{"50%"}, {"line\nfeed"}, {"carriage\rreturn"}, {"nul\x00byte"}, {`a"b`, "x&y"}} {
+		if _, e := prepareInvocation(context.Background(), append([]string{script}, args...), dir, env); e == nil || e.Code != "invalid_argument" {
 			t.Fatalf("forbidden batch argument accepted: %v", e)
 		}
 	}
@@ -158,14 +163,53 @@ func TestWindowsBatchLiteralDomain(t *testing.T) {
 		t.Fatal("percent script path accepted")
 	}
 }
+
+func TestWindowsBatchEncodedLength(t *testing.T) {
+	const interpreter = `C:\Windows\System32\cmd.exe`
+	const path = `C:\fixture.cmd`
+	base, err := batchCommandLine(interpreter, path, []string{""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	padding := batchCommandLineLimit - int(utf16Units(base))
+	line, err := batchCommandLine(interpreter, path, []string{strings.Repeat("x", padding)})
+	if err != nil || utf16Units(line) != batchCommandLineLimit {
+		t.Fatalf("batch line at limit: %d %v", utf16Units(line), err)
+	}
+	for _, input := range []string{
+		strings.Repeat("x", padding) + "x",
+		strings.Repeat("한", padding-1) + "🙂",
+		strings.Repeat(`"`, padding/2),
+	} {
+		if _, err := batchCommandLine(interpreter, path, []string{input}); err == nil || err.Code != "argv_too_large" {
+			t.Fatalf("encoded batch line over limit: %v", err)
+		}
+	}
+}
+
+func TestWindowsBatchPositionalSyntax(t *testing.T) {
+	dir, _ := windowsChild(t)
+	script := filepath.Join(dir, "position.cmd")
+	if err := os.WriteFile(script, []byte("@set \"DEVTOOLS_ARGV_POSITIONAL=%~1\"\r\n@\"%~dp0child.exe\" -test.run=TestWindowsArgvChild\r\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := Environment(os.Environ(), map[string]string{"DEVTOOLS_ARGV_CHILD": "positional"})
+	var output, diagnostic bytes.Buffer
+	code, err := Execute(context.Background(), []string{script, `C:\fixture path\`}, dir, env, nil, &output, &diagnostic)
+	if err != nil || code != 0 || output.String() != `C:\fixture path\\` {
+		t.Fatalf("batch positional syntax: %d %v %q %s", code, err, &output, &diagnostic)
+	}
+}
 func TestWindowsExplicitPowerShellAndStreams(t *testing.T) {
 	dir, child := windowsChild(t)
 	script := filepath.Join(dir, "fixture.ps1")
 	if err := os.WriteFile(script, []byte("exit 0"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, e := prepareInvocation(context.Background(), []string{script}, dir, os.Environ()); e == nil || e.Code != "invalid_argument" {
-		t.Fatal("PowerShell script executed implicitly")
+	for _, path := range []string{script, script + "."} {
+		if _, e := prepareInvocation(context.Background(), []string{path}, dir, os.Environ()); e == nil || e.Code != "invalid_argument" || !strings.Contains(e.Message, "-File") {
+			t.Fatalf("implicit PowerShell invocation: %v", e)
+		}
 	}
 	env := Environment(os.Environ(), map[string]string{"DEVTOOLS_ARGV_CHILD": "streams"})
 	var out, diagnostic bytes.Buffer
@@ -189,11 +233,89 @@ func TestWindowsRealNpmPnpmShims(t *testing.T) {
 		t.Skip("real Node/package-manager shims are supplied by native CI")
 	}
 	for _, name := range []string{"npm.cmd", "pnpm.cmd"} {
-		var out, diagnostic bytes.Buffer
-		code, e := Execute(context.Background(), []string{name, "--version"}, t.TempDir(), os.Environ(), nil, &out, &diagnostic)
-		if e != nil || code != 0 || strings.TrimSpace(out.String()) == "" {
-			t.Fatalf("real %s: %d %v %s", name, code, e, &diagnostic)
-		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			var out, diagnostic bytes.Buffer
+			code, e := Execute(context.Background(), []string{name, "--version"}, dir, os.Environ(), nil, &out, &diagnostic)
+			version := strings.TrimSpace(out.String())
+			if e != nil || code != 0 || version == "" {
+				t.Fatalf("real %s: %d %v %s", name, code, e, &diagnostic)
+			}
+
+			manifest, err := json.Marshal(map[string]any{
+				"name": "devtools-native-argv", "private": true, "packageManager": strings.TrimSuffix(name, ".cmd") + "@" + version,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifestPath := filepath.Join(dir, "package.json")
+			if err := os.WriteFile(manifestPath, manifest, 0600); err != nil {
+				t.Fatal(err)
+			}
+			const payload = `{"subject":"한글 and spaces","port":1421}`
+			env := Environment(os.Environ(), map[string]string{
+				"COREPACK_ENABLE_NETWORK":  "0",
+				"COREPACK_ENABLE_AUTO_PIN": "0",
+				"npm_config_cache":         filepath.Join(dir, "npm-cache"),
+				"npm_config_offline":       "true",
+			})
+			if name == "npm.cmd" {
+				// npm pkg set observes the JSON in the native CLI and only
+				// writes this manifest. npm exec can consult the registry.
+				diagnostic.Reset()
+				code, failure := Execute(context.Background(), []string{name, "pkg", "set", "--json", "probe=" + payload}, dir, env, nil, io.Discard, &diagnostic)
+				if failure != nil || code != 0 {
+					t.Fatalf("npm pkg set: %d %v %s", code, failure, &diagnostic)
+				}
+				body, err := os.ReadFile(manifestPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var updated struct {
+					Probe struct {
+						Subject string
+						Port    int
+					}
+				}
+				if err := json.Unmarshal(body, &updated); err != nil || updated.Probe.Subject != "한글 and spaces" || updated.Probe.Port != 1421 {
+					t.Fatalf("npm did not receive the JSON argument: %+v %v", updated, err)
+				}
+				return
+			}
+			bins := filepath.Join(dir, "node_modules", ".bin")
+			if err := os.MkdirAll(bins, 0700); err != nil {
+				t.Fatal(err)
+			}
+			for file, contents := range map[string][]byte{
+				filepath.Join(dir, "pnpm-workspace.yaml"): []byte("verifyDepsBeforeRun: false\nupdateNotifier: false\n"),
+				filepath.Join(bins, "dvt-argv.cmd"):       []byte("@node.exe \"%~dp0argv.cjs\" %*\r\n"),
+				filepath.Join(bins, "argv.cjs"):           []byte("console.log(JSON.stringify(process.argv.slice(2)))\n"),
+			} {
+				if err := os.WriteFile(file, contents, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			env = Environment(env, map[string]string{"npm_config_store_dir": filepath.Join(dir, "pnpm-store")})
+			args := []string{"--config", payload}
+			command := []string{name, "exec", "dvt-argv"}
+			checkWindowsArgv(t, append(command, args...), args, dir, env)
+		})
+	}
+}
+
+func checkWindowsArgv(t *testing.T, command, expected []string, dir string, env []string) {
+	t.Helper()
+	var out, diagnostic bytes.Buffer
+	code, e := Execute(context.Background(), command, dir, env, nil, &out, &diagnostic)
+	if e != nil || code != 0 {
+		t.Fatalf("execute: %d %v %s", code, e, &diagnostic)
+	}
+	var got []string
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("decode argv: %v (%q)", err, &out)
+	}
+	if !reflect.DeepEqual(got, expected) {
+		t.Fatalf("argv mismatch: got %q, want %q", got, expected)
 	}
 }
 

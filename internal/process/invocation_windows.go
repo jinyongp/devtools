@@ -3,19 +3,20 @@ package process
 import (
 	"context"
 	"errors"
-	"github.com/jinyongp/devtools/internal/location"
-	"github.com/jinyongp/devtools/internal/platformfs"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 
+	"github.com/jinyongp/devtools/internal/location"
+	"github.com/jinyongp/devtools/internal/platformfs"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"golang.org/x/sys/windows"
 )
 
-// prepareInvocation is shared by argv tests and the native launcher. The Job
-// owner and console cancellation implementation are added by W3C/W4P.
+const batchCommandLineLimit = 8191
+
 func prepareInvocation(ctx context.Context, args []string, dir string, env []string) (*exec.Cmd, *protocol.Error) {
 	if len(args) == 0 {
 		return nil, protocol.NewError("invalid_argument", "Specify a command to execute.", 2, nil)
@@ -50,39 +51,96 @@ func prepareInvocation(ctx context.Context, args []string, dir string, env []str
 			return nil, e
 		}
 	}
-	if strings.EqualFold(filepath.Ext(path), ".ps1") {
-		return nil, protocol.NewError("invalid_argument", "Run PowerShell scripts with powershell.exe/pwsh -File explicitly.", 2, nil)
+	interpreter, line, condition := windowsBatchInvocation(path, args[1:])
+	if condition != nil {
+		return nil, condition
 	}
 	cmd := exec.CommandContext(ctx, path, args[1:]...)
 	cmd.Args[0] = args[0]
-	if ext := filepath.Ext(path); strings.EqualFold(ext, ".cmd") || strings.EqualFold(ext, ".bat") {
-		literal := func(arg string) (string, bool) {
-			if strings.ContainsAny(arg, "\x00\r\n\"%") {
-				return "", false
-			}
-			trailing := len(arg) - len(strings.TrimRight(arg, `\`))
-			return `"` + arg + strings.Repeat(`\`, trailing) + `"`, true
-		}
-		script, ok := literal(path)
-		if !ok {
-			return nil, protocol.NewError("invalid_argument", "Batch script paths cannot contain NUL, CR/LF, double quote or percent.", 2, nil)
-		}
-		command := script
-		for _, arg := range args[1:] {
-			quoted, ok := literal(arg)
-			if !ok {
-				return nil, protocol.NewError("invalid_argument", "Batch arguments cannot contain NUL, CR/LF, double quote or percent; use an executable directly.", 2, nil)
-			}
-			command += " " + quoted
-		}
-		system, err := windows.GetSystemDirectory()
-		if err != nil {
-			return nil, protocol.NewError("execution_failed", "Cannot locate the Windows command interpreter.", 126, nil)
-		}
-		interpreter := filepath.Join(system, "cmd.exe")
+	if interpreter != "" {
 		cmd = exec.CommandContext(ctx, interpreter)
-		cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: syscall.EscapeArg(interpreter) + ` /d /e:on /v:off /s /c "` + command + `"`}
+		cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: line}
 	}
 	cmd.Dir, cmd.Env = dir, env
 	return cmd, nil
+}
+
+func windowsBatchInvocation(path string, args []string) (string, string, *protocol.Error) {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".ps1":
+		return "", "", protocol.NewError("invalid_argument", "Run PowerShell scripts with powershell.exe/pwsh -File explicitly.", 2, nil)
+	case ".cmd", ".bat":
+		system, err := windows.GetSystemDirectory()
+		if err != nil {
+			return "", "", protocol.NewError("execution_failed", "Cannot locate the Windows command interpreter.", 126, nil)
+		}
+		interpreter := filepath.Join(system, "cmd.exe")
+		line, condition := batchCommandLine(interpreter, path, args)
+		return interpreter, line, condition
+	default:
+		return "", "", nil
+	}
+}
+
+func batchCommandLine(interpreter, path string, args []string) (string, *protocol.Error) {
+	if strings.ContainsAny(path, "\x00\r\n\"%") {
+		return "", protocol.NewError("invalid_argument", "Batch script paths cannot contain NUL, CR/LF, double quote or percent.", 2, nil)
+	}
+	quoted, controlIndex := false, 0
+	for index, arg := range args {
+		if strings.ContainsAny(arg, "\x00\r\n%") {
+			return "", batchArgumentError(index+1, "contains NUL, CR/LF or percent")
+		}
+		quoted = quoted || strings.ContainsRune(arg, '"')
+		if controlIndex == 0 && strings.ContainsAny(arg, "&|<>()^!") {
+			controlIndex = index + 1
+		}
+	}
+	// A batch file can reparse its arguments again. When literal quotes change
+	// the quote state on later passes, data must not turn into cmd operators.
+	if quoted && controlIndex != 0 {
+		return "", batchArgumentError(controlIndex, "contains a cmd control character in an invocation with literal double quotes")
+	}
+
+	var line strings.Builder
+	line.WriteString(syscall.EscapeArg(interpreter))
+	line.WriteString(` /d /e:on /v:off /s /c "`)
+	line.WriteString(quoteBatchWord(path))
+	for _, arg := range args {
+		line.WriteByte(' ')
+		if strings.ContainsRune(arg, '"') {
+			// Quote for the native child, then protect that encoding when
+			// cmd parses the invocation and when the script forwards %*.
+			line.WriteString(escapeBatchPass(escapeBatchPass(syscall.EscapeArg(arg))))
+		} else {
+			line.WriteString(quoteBatchWord(arg))
+		}
+	}
+	line.WriteByte('"')
+	commandLine := line.String()
+	if utf16Units(commandLine) > batchCommandLineLimit {
+		return "", protocol.NewError("argv_too_large", "The encoded Windows batch command line exceeds cmd.exe's 8191-character limit.", 2, nil)
+	}
+	return commandLine, nil
+}
+
+func batchArgumentError(index int, reason string) *protocol.Error {
+	message := fmt.Sprintf("Windows batch argument %d %s. Use a native executable for this argument.", index, reason)
+	return protocol.NewError("invalid_argument", message, 2, map[string]any{"facts": map[string]any{"field": fmt.Sprintf("argv[%d]", index)}})
+}
+
+func quoteBatchWord(arg string) string {
+	trailing := len(arg) - len(strings.TrimRight(arg, `\`))
+	return `"` + arg + strings.Repeat(`\`, trailing) + `"`
+}
+
+func escapeBatchPass(arg string) string {
+	var escaped strings.Builder
+	for i := range len(arg) {
+		if strings.ContainsRune("\"^ \t&|<>()[]!;,=*?\x60", rune(arg[i])) {
+			escaped.WriteByte('^')
+		}
+		escaped.WriteByte(arg[i])
+	}
+	return escaped.String()
 }

@@ -182,8 +182,16 @@ based only on saved PIDs. If supervisor ownership cannot be confirmed, it return
 an unknown/recovery state and leaves external processes alone.
 
 Project commands are argv arrays. `.cmd`/`.bat` files use the OS's
-`cmd.exe /d /e:on /v:off /s /c`; batch arguments containing NUL, newlines, double
-quotes, or percent signs are rejected. Use an executable directly for complex values.
+`cmd.exe /d /e:on /v:off /s /c`. Forwarding wrappers that use `%*` can pass quoted
+arguments such as inline JSON to a native executable. Batch arguments reject NUL,
+CR/LF and percent signs. When any argument contains a literal double quote, the
+invocation also rejects cmd control characters `& | < > ( ) ^ !` in arguments.
+The encoded command line is limited to 8191 UTF-16 code units.
+
+Batch scripts that read `%~1` directly see cmd's parameter representation. For
+example, a quoted path ending in a backslash uses doubled trailing backslashes
+when forwarded to a native executable. Use a native executable for complex
+values that require a different shell parsing contract.
 For `.ps1`, include `pwsh.exe` or `powershell.exe` explicitly in argv.
 PowerShell 5.1 may lose empty or quoted native arguments before the CLI receives
 them; use PowerShell 7 native argument mode when needed.

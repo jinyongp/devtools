@@ -5,13 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"github.com/jinyongp/devtools/internal/process"
-	"github.com/jinyongp/devtools/internal/versionrange"
 	"os"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jinyongp/devtools/internal/process"
+	"github.com/jinyongp/devtools/internal/protocol"
+	"github.com/jinyongp/devtools/internal/versionrange"
 )
 
 type cacheEntry struct {
@@ -64,6 +66,8 @@ func probe(ctx context.Context, path string, args []string, dir string, environm
 		reason = "timeout"
 	case output.truncated:
 		reason = "output_limit"
+	case e != nil && e.Details["reason"] == protocol.ExecutableDependencyMissing:
+		reason = protocol.ExecutableDependencyMissing
 	case e != nil || code != 0:
 		reason = "probe_failed"
 	case observed == "":

@@ -99,6 +99,21 @@ func TestWindowsDoctorChecksReadinessInvocationWithoutExecuting(t *testing.T) {
 	}
 }
 
+func TestWindowsDoctorExplainsInvalidVersionProbeInvocation(t *testing.T) {
+	app, root := testApp(t), privateTempDir(t)
+	if err := os.WriteFile(filepath.Join(root, "version.cmd"), []byte("@echo 1.2.3\r\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	config := "profile='app'\n[commands.web]\nexec=" + fixtureExec(t, "true") + "\n[requirements.tools.fixture]\nexecutable='./version.cmd'\nversion='1.2.3'\nversion_args=['50% complete']\n"
+	if err := os.WriteFile(filepath.Join(root, "devtools.toml"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, diagnostic := invoke(t, app, "", "doctor", "--dir", root, "--check", "web")
+	if code != 3 || out != "" || !strings.Contains(diagnostic, "Windows batch argument 1") || strings.Contains(diagnostic, "50% complete") {
+		t.Fatalf("doctor did not diagnose the version probe launcher: %d %s %s", code, out, diagnostic)
+	}
+}
+
 func TestWindowsProxyRunChecksBoundLauncherBeforeRoutes(t *testing.T) {
 	root := privateTempDir(t)
 	t.Chdir(root)

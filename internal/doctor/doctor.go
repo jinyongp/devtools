@@ -245,7 +245,31 @@ func CheckRequirements(ctx context.Context, in Input) []Check {
 					}
 					message = "Executable " + t.Executable + " is unavailable: " + explanation + "."
 				}
-			} else if t.Version != "" {
+			} else {
+				var argv []string
+				switch {
+				case t.Version != "":
+					argv = append([]string{path}, t.VersionArgs...)
+				case in.CheckInvocation && id == "command_executable":
+					argv = in.Args
+				case in.CheckInvocation && id == "readiness_executable":
+					argv = in.ReadyExec
+				}
+				if len(argv) > 0 {
+					launchError = process.ValidateExecInput(argv, process.CompleteEnvironment(parent))
+					if launchError == nil {
+						launchError = process.ValidateResolvedInvocation(path, argv[1:])
+					}
+				}
+			}
+			if launchError != nil {
+				status, reason, message = "fail", launchError.Code, launchError.Message
+				if fields, ok := launchError.Details["facts"].(map[string]any); ok {
+					for key, value := range fields {
+						facts[key] = value
+					}
+				}
+			} else if status == "pass" && t.Version != "" {
 				var observed string
 				reason, observed = probe(ctx, path, t.VersionArgs, in.Directory, parent)
 				if observed != "" {
@@ -265,46 +289,27 @@ func CheckRequirements(ctx context.Context, in Input) []Check {
 				if reason == "deadline_exceeded" || reason == "canceled" {
 					status = "unknown"
 				}
-				explanation := map[string]string{"version_match": "satisfies the declared version requirement", "version_mismatch": "does not satisfy the declared version requirement", "deadline_exceeded": "could not be checked before the diagnosis deadline", "canceled": "was not checked because diagnosis was canceled", "timeout": "did not finish its version probe within 3s", "version_unreadable": "did not return a supported version token", "probe_failed": "did not complete its version probe successfully", "output_limit": "exceeded the version probe output limit", "executable_changed": "changed during the version check"}[reason]
+				explanation := map[string]string{"version_match": "satisfies the declared version requirement", "version_mismatch": "does not satisfy the declared version requirement", "deadline_exceeded": "could not be checked before the diagnosis deadline", "canceled": "was not checked because diagnosis was canceled", "timeout": "did not finish its version probe within 3s", "version_unreadable": "did not return a supported version token", "probe_failed": "did not complete its version probe successfully", "output_limit": "exceeded the version probe output limit", "executable_changed": "changed during the version check", protocol.ExecutableDependencyMissing: "could not start its version probe. Check its script interpreter or runtime loader"}[reason]
 				if explanation == "" {
 					explanation = "could not complete its version check"
 				}
 				message = "Executable " + t.Executable + " " + explanation + "."
 			}
-			if in.CheckInvocation && status == "pass" {
-				var argv []string
-				switch id {
-				case "command_executable":
-					argv = in.Args
-				case "readiness_executable":
-					argv = in.ReadyExec
-				}
-				if len(argv) > 0 {
-					launchError = process.ValidateExecInput(argv, parent)
-					if launchError == nil {
-						launchError = process.ValidateResolvedInvocation(path, argv[1:])
-					}
-					if launchError != nil {
-						status, reason, message = "fail", launchError.Code, launchError.Message
-						if field, ok := launchError.Details["facts"].(map[string]any); ok {
-							for key, value := range field {
-								facts[key] = value
-							}
-						}
-					}
-				}
-			}
 		}
 		i := add(id, status, reason, message)
 		checks[i].Target = map[string]any{"kind": "tool", "name": name, "profile": in.Profile, "env": in.Env}
 		checks[i].Facts = facts
-		if identity != nil && t.Version != "" {
+		if identity != nil && t.Version != "" && launchError == nil {
 			args, _ := json.Marshal(t.VersionArgs)
 			lookups = append(lookups, lookedUp{info: identity, args: string(args), version: t.Version, check: i})
 		}
 		if status != "pass" {
 			if launchError != nil {
-				checks[i].Remedies = []protocol.Remedy{Remedy("Correct the selected executable or its arguments in devtools.toml.", nil)}
+				fix := "Correct the selected executable or its arguments in devtools.toml."
+				if t.Version != "" {
+					fix = "Correct the tool executable or version_args in devtools.toml."
+				}
+				checks[i].Remedies = []protocol.Remedy{Remedy(fix, nil)}
 			} else {
 				checks[i].Remedies = []protocol.Remedy{toolRemedy(reason)}
 			}
@@ -463,6 +468,8 @@ func toolRemedy(reason string) protocol.Remedy {
 		message = "Review version_args and the probe's version output; no supported version token was read."
 	case "probe_failed":
 		message = "Review version_args and why the version probe could not exit successfully."
+	case protocol.ExecutableDependencyMissing:
+		message, effect = "Make the script interpreter or runtime loader available to the version probe, then retry.", "system_write"
 	case "output_limit":
 		message = "Review version_args and reduce version probe output to the combined 16 KiB limit."
 	case "executable_changed":

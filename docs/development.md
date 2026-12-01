@@ -8,7 +8,7 @@ CI·로컬 검사의 역할과 수동 진단 구분은 [검증 구성](verificat
 
 ## 개발 도구와 첫 빌드
 
-Go 1.27.x(`go.mod`의 정확한 버전은 1.27.3), Node.js 24.x, Python 3, Git과
+Go 1.27.x(`go.mod`의 정확한 버전은 1.27.4), Node.js 24.x, Python 3, Git과
 `uvx`를 포함한 uv가 필요하다. macOS·Linux·WSL의 설치 시나리오는 curl·OpenSSL·tar·POSIX sh도 사용한다.
 프로젝트 명령은 `devtools.toml`에 `{목적}:{명령}` 이름으로 선언되어 있다.
 먼저 이 checkout의 CLI를 빌드해 PATH 앞에 둔다.

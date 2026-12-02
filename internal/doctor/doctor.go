@@ -17,7 +17,6 @@ import (
 	"github.com/jinyongp/devtools/internal/project"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/values"
-	"github.com/jinyongp/devtools/internal/versionrange"
 )
 
 type Check struct {
@@ -192,21 +191,24 @@ func CheckRequirements(ctx context.Context, in Input) []Check {
 		in.SearchOrigin = "parent"
 	}
 	type lookedUp struct {
-		info          os.FileInfo
-		args, version string
-		check         int
+		info  os.FileInfo
+		probe string
+		tool  project.Tool
+		check int
 	}
 	lookups := []lookedUp{}
 	tool := func(id, name string, t project.Tool) {
 		t = t.WithDefaults(name)
+		expected := t.VersionRequirement()
 		status, reason, message := "pass", "present", "Executable "+t.Executable+" is available."
 		facts := map[string]any{"executable": t.Executable, "search_origin": in.SearchOrigin}
-		if t.Version != "" {
-			facts["expected_version"] = t.Version
+		if expected != "" {
+			facts["expected_version"] = expected
 		}
 		var identity os.FileInfo
 		var launchError *protocol.Error
-		independent := t.Version == "" && !strings.Contains(t.Executable, "${") && strings.ContainsAny(t.Executable, `/\`) && (runtime.GOOS != "windows" || filepath.Ext(t.Executable) != "")
+		var result probeResult
+		independent := expected == "" && !strings.Contains(t.Executable, "${") && strings.ContainsAny(t.Executable, `/\`) && (runtime.GOOS != "windows" || filepath.Ext(t.Executable) != "")
 		if ctx.Err() != nil {
 			status, reason, message = "unknown", "deadline_exceeded", "The diagnosis deadline ended before this check."
 			if errors.Is(ctx.Err(), context.Canceled) {
@@ -248,7 +250,7 @@ func CheckRequirements(ctx context.Context, in Input) []Check {
 			} else {
 				var argv []string
 				switch {
-				case t.Version != "":
+				case expected != "":
 					argv = append([]string{path}, t.VersionArgs...)
 				case in.CheckInvocation && id == "command_executable":
 					argv = in.Args
@@ -269,18 +271,20 @@ func CheckRequirements(ctx context.Context, in Input) []Check {
 						facts[key] = value
 					}
 				}
-			} else if status == "pass" && t.Version != "" {
-				var observed string
-				reason, observed = probe(ctx, path, t.VersionArgs, in.Directory, parent)
-				if observed != "" {
-					facts["observed_version"] = observed
+			} else if status == "pass" && expected != "" {
+				result = evaluateProbe(probe(ctx, path, name, t, in.Directory, parent), t)
+				reason = result.reason
+				if result.observed != "" && t.VersionExact == "" {
+					facts["observed_version"] = result.observed
 				}
-				if reason == "version_token" {
-					if versionrange.Matches(t.Version, observed) {
-						reason = "version_match"
-					} else {
-						reason = "version_mismatch"
-					}
+				if result.detail != "" {
+					facts["probe_detail"] = result.detail
+				}
+				if result.exitCode != 0 {
+					facts["probe_exit_code"] = result.exitCode
+				}
+				if t.VersionOutput != nil {
+					facts["probe_stream"] = t.VersionOutput.Stream
 				}
 				status = "fail"
 				if reason == "version_match" {
@@ -289,38 +293,35 @@ func CheckRequirements(ctx context.Context, in Input) []Check {
 				if reason == "deadline_exceeded" || reason == "canceled" {
 					status = "unknown"
 				}
-				explanation := map[string]string{"version_match": "satisfies the declared version requirement", "version_mismatch": "does not satisfy the declared version requirement", "deadline_exceeded": "could not be checked before the diagnosis deadline", "canceled": "was not checked because diagnosis was canceled", "timeout": "did not finish its version probe within 3s", "version_unreadable": "did not return a supported version token", "probe_failed": "did not complete its version probe successfully", "output_limit": "exceeded the version probe output limit", "executable_changed": "changed during the version check", protocol.ExecutableDependencyMissing: "could not start its version probe. Check its script interpreter or runtime loader"}[reason]
-				if explanation == "" {
-					explanation = "could not complete its version check"
-				}
-				message = "Executable " + t.Executable + " " + explanation + "."
+				message = versionProbeMessage(t, result)
 			}
 		}
 		i := add(id, status, reason, message)
 		checks[i].Target = map[string]any{"kind": "tool", "name": name, "profile": in.Profile, "env": in.Env}
 		checks[i].Facts = facts
-		if identity != nil && t.Version != "" && launchError == nil {
-			args, _ := json.Marshal(t.VersionArgs)
-			lookups = append(lookups, lookedUp{info: identity, args: string(args), version: t.Version, check: i})
+		if identity != nil && expected != "" && launchError == nil {
+			lookups = append(lookups, lookedUp{info: identity, probe: t.VersionProbeKey(), tool: t, check: i})
 		}
+		var field []string
 		if status != "pass" {
 			if launchError != nil {
 				fix := "Correct the selected executable or its arguments in devtools.toml."
-				if t.Version != "" {
+				if expected != "" {
 					fix = "Correct the tool executable or version_args in devtools.toml."
 				}
 				checks[i].Remedies = []protocol.Remedy{Remedy(fix, nil)}
+			} else if result.reason != "" {
+				remedy, sourceField := versionProbeRemedy(t, result)
+				checks[i].Remedies = []protocol.Remedy{remedy}
+				field = sourceField
 			} else {
 				checks[i].Remedies = []protocol.Remedy{toolRemedy(reason)}
-			}
-			if reason == "version_mismatch" {
-				checks[i].Remedies[0].Message = fmt.Sprintf("Use %s %s in the selected execution environment, then retry the original command.", t.Executable, t.Version)
 			}
 		}
 		if id == "command_executable" && in.Command == "" && in.ExecutableOffset != nil {
 			checks[i].Sources = append(checks[i].Sources, configcontract.Source{Kind: "argv", Path: []string{"child_args", "0"}, Offset: in.ExecutableOffset})
 		} else if in.Source != nil && (in.Command != "" || id != "command_executable" && id != "readiness_executable") {
-			path := []string{"tools", name}
+			path := append([]string{"tools", name}, field...)
 			if id == "command_executable" {
 				path = []string{"commands", in.Command, "exec", "0"}
 			}
@@ -346,20 +347,20 @@ func CheckRequirements(ctx context.Context, in Input) []Check {
 			continue
 		}
 		members := []int{}
-		requirements := []string{}
+		var requirements []project.Tool
 		for j, item := range lookups {
-			if !grouped[j] && first.args == item.args && os.SameFile(first.info, item.info) {
+			if !grouped[j] && first.probe == item.probe && os.SameFile(first.info, item.info) {
 				grouped[j] = true
 				members = append(members, item.check)
-				requirements = append(requirements, item.version)
+				requirements = append(requirements, item.tool)
 			}
 		}
-		if !versionrange.Intersects(requirements...) {
+		if !project.VersionRequirementsIntersect(requirements) {
 			for _, index := range members {
 				checks[index].Status = "fail"
 				checks[index].Reason = "version_conflict"
-				checks[index].Message = "The same executable and probe arguments have version requirements with no common version."
-				checks[index].Remedies = []protocol.Remedy{{Effect: "config_write", Argv: []string{}, RequiredInputs: []string{}, Message: "Reconcile the version ranges declared for this executable."}}
+				checks[index].Message = "The same executable, arguments, and version output selector have incompatible version requirements."
+				checks[index].Remedies = []protocol.Remedy{{Effect: "config_write", Argv: []string{}, RequiredInputs: []string{}, Message: "Edit the version requirements at the indicated tool declarations so they accept a common version."}}
 			}
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/jinyongp/devtools/internal/project"
 	"github.com/jinyongp/devtools/internal/projectfile"
 )
 
@@ -118,6 +119,33 @@ func TestPartialPatchRenameAndNoop(t *testing.T) {
 	r = edit(t, path, r.Revision, false, Operation{Op: "command.update", Name: "개발.web", Value: map[string]any{"exec": []any{"node", "dev"}}})
 	if r.Changed || r.WouldChange {
 		t.Fatal("semantic no-op rewrote source", r)
+	}
+}
+
+func TestEditToolVersionOutputRoundTrip(t *testing.T) {
+	path, revision := fixture(t, "profile='sample'\n[tools]\nvendor={version='1.2.3'}\n[defaults]\ntools=['vendor']\n")
+	replacement := Operation{Op: "tool.update", Name: "vendor", Value: map[string]any{
+		"version":        nil,
+		"version_exact":  "R2026b",
+		"version_args":   []any{"about"},
+		"version_output": map[string]any{"stream": "stderr", "json_pointer": "/release"},
+	}}
+	result := edit(t, path, revision, false, replacement)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, failure := project.ParseDocument(data, path, filepath.Dir(path))
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	tool := doc.Context.Requirements.Tools["vendor"]
+	if tool.Version != "" || tool.VersionExact != "R2026b" || tool.VersionOutput == nil ||
+		tool.VersionOutput.Stream != "stderr" || tool.VersionOutput.JSONPointer != "/release" {
+		t.Fatalf("unexpected persisted probe: %+v", tool)
+	}
+	if edit(t, path, result.Revision, false, replacement).Changed {
+		t.Fatal("the same edit changed the configuration twice")
 	}
 }
 func TestFailuresDoNotPublish(t *testing.T) {

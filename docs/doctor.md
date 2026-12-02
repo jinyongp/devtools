@@ -107,10 +107,11 @@ devtools doctor --dir ../another-worktree --check
 기존 legacy requirements도 같은 실행 의미로 검사한다.
 명령의 argv[0]과 독립적인 필수 도구를 모두 확인하므로 실행 파일이 없어도 나머지 결과를 얻는다.
 
-정확한 version을 선언하면 `version_args`(기본 `["--version"]`)로 probe한다.
-첫 숫자형 버전을 비교하고, timeout·비정상 종료·출력 상한·버전 불일치를 구분한다.
-도구당 제한은 3초, 합산 출력 상한은 16 KiB다. probe 원문 출력은 반환하지 않는다.
-같은 invocation의 동일 실행 파일·인자·환경 검사는 공유하며 기대 버전은 각각 비교한다.
+버전 조건을 선언하면 `version_args`(기본 `["--version"]`)로 검사한다.
+stdout과 stderr에서 제품 버전을 찾거나 `version_output`의 스트림과 필드를 읽는다.
+서로 다른 후보, 판독 실패, 조건 불일치, 비정상 종료, 시간 제한과 출력 상한은 다른 사유로 표시한다.
+도구당 제한은 3초, 합산 출력 상한은 16 KiB다. 보고서에는 안전한 관측값과 복구에 필요한 사실을 표시한다.
+같은 호출의 동일 실행 파일, 인수, 환경, 출력 선택은 검사 결과를 공유하며 기대 버전은 각각 비교한다.
 
 진단은 vault를 열거나 세션 idle을 연장하지 않는다. public 검색 값과 인증된 metadata만 사용하고
 secret 본문을 읽거나 probe에 전달하지 않는다. 인증할 수 없는 입력은 unknown,

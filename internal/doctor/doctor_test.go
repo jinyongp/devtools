@@ -67,7 +67,8 @@ func TestProbeFailureAndCancellation(t *testing.T) {
 	if checks[0].Status != "fail" || strings.Contains(string(raw), "fixture-secret") {
 		t.Fatal(checks)
 	}
-	if checks[0].Reason != "probe_failed" || checks[0].Remedies[0].Effect != "read" || !strings.Contains(checks[0].Remedies[0].Message, "exit successfully") {
+	if checks[0].Reason != "probe_failed" || checks[0].Remedies[0].Effect != "read" ||
+		checks[0].Facts["probe_exit_code"] == nil || !strings.Contains(checks[0].Remedies[0].Message, "version_args") {
 		t.Fatal(checks)
 	}
 	in.Requirements.Tools["tool"] = project.Tool{Executable: doctorProbeFixture(t, dir, true), Version: "1.2.3"}
@@ -131,10 +132,15 @@ func TestProbeTimeLimitKeepsFailWithReadRecovery(t *testing.T) {
 }
 func TestBoundedProbeOutput(t *testing.T) {
 	b := &limitedOutput{}
-	input := strings.Repeat("x", 32<<10)
-	n, e := b.Write([]byte(input))
-	if e != nil || n != len(input) || b.data.Len() != 16<<10 || !b.truncated {
-		t.Fatal("output bound")
+	stdout, stderr := probeStream{b, &b.stdout}, probeStream{b, &b.stderr}
+	for _, stream := range []probeStream{stdout, stderr} {
+		input := strings.Repeat("x", 12<<10)
+		if n, e := stream.Write([]byte(input)); e != nil || n != len(input) {
+			t.Fatalf("output writer returned %d, %v", n, e)
+		}
+	}
+	if b.stdout.Len() != 12<<10 || b.stderr.Len() != 4<<10 || !b.truncated {
+		t.Fatal("combined output bound")
 	}
 }
 

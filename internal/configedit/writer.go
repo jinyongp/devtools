@@ -222,7 +222,7 @@ func write(doc *project.Document, desired map[string]any) ([]byte, *protocol.Err
 }
 
 func ordered(fields []string, path []string) []string {
-	order := []string{"profile", "bundle", "env_files", "exec", "inject", "env", "output", "stdout", "stderr", "values_update", "ready", "serve", "bind", "requires", "tools", "vars", "secs", "tool_overrides", "executable", "version", "version_args"}
+	order := []string{"profile", "bundle", "env_files", "exec", "inject", "env", "output", "stdout", "stderr", "values_update", "ready", "serve", "bind", "requires", "tools", "vars", "secs", "tool_overrides", "executable", "version", "version_exact", "version_args", "version_output"}
 	rank := func(s string) int {
 		for i, v := range order {
 			if v == s {

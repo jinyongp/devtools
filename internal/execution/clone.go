@@ -13,8 +13,7 @@ func cloneRequirements(r project.Requirements) project.Requirements {
 	r.Secs = slices.Clone(r.Secs)
 	r.Tools = maps.Clone(r.Tools)
 	for name, tool := range r.Tools {
-		tool.VersionArgs = append([]string{}, tool.VersionArgs...)
-		r.Tools[name] = tool
+		r.Tools[name] = tool.Clone()
 	}
 	return r
 }

@@ -110,7 +110,9 @@ update 규칙은 다음과 같다.
 | 제공한 빈 nested map | 자식 변경 없음. 유효하면 no-op |
 | 유효하지만 실제 선언 변경 없음 | changed=false, 원문 bytes·revision 유지 |
 
-version을 null로 지우면서 version_args를 유지하면 최종 Tool 검증이 실패할 수 있다.
+버전 조건을 지우는 patch에서 `version_args`나 `version_output`도 함께 갱신한다.
+`version`에서 `version_exact`로 전환하는 경우 현재 조건을 제거하고 새 조건과
+출력 선택을 한 요청에 지정한다.
 의존 필드까지 함께 지우는 동작은 자동 추론하지 않는다.
 전체 Tool 교체와 부분 수정의 차이를 help의 최소 예제에서 설명한다.
 

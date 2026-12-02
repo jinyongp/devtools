@@ -57,7 +57,7 @@
     },
     "Version": {
       "type": "string",
-      "description": "npm SemVer range. Partial versions select a release family; three-component versions are exact. Empty requirements are invalid; omit version for presence-only inspection.",
+      "description": "npm SemVer range. Partial versions select a release family; three-component versions are exact. Omit version and version_exact for presence-only inspection.",
       "minLength": 1,
       "maxLength": 128,
       "x-npmRange": true,
@@ -65,6 +65,43 @@
       "not": {
         "pattern": "[^0-9A-Za-z.*+<>=~^| \\-]"
       }
+    },
+    "VersionExact": {
+      "type": "string",
+      "description": "A literal version read using an explicit text or JSON selector.",
+      "minLength": 1,
+      "maxLength": 128,
+      "x-maxUtf8Bytes": 128,
+      "x-versionFormat": "exact"
+    },
+    "VersionOutput": {
+      "type": "object",
+      "properties": {
+        "stream": {
+          "enum": ["stdout", "stderr"]
+        },
+        "pattern": {
+          "type": "string",
+          "description": "Go regular expression whose only capture group is named version.",
+          "minLength": 1,
+          "maxLength": 4096,
+          "x-maxUtf8Bytes": 4096,
+          "x-versionFormat": "pattern"
+        },
+        "json_pointer": {
+          "type": "string",
+          "description": "JSON Pointer to the version string within the selected output document.",
+          "minLength": 1,
+          "maxLength": 4096,
+          "x-maxUtf8Bytes": 4096,
+          "x-versionFormat": "json_pointer"
+        }
+      },
+      "required": ["stream"],
+      "not": {
+        "required": ["pattern", "json_pointer"]
+      },
+      "additionalProperties": false
     },
     "Tool": {
       "type": "object",
@@ -76,6 +113,12 @@
         },
         "version": {
           "$ref": "#/$defs/Version"
+        },
+        "version_exact": {
+          "$ref": "#/$defs/VersionExact"
+        },
+        "version_output": {
+          "$ref": "#/$defs/VersionOutput"
         },
         "version_args": {
           "type": "array",
@@ -90,22 +133,41 @@
       },
       "required": [],
       "additionalProperties": false,
+      "not": {
+        "required": ["version", "version_exact"]
+      },
       "allOf": [
         {
           "if": {
-            "required": [
-              "version_args"
-            ],
-            "properties": {
-              "version_args": {
-                "minItems": 1
+            "anyOf": [
+              {"required": ["version_output"]},
+              {
+                "required": ["version_args"],
+                "properties": {
+                  "version_args": {"minItems": 1}
+                }
               }
-            }
+            ]
           },
           "then": {
-            "required": [
-              "version"
+            "anyOf": [
+              {"required": ["version"]},
+              {"required": ["version_exact"]}
             ]
+          }
+        },
+        {
+          "if": {"required": ["version_exact"]},
+          "then": {
+            "required": ["version_output"],
+            "properties": {
+              "version_output": {
+                "anyOf": [
+                  {"required": ["pattern"]},
+                  {"required": ["json_pointer"]}
+                ]
+              }
+            }
           }
         }
       ]
@@ -133,6 +195,18 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "version_exact": {
+          "anyOf": [
+            {"$ref": "#/$defs/VersionExact"},
+            {"type": "null"}
+          ]
+        },
+        "version_output": {
+          "anyOf": [
+            {"$ref": "#/$defs/VersionOutput"},
+            {"type": "null"}
           ]
         },
         "version_args": {
@@ -1821,6 +1895,15 @@
         "observed_version": {
           "type": "string"
         },
+        "probe_stream": {
+          "enum": ["stdout", "stderr"]
+        },
+        "probe_exit_code": {
+          "type": "integer"
+        },
+        "probe_detail": {
+          "enum": ["both_streams", "stdout", "stderr", "stderr_requires_selection", "no_version_record", "missing_pattern_capture", "missing_json_field", "json_version_not_string", "invalid_json", "invalid_selector", "invalid_version_value", "invalid_version_record", "invalid_semver_value", "execution_error", "nonzero_exit"]
+        },
         "state": {
           "type": "string"
         },
@@ -2711,6 +2794,12 @@
               },
               "version": {
                 "type": "string"
+              },
+              "version_exact": {
+                "$ref": "#/$defs/VersionExact"
+              },
+              "version_output": {
+                "$ref": "#/$defs/VersionOutput"
               },
               "version_args": {
                 "type": "array",

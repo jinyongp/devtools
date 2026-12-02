@@ -70,6 +70,25 @@ func TestProbeUsesBoundSearchEnvironment(t *testing.T) {
 	}
 }
 
+func TestProbeCacheRespectsRegisteredVersionLabel(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "renamed")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf 'vendor 1.2.3\\n'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithCache(context.Background())
+	tool := project.Tool{Version: "1.2"}
+	if got := probe(ctx, path, "other", tool, dir, nil); got.reason != "version_unreadable" {
+		t.Fatalf("unrelated name: %+v", got)
+	}
+	if got := probe(ctx, path, "vendor", tool, dir, nil); got.reason != "version_token" || got.observed != "1.2.3" {
+		t.Fatalf("registered name: %+v", got)
+	}
+	if got := probe(ctx, path, "other", tool, dir, nil); got.reason != "version_unreadable" {
+		t.Fatalf("registered name leaked into another cache lookup: %+v", got)
+	}
+}
+
 func TestProbeDoesNotTruncateInvalidVersionSuffix(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "tool")
@@ -77,9 +96,9 @@ func TestProbeDoesNotTruncateInvalidVersionSuffix(t *testing.T) {
 		if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf '%s\\n' '"+output+"'\n"), 0700); err != nil {
 			t.Fatal(err)
 		}
-		reason, observed := probe(context.Background(), path, nil, dir, nil)
-		if reason != "version_unreadable" || observed != "" {
-			t.Fatalf("%q: %s %q", output, reason, observed)
+		result := probe(context.Background(), path, "tool", project.Tool{}, dir, nil)
+		if result.reason != "version_unreadable" || result.observed != "" {
+			t.Fatalf("%q: %+v", output, result)
 		}
 	}
 }

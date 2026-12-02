@@ -113,6 +113,55 @@
     },
     {
       "schema": "Tool",
+      "valid": true,
+      "value": {
+        "version_exact": "R2026b",
+        "version_output": {"stream": "stderr", "pattern": "(?m)^Release: (?P<version>\\S+)$"}
+      }
+    },
+    {
+      "schema": "Tool",
+      "valid": false,
+      "value": {
+        "version": "1.2",
+        "version_exact": "R2026b",
+        "version_output": {"stream": "stdout", "json_pointer": "/version"}
+      }
+    },
+    {
+      "schema": "Tool",
+      "valid": false,
+      "value": {
+        "version_exact": "R2026b",
+        "version_output": {"stream": "stdout"}
+      }
+    },
+    {
+      "schema": "Tool",
+      "valid": false,
+      "value": {
+        "version": "1.2",
+        "version_output": {"stream": "stdout", "pattern": "^Release: (.+)$"}
+      }
+    },
+    {
+      "schema": "Tool",
+      "valid": false,
+      "value": {
+        "version": "1.2",
+        "version_output": {"stream": "stdout", "json_pointer": "/release/~2"}
+      }
+    },
+    {
+      "schema": "Tool",
+      "valid": false,
+      "value": {
+        "version": "1.2",
+        "version_output": {"stream": "stdout", "pattern": "(?P<version>.+)", "json_pointer": "/version"}
+      }
+    },
+    {
+      "schema": "Tool",
       "valid": false,
       "value": {
         "executable": ""

@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 
+	"github.com/jinyongp/devtools/internal/configcontract"
 	"github.com/jinyongp/devtools/internal/execution"
 	"github.com/jinyongp/devtools/internal/project"
 	"github.com/jinyongp/devtools/internal/protocol"
@@ -36,16 +37,10 @@ type projectCommandReady struct {
 	Timeout string   `json:"timeout"`
 }
 
-type projectCommandTool struct {
-	Executable  string   `json:"executable"`
-	Version     string   `json:"version"`
-	VersionArgs []string `json:"version_args"`
-}
-
 type projectCommandRequirements struct {
-	Tools map[string]projectCommandTool `json:"tools"`
-	Vars  []string                      `json:"vars"`
-	Secs  []string                      `json:"secs"`
+	Tools map[string]project.Tool `json:"tools"`
+	Vars  []string                `json:"vars"`
+	Secs  []string                `json:"secs"`
 }
 
 type projectCommandDetails struct {
@@ -76,10 +71,13 @@ func projectCommandSummarySchema() map[string]any {
 }
 
 func projectCommandRequirementsSchema() map[string]any {
+	output := configcontract.Definition("VersionOutput")["$defs"].(map[string]any)["VersionOutput"]
 	tool := object(map[string]any{
-		"executable":   stringSchema(),
-		"version":      stringSchema(),
-		"version_args": map[string]any{"type": "array", "items": stringSchema()},
+		"executable":     stringSchema(),
+		"version":        stringSchema(),
+		"version_exact":  stringSchema(),
+		"version_args":   map[string]any{"type": "array", "items": stringSchema()},
+		"version_output": output,
 	}, "executable", "version", "version_args")
 	return object(map[string]any{
 		"tools": map[string]any{"type": "object", "additionalProperties": tool},
@@ -251,14 +249,9 @@ func describeProjectCommand(name string, command project.Command, requirements p
 }
 
 func describeProjectCommandRequirements(requirements project.Requirements) projectCommandRequirements {
-	tools := make(map[string]projectCommandTool, len(requirements.Tools))
+	tools := make(map[string]project.Tool, len(requirements.Tools))
 	for name, tool := range requirements.Tools {
-		tool = tool.WithDefaults(name)
-		tools[name] = projectCommandTool{
-			Executable:  tool.Executable,
-			Version:     tool.Version,
-			VersionArgs: append([]string{}, tool.VersionArgs...),
-		}
+		tools[name] = tool.WithDefaults(name)
 	}
 	return projectCommandRequirements{
 		Tools: tools,

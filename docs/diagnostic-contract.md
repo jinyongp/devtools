@@ -221,11 +221,11 @@ public/secret 이름 충돌과 Windows의 대소문자 환경 이름 충돌은 �
 
 ### 도구 검사
 
-각 probe의 제한은 기존 **3s, 합친 stdout/stderr 16 KiB**다.
-출력의 첫 version token을 npm SemVer 범위와 비교한다. token은 128 byte 이내의
-숫자 major.minor[.patch]와 SemVer prerelease/build metadata여야 한다. 두 구성요소 출력은
-비교할 때 patch 0으로 정규화하고, 진단에는 원래 관측 token을 유지한다. 임의 숫자 추출·선행 0·
-네 번째 구성요소·비SemVer suffix를 유효한 버전으로 보정하지 않는다.
+각 probe는 stdout과 stderr를 별도로 수집한다. 제한은 **3s, 합산 16 KiB**다.
+정상 종료 뒤 제품 버전 레코드 또는 `version_output`에서 지정한 필드를 읽는다.
+확정한 값을 npm SemVer 범위나 `version_exact` 조건과 비교한다. SemVer token은 128 byte
+이내의 숫자 major.minor[.patch]와 유효한 prerelease/build metadata를 사용한다. 두 구성요소는
+비교할 때 patch 0으로 정규화한다. 문자 그대로 비교하는 도구의 관측값은 검사 내부에서 사용한다.
 
 | 조건 | status / reason |
 | --- | --- |
@@ -234,8 +234,9 @@ public/secret 이름 충돌과 Windows의 대소문자 환경 이름 충돌은 �
 | 버전 제약 없음, executable 있음 | pass / present |
 | 관측 버전이 범위를 만족 | pass / version_match |
 | 유효한 관측 버전이 범위를 만족하지 않음 | fail / version_mismatch |
-| token 없음 또는 잘못된 SemVer token | fail / version_unreadable |
-| 동일 파일 identity·probe argv의 전체 조건 교집합이 빔 | fail / version_conflict |
+| 서로 다른 버전 후보 | fail / version_ambiguous |
+| 제품 버전 레코드가 없거나 선택한 필드가 유효하지 않음 | fail / version_unreadable |
+| 동일 파일 identity, probe argv, 출력 선택의 전체 조건 교집합이 빔 | fail / version_conflict |
 | probe 비정상 종료·spawn 실패 | fail / probe_failed |
 | probe의 3s 초과 | fail / timeout |
 | 출력 상한 초과 | fail / output_limit |
@@ -246,16 +247,20 @@ public/secret 이름 충돌과 Windows의 대소문자 환경 이름 충돌은 �
 `system_write` 안내를 제공한다. 상위 deadline은 전체 진단 timeout·범위를,
 probe timeout은 고정 3s 제한과 `version_args` 응답성을 검토하도록 한다.
 취소는 의도한 경우에만 재개하고, 인증·binding 미확정은 해당 선행 검사를 먼저 해결한다.
-버전 token 판독·비정상 종료·출력 상한은 probe 설정과 결과를 검토한다.
-이 검토 안내의 effect는 `read`이며 설치 실패를 확정하지 않는다. 직접 executable 실행의
-상위 안내도 원인별 checks를 검토하도록 하고, 지원하지 않는 doctor 명령을 만들지 않는다.
+판독 실패와 후보 충돌은 실제 적용된 도구 선언에서 고칠 `version_args` 또는
+`version_output`을 가리키며 effect는 `config_write`다. 비정상 종료는 확인된 종료
+코드와 버전 인수, 실행 실패는 실행 파일과 런타임, 출력 상한은 버전 전용 인수 검토를
+안내한다. 검토의 effect는 `read`다. 직접 executable 실행의 상위 안내도 원인별
+checks를 사용한다.
 
 모든 결과는 도구 이름과 선언 executable을 제공한다. 버전 제약이 있으면 조기 검색 실패에도 expected_version에 원래 범위를 보존한다.
 교집합이 있지만 현재 관측 버전이 그 밖인 경우는 선언 충돌과 구분한다. 다른 명령이나 probe argv의 조건은 섞지 않는다.
 조회한 private PATH와 실제 절대 executable 경로를 자동 오류에 덤프하지 않는다.
 
-검사는 이름순으로 실행한다. 동일 실행 내에서만 같은 executable identity·size/mtime·probe argv·cwd·
-실제 probe 환경 fingerprint의 결과를 공유한다. fingerprint나 raw 환경은 응답·디스크에 남기지 않는다.
+검사는 이름순으로 실행한다. 동일 실행 내에서 같은 executable identity, size/mtime,
+probe argv, cwd, 출력 선택과 실제 probe 환경 fingerprint의 결과를 공유한다.
+등록한 도구 이름을 제품 헤더 판독에 사용한 경우에는 그 이름도 검사 캐시의 조건으로 사용한다.
+응답과 디스크에는 안전한 검사 결과를 기록한다.
 expected_version은 probe cache와 분리해 각 요구사항을 별도로 판정한다.
 다른 env나 다른 probe argv의 결과를 합치지 않는다. 파일 변경을 관찰하면 cache를 폐기한다.
 cache는 실행 파일의 보안 attestation이나 외부 변경에 대한 완전한 고정을 의미하지 않는다.

@@ -60,9 +60,9 @@ func init() {
 		fmt.Fprint(os.Stderr, "diagnostic")
 		os.Exit(17)
 	case "version-bad":
-		fmt.Print("fixture 1.2.30 CANARY-SECRET\n")
+		fmt.Printf("%s 1.2.30 CANARY-SECRET\n", strings.TrimSuffix(name, ".exe"))
 	case "version":
-		fmt.Print("tool 1.2.3 fixture-secret\n")
+		fmt.Printf("%s 1.2.3 fixture-secret\n", strings.TrimSuffix(name, ".exe"))
 	case "version-fail":
 		fmt.Fprint(os.Stderr, "fixture-secret\n")
 		os.Exit(1)

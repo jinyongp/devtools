@@ -6,20 +6,25 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/jinyongp/devtools/internal/process"
+	"github.com/jinyongp/devtools/internal/project"
 	"github.com/jinyongp/devtools/internal/protocol"
-	"github.com/jinyongp/devtools/internal/versionrange"
 )
 
+type probeResult struct {
+	reason, observed, detail string
+	exitCode                 int
+}
+
 type cacheEntry struct {
-	info             os.FileInfo
-	key              [32]byte
-	reason, observed string
+	info   os.FileInfo
+	key    [32]byte
+	label  string
+	result probeResult
 }
 type Cache struct {
 	mu      sync.Mutex
@@ -31,19 +36,18 @@ func WithCache(ctx context.Context) context.Context {
 	return context.WithValue(ctx, cacheKey{}, &Cache{})
 }
 
-var versions = regexp.MustCompile(`[0-9]+(?:\.[0-9]+)+[0-9A-Za-z.+_-]*`)
-
-func probe(ctx context.Context, path string, args []string, dir string, environment []string) (string, string) {
+func probe(ctx context.Context, path, name string, tool project.Tool, dir string, environment []string) probeResult {
 	info, _ := os.Stat(path)
-	raw, _ := json.Marshal([]any{args, dir, environment})
+	raw, _ := json.Marshal([]any{path, tool.VersionProbeKey(), dir, environment})
 	key := sha256.Sum256(raw)
+	label := strings.ToLower(name)
 	cache, _ := ctx.Value(cacheKey{}).(*Cache)
 	if cache != nil {
 		cache.mu.Lock()
 		for _, e := range cache.entries {
-			if e.key == key && info != nil && e.info != nil && os.SameFile(info, e.info) && info.Size() == e.info.Size() && info.ModTime() == e.info.ModTime() {
+			if e.key == key && (e.label == "" || e.label == label) && info != nil && e.info != nil && os.SameFile(info, e.info) && info.Size() == e.info.Size() && info.ModTime() == e.info.ModTime() {
 				cache.mu.Unlock()
-				return e.reason, e.observed
+				return e.result
 			}
 		}
 		cache.mu.Unlock()
@@ -51,57 +55,79 @@ func probe(ctx context.Context, path string, args []string, dir string, environm
 	bounded, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	output := &limitedOutput{}
-	code, e := process.Execute(bounded, append([]string{path}, args...), dir, environment, nil, output, output)
-	reason, observed := "version_token", versions.FindString(output.data.String())
-	if !versionrange.Observed(observed) {
-		observed = ""
-	}
+	code, e := process.Execute(bounded, append([]string{path}, tool.VersionArgs...), dir, environment, nil,
+		probeStream{output, &output.stdout}, probeStream{output, &output.stderr})
+	var result probeResult
+	cacheLabel := ""
 	switch {
 	case ctx.Err() != nil:
-		reason = "deadline_exceeded"
+		result.reason = "deadline_exceeded"
 		if errors.Is(ctx.Err(), context.Canceled) {
-			reason = "canceled"
+			result.reason = "canceled"
 		}
 	case bounded.Err() != nil:
-		reason = "timeout"
+		result.reason = "timeout"
 	case output.truncated:
-		reason = "output_limit"
+		result.reason = "output_limit"
 	case e != nil && e.Details["reason"] == protocol.ExecutableDependencyMissing:
-		reason = protocol.ExecutableDependencyMissing
-	case e != nil || code != 0:
-		reason = "probe_failed"
-	case observed == "":
-		reason = "version_unreadable"
-	}
-	if reason != "version_token" {
-		observed = ""
+		result.reason = protocol.ExecutableDependencyMissing
+	case e != nil:
+		result = probeResult{reason: "probe_failed", detail: "execution_error"}
+	case code != 0:
+		result = probeResult{reason: "probe_failed", detail: "nonzero_exit", exitCode: code}
+	default:
+		executable := versionExecutableName(path)
+		read := func(names ...string) probeResult {
+			if tool.VersionOutput == nil {
+				return detectVersion(output.stdout.String(), output.stderr.String(), names...)
+			}
+			return selectVersion(output.stdout.String(), output.stderr.String(), *tool.VersionOutput, names...)
+		}
+		result = read(executable)
+		if result.reason == "version_unreadable" && result.detail != "invalid_version_record" &&
+			(tool.VersionOutput == nil || tool.VersionOutput.Pattern == "" && tool.VersionOutput.JSONPointer == "") {
+			// A registered product name can identify a renamed executable. Only
+			// results that did not need this fallback can be shared across names.
+			cacheLabel = label
+			if label != "" && label != executable {
+				result = read(executable, label)
+			}
+		}
 	}
 	if after, err := os.Stat(path); ctx.Err() == nil && (err != nil || info == nil || !os.SameFile(info, after) || info.Size() != after.Size() || info.ModTime() != after.ModTime()) {
-		reason, observed = "executable_changed", ""
+		result = probeResult{reason: "executable_changed"}
 	}
 	if cache != nil && ctx.Err() == nil {
 		cache.mu.Lock()
-		cache.entries = append(cache.entries, cacheEntry{info: info, key: key, reason: reason, observed: observed})
+		cache.entries = append(cache.entries, cacheEntry{info: info, key: key, label: cacheLabel, result: result})
 		cache.mu.Unlock()
 	}
-	return reason, observed
+	return result
 }
+
+const probeOutputLimit = 16 << 10
 
 type limitedOutput struct {
-	mu        sync.Mutex
-	data      strings.Builder
-	truncated bool
+	mu             sync.Mutex
+	stdout, stderr strings.Builder
+	truncated      bool
 }
 
-func (b *limitedOutput) Write(p []byte) (int, error) {
+type probeStream struct {
+	output *limitedOutput
+	stream *strings.Builder
+}
+
+func (w probeStream) Write(p []byte) (int, error) {
+	b := w.output
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	n := len(p)
-	remaining := (16 << 10) - b.data.Len()
+	remaining := probeOutputLimit - b.stdout.Len() - b.stderr.Len()
 	if len(p) > remaining {
 		p = p[:remaining]
 		b.truncated = true
 	}
-	_, _ = b.data.Write(p)
+	_, _ = w.stream.Write(p)
 	return n, nil
 }

@@ -80,9 +80,37 @@ CLI를 업데이트하지 않고 문서나 Skill만 갱신해도 설치본의 �
 build metadata는 버전 우선순위 비교에 영향을 주지 않는다.
 
 조건은 128 byte 이내이며 빈 문자열·공백만 있는 값·제어문자는 거절한다.
-`*`는 모든 정식 버전을 검사한다. `version`을 생략하면 버전 probe 없이 실행 파일 존재만 검사한다.
+`*`는 모든 정식 버전을 검사한다. 버전 조건을 생략한 도구는 실행 파일의 존재를 검사한다.
 설치·전환은 fnm/mise 등 기존 관리자로 수행한다. devtools는 선택된 실행 파일이 조건에 맞는지 검사하며,
 `latest`/`lts` 해석이나 `.node-version` 자동 동기화는 하지 않는다.
+
+### 버전 출력 지정하기
+
+기본 검사는 버전만 있는 줄과 제품 헤더의 버전 필드를 읽는다. stdout에 확인된 버전이
+있으면 그 값을 사용하고, stdout이 비어 있으면 stderr의 버전도 읽는다. 서로 다른
+버전 레코드가 확인되면 `version_ambiguous`로 보고한다.
+
+도구가 여러 버전을 출력하면 `version_args`에 제품 버전만 표시하는 인수를 지정하거나
+`version_output`에서 읽을 스트림과 필드를 지정한다.
+
+- `stream`은 `stdout` 또는 `stderr`다. 스트림만 지정하면 그 스트림에서 기본 레코드 규칙을 적용한다.
+- `pattern`은 `version`이라는 이름의 캡처 그룹 하나를 사용하는 Go 정규식이다.
+  그 외의 그룹은 `(?:…)`로 묶는다. 여러 줄에서 줄 시작과 끝을 매칭하려면 `(?m)`을 사용한다.
+- `json_pointer`는 JSON 문서에서 버전 문자열까지의 경로다. 예를 들어 `/clientVersion/gitVersion`으로 지정한다.
+  `pattern`과 `json_pointer` 중 하나를 사용한다.
+
+같은 필드에서 읽은 값이 도구 고유 표기라면 `version_exact`로 문자 그대로 비교한다.
+아래는 stderr의 `Release: R2026b` 줄을 읽는 설정이다.
+
+```toml
+[tools.vendor]
+version_exact = "R2026b"
+version_args = ["about"]
+version_output = { stream = "stderr", pattern = '(?m)^Release: (?P<version>\S+)$' }
+```
+
+`version_exact`을 쓰려면 텍스트 캡처나 JSON 필드를 지정한다. `version`은 범위 비교,
+`version_exact`은 정확한 값 비교 중 하나를 선택하는 필드다.
 
 ### 기존 버전 설정을 옮길 때
 

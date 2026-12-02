@@ -111,6 +111,10 @@ func (e *Issue) Error() string { return e.Reason }
 // Decode rejects lossy encoding/json recovery and numeric conversions before the
 // schema engine sees an instance. Errors never include an input value.
 func Decode(data []byte) (any, *Issue) {
+	return decodeJSON(data, true)
+}
+
+func decodeJSON(data []byte, integersOnly bool) (any, *Issue) {
 	if len(data) > Limit {
 		return nil, &Issue{Reason: "limit_exceeded", Rule: "maximum_bytes", Offset: -1}
 	}
@@ -175,6 +179,9 @@ func Decode(data []byte) (any, *Issue) {
 			}
 			return bad("invalid_value")
 		case json.Number:
+			if !integersOnly {
+				return t, nil
+			}
 			s := string(t)
 			if len(s) > 20 || strings.ContainsAny(s, ".eE") {
 				return bad("invalid_type")
@@ -276,6 +283,40 @@ func (npmRange) LocalizedString(p *message.Printer) string {
 	return p.Sprintf("Expected a nonempty npm SemVer range of at most 128 bytes")
 }
 
+type versionFormat string
+
+func (f versionFormat) Validate(ctx *jsonschema.ValidatorContext, value any) {
+	s, ok := value.(string)
+	if !ok {
+		return
+	}
+	valid := false
+	switch f {
+	case "exact":
+		valid = ValidExactVersion(s)
+	case "pattern":
+		valid = VersionPattern(s) != nil
+	case "json_pointer":
+		valid = versionPointer(s) != nil
+	}
+	if !valid {
+		ctx.AddError(f)
+	}
+}
+
+func (f versionFormat) KeywordPath() []string { return []string{"x-versionFormat"} }
+
+func (f versionFormat) LocalizedString(p *message.Printer) string {
+	switch f {
+	case "exact":
+		return p.Sprintf("Expected a nonempty printable version of at most 128 bytes without surrounding whitespace")
+	case "pattern":
+		return p.Sprintf("Expected a Go regular expression whose only capture group is named version")
+	default:
+		return p.Sprintf("Expected a JSON Pointer starting with / and using ~0 or ~1 for escapes")
+	}
+}
+
 func compile() {
 	c := jsonschema.NewCompiler()
 	c.UseLoader(offlineLoader{})
@@ -283,6 +324,12 @@ func compile() {
 	c.RegisterVocabulary(&jsonschema.Vocabulary{URL: "urn:devtools:npm-range", Compile: func(_ *jsonschema.CompilerContext, obj map[string]any) (jsonschema.SchemaExt, error) {
 		if obj["x-npmRange"] == true {
 			return npmRange{}, nil
+		}
+		return nil, nil
+	}})
+	c.RegisterVocabulary(&jsonschema.Vocabulary{URL: "urn:devtools:version-output", Compile: func(_ *jsonschema.CompilerContext, obj map[string]any) (jsonschema.SchemaExt, error) {
+		if format, ok := obj["x-versionFormat"].(string); ok {
+			return versionFormat(format), nil
 		}
 		return nil, nil
 	}})

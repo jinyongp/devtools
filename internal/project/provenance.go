@@ -13,7 +13,7 @@ type Provenance struct {
 }
 
 func (d *Document) CommandSource(name string, path []string) configcontract.Source {
-	if len(path) == 2 && path[0] == "tools" {
+	if len(path) >= 2 && path[0] == "tools" {
 		key := path[1]
 		candidates := [][]string{{"commands", name, "tool_overrides", key}, {"tools", key}}
 		if d.Format == "legacy" {
@@ -21,7 +21,7 @@ func (d *Document) CommandSource(name string, path []string) configcontract.Sour
 		}
 		for _, candidate := range candidates {
 			if _, ok := declaredAt(d.Raw, candidate); ok {
-				return d.Source(candidate)
+				return d.Source(append(candidate, path[2:]...))
 			}
 		}
 	}
@@ -158,7 +158,7 @@ func (d *Document) ProvenanceFor(name string, overrides map[string]configcontrac
 				base = local
 			}
 		}
-		for _, field := range []string{"executable", "version", "version_args"} {
+		for _, field := range []string{"executable", "version", "version_exact", "version_args", "version_output"} {
 			sources := append([]configcontract.Source{}, selected...)
 			path := append(append([]string{}, base...), field)
 			if _, ok := declaredAt(d.Raw, path); ok {

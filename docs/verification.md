@@ -90,7 +90,7 @@ Windows는 여섯 suite의 합집합으로 전체 패키지를 검사한다. han
 실제 다른 SID의 fixture, `-p 1`, native peer의 skip 금지, package shim, ARM64 x64 provider,
 handle 누수 mutation, 반복 lifecycle/TLS, 설치 중 실행 파일 교체는 유지한다.
 Release의 exact-SHA 재사용 판정도 같은 전체 suite step의 성공을 요구한다.
-Windows native 작업은 러너의 로컬 앱 데이터 볼륨이 NTFS인지 확인하고 그 볼륨에 검증할 SHA의
+Windows native 작업은 러너의 시스템 볼륨이 로컬 NTFS인지 확인하고 짧은 경로에 검증할 SHA의
 worktree와 임시 디렉터리를 준비한다. GitHub 체크아웃이 ReFS에 있으면 해당 경로에 암호화
 프로필 내보내기가 거절되고 파일이 남지 않는지도 검사한다. 플랫폼 간 가져오기는 받은
 암호화 파일을 Windows의 NTFS 임시 디렉터리에 놓고 실행한다.

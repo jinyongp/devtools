@@ -188,7 +188,7 @@ def main():
     parser.add_argument('--reject-output-under', type=Path)
     parser.add_argument('--evidence', type=Path)
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix='devtools-profile-exchange-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='dvt-xfer-') as temporary:
         root = Path(temporary)
         try:
             if args.mode == 'export':

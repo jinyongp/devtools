@@ -4,17 +4,19 @@ $ErrorActionPreference = 'Stop'
 
 # The Actions checkout and RUNNER_TEMP can be on a ReFS Dev Drive. Native
 # CLI execution and protected fixtures exercise Devtools' local NTFS contract.
-$local = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
-$volume = Get-Volume -FilePath $local
+$windows = [Environment]::GetFolderPath([Environment+SpecialFolder]::Windows)
+$drive = [IO.Path]::GetPathRoot($windows)
+$volume = Get-Volume -FilePath $drive
 if (-not $volume -or $volume.FileSystem -ne 'NTFS' -or $volume.DriveType -ne 'Fixed') {
-    throw 'Native Devtools validation needs LocalApplicationData on a fixed NTFS volume.'
+    throw 'Native Devtools validation needs the Windows system volume to be fixed and NTFS.'
 }
 $checkoutVolume = Get-Volume -FilePath $env:GITHUB_WORKSPACE
 Write-Host "GitHub checkout filesystem: $($checkoutVolume.FileSystem); native validation filesystem: $($volume.FileSystem)"
 
-$root = Join-Path $local ('dvt-ci-' + [Guid]::NewGuid().ToString('N').Substring(0, 12))
-$temp = Join-Path $root 'tmp'
-New-Item -ItemType Directory -Path $root, $temp | Out-Null
+# Leave room for nested fixtures and long logical receipt names even when
+# legacy Windows path limits apply to the host's test tools.
+$root = Join-Path $drive ('dvt-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Path $root | Out-Null
 
 if ($Commit) {
     $workspace = Join-Path $root 'src'
@@ -25,4 +27,4 @@ if ($Commit) {
     "workspace=$workspace" >> $env:GITHUB_OUTPUT
 }
 "checkout_filesystem=$($checkoutVolume.FileSystem)" >> $env:GITHUB_OUTPUT
-@("TEMP=$temp", "TMP=$temp") >> $env:GITHUB_ENV
+@("TEMP=$root", "TMP=$root") >> $env:GITHUB_ENV

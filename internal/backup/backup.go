@@ -574,7 +574,15 @@ func (e Engine) createArchive(ctx context.Context, profile, output string, encod
 		if errors.Is(err, os.ErrExist) {
 			return CreateResult{}, outputExistsFailure(output, profile)
 		}
-		return CreateResult{}, failure("backup_error")
+		failure := protocol.WithStorageDetails(
+			protocol.NewError("backup_error", "Cannot write the encrypted archive.", 3, nil),
+			"backup", "write_archive", "archive_output", err,
+		)
+		// A directory named like a managed store is still the caller's output.
+		if failure.Code == "backup_error" {
+			failure.Details["resource"] = "archive_output"
+		}
+		return CreateResult{}, failure
 	}
 	return CreateResult{Path: output, Profiles: summaries(s), CreatedAt: s.Created}, nil
 }

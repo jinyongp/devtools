@@ -185,6 +185,36 @@ func TestProfileExportExistingOutputFailsBeforeSnapshot(t *testing.T) {
 	}
 }
 
+func TestProfileExportReportsAndRecoversMissingOutputParent(t *testing.T) {
+	root := privateTempDir(t)
+	t.Chdir(root)
+	app := testApp(t)
+	outputData(t, app, []string{"var", "set", "MODE", "--profile", "app", "--value", "portable"})
+	parent := filepath.Join(root, "private-export-directory")
+	output := filepath.Join(parent, "profile.age")
+	const passphrase = "synthetic-test-passphrase"
+	args := []string{"profile", "export", "--profile", "app", "--passphrase-stdin", "--output", output}
+
+	code, out, diagnostic := invoke(t, app, passphrase+"\n", args...)
+	if code != 3 || out != "" ||
+		!strings.Contains(diagnostic, `"reason":"not_found"`) ||
+		!strings.Contains(diagnostic, `"resource":"archive_output"`) ||
+		!strings.Contains(diagnostic, "Create the --output parent directory") ||
+		strings.Contains(diagnostic, passphrase) || strings.Contains(diagnostic, filepath.Base(parent)) {
+		t.Fatalf("missing output directory lost its cause or recovery: code=%d out=%s err=%s", code, out, diagnostic)
+	}
+	if _, err := os.Lstat(output); !os.IsNotExist(err) {
+		t.Fatalf("failed export left an archive: %v", err)
+	}
+	if err := os.Mkdir(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, diagnostic := invoke(t, app, passphrase+"\n", args...); code != 0 || diagnostic != "" {
+		t.Fatalf("export after recovery failed: code=%d out=%s err=%s", code, out, diagnostic)
+	}
+	testfixture.AssertPrivate(t, output, 0600)
+}
+
 func TestProfileExportRequiresPassphraseInputWithoutTTY(t *testing.T) {
 	root := privateTempDir(t)
 	t.Setenv("HOME", root)

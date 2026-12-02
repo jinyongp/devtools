@@ -314,8 +314,21 @@ func transferArchiveError(err *protocol.Error) *protocol.Error {
 		remedy.RequiredInputs = []string{"file", "as"}
 		remedy.Message = "Choose an unused target with --as, or review a fresh preview and supply --replace with its digest to replace the existing profile."
 	case "backup_error":
-		message = "The profile archive operation could not be completed."
-		remedy.Message = "Check archive paths and private storage permissions. Replacement requires a writable private recovery directory and a durable safety archive."
+		if err.Details["resource"] == "archive_output" {
+			message = "Cannot write the encrypted profile archive."
+			remedy.RequiredInputs = []string{"output"}
+			switch err.Details["reason"] {
+			case "unsupported_filesystem":
+				remedy.Message = "Choose an --output path on a local NTFS volume, then retry profile export."
+			case "not_found":
+				remedy.Message = "Create the --output parent directory or choose an existing directory, then retry profile export."
+			default:
+				remedy.Message = "Check write access to the --output parent directory or choose a different output path, then retry profile export."
+			}
+		} else {
+			message = "The profile archive operation could not be completed."
+			remedy.Message = "Check archive paths and private storage permissions. Replacement requires a writable private recovery directory and a durable safety archive."
+		}
 	default:
 		return err
 	}

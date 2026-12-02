@@ -15,6 +15,7 @@ import (
 
 	"github.com/jinyongp/devtools/internal/execution"
 	"github.com/jinyongp/devtools/internal/process"
+	"github.com/jinyongp/devtools/internal/progress"
 	"github.com/jinyongp/devtools/internal/protocol"
 )
 
@@ -112,6 +113,9 @@ func startForegroundOwner(ctx context.Context, streams IO, input foregroundInput
 	defer clientEvents.Close()
 	defer ownerEvents.Close()
 
+	// The owner reports preparation progress and hands the terminal to the app.
+	// The waiting client must stay quiet while they use it.
+	defer progress.Suspend(ctx)()
 	child := exec.Command(executable, foregroundOwnerCommand)
 	child.Stdin, child.Stdout, child.Stderr = streams.In, streams.Out, streams.Err
 	child.ExtraFiles = []*os.File{ownerInput, ownerEvents}
@@ -264,17 +268,24 @@ func (o *foregroundOwner) pause(ctx context.Context) {
 	}
 }
 
-func enterForegroundOwner(ctx context.Context, in io.Reader) (context.Context, *protocol.Error) {
+func enterForegroundOwner(ctx context.Context, in io.Reader) (context.Context, func(), *protocol.Error) {
 	owner, ok := ctx.Value(foregroundOwnerKey{}).(*foregroundOwner)
 	if !ok {
-		return ctx, nil
+		return ctx, nil, nil
 	}
 	if condition := protocol.ContextError(ctx.Err()); condition != nil {
-		return ctx, condition
+		return ctx, nil, condition
 	}
-	owned, err := process.OwnForegroundJob(ctx, in, owner.shellGroup, owner.pause, owner.clientLost)
+	// A terminal with TOSTOP suspends background writers. Keep the manager
+	// quiet from detachment through claim release and execution publication.
+	resume := progress.Suspend(ctx)
+	owned, leave, err := process.OwnForegroundJob(ctx, in, owner.shellGroup, owner.pause, owner.clientLost)
 	if err != nil {
-		return ctx, foregroundStartError()
+		resume()
+		return ctx, nil, foregroundStartError()
 	}
-	return owned, nil
+	return owned, func() {
+		leave()
+		resume()
+	}, nil
 }

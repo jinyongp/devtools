@@ -18,6 +18,6 @@ func forwardForegroundService(context.Context, IO, execution.Command) (processRe
 	return processResult{}, nil, false
 }
 
-func enterForegroundOwner(ctx context.Context, _ io.Reader) (context.Context, *protocol.Error) {
-	return ctx, nil
+func enterForegroundOwner(ctx context.Context, _ io.Reader) (context.Context, func(), *protocol.Error) {
+	return ctx, nil, nil
 }

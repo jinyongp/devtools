@@ -57,8 +57,15 @@ serve=["tty"]
 
 [commands.missing]
 exec=["./definitely-missing"]
+
+[commands.missing-interpreter]
+exec=["./missing-interpreter"]
+serve=["tty"]
 """
 )
+missing_interpreter = root / "missing-interpreter"
+missing_interpreter.write_text("#!/devtools-fixture/no-such-interpreter\n")
+missing_interpreter.chmod(0o700)
 (root / "read.py").write_text(
     """print("READ_READY", flush=True)
 value=input()
@@ -175,13 +182,23 @@ try:
     missing = read_until(prompt)
     assert b"MISSING_STATUS:127" in missing, missing
 
+    # With TOSTOP set, the manager must finish cleanup and return its startup
+    # error to the shell without being suspended by a background write.
+    send("stty tostop\n")
+    read_until(prompt)
+    send("devtools --format text run --no-proxy missing-interpreter; printf 'SPAWN_STATUS:%s\\n' \"$?\"\n")
+    failed_spawn = read_until(prompt)
+    assert b"SPAWN_STATUS:127" in failed_spawn and b"script interpreter" in failed_spawn, failed_spawn
+
     # Terminal-generated SIGINT goes directly to the child process group and
     # devtools preserves the child's chosen exit status.
-    send("devtools run wait\n")
+    send("devtools --format text run --no-proxy wait\n")
     read_until(b"WAIT_READY")
+    # Give the CLI progress timer a chance to write while the app is foreground.
+    time.sleep(0.5)
     send(b"\x03")
     read_until(prompt)
-    send("printf 'STATUS:%s\\n' \"$?\"\n")
+    send("printf 'STATUS:%s\\n' \"$?\"; stty -tostop\n")
     status = read_until(prompt)
     assert b"STATUS:42" in status, status
 

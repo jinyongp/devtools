@@ -107,7 +107,13 @@ func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ an
 		return nil, err
 	}
 	prepared.Release = sync.OnceFunc(prepared.Release)
-	defer prepared.Release()
+	var leaveForegroundOwner func()
+	defer func() {
+		prepared.Release()
+		if leaveForegroundOwner != nil {
+			leaveForegroundOwner()
+		}
+	}()
 	checks := prepared.Checks(ctx, os.Environ(), false)
 	if !execution.ChecksPassed(checks) {
 		return nil, doctor.FailureFor(checks, command.Diagnostic("foreground"))
@@ -121,7 +127,7 @@ func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ an
 		if storeErr != nil {
 			return nil, storeErr
 		}
-		ctx, err = enterForegroundOwner(ctx, streams.In)
+		ctx, leaveForegroundOwner, err = enterForegroundOwner(ctx, streams.In)
 		if err != nil {
 			return nil, err
 		}

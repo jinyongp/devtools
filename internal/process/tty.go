@@ -50,16 +50,22 @@ func detectTTY(in io.Reader) *ttySession {
 
 // OwnForegroundJob leaves the shell's job group after interactive preparation.
 // The owner can now clean up even when the terminal client has been suspended.
-func OwnForegroundJob(ctx context.Context, in io.Reader, shellGroup int, pause func(context.Context), clientLost <-chan struct{}) (context.Context, error) {
+// The returned function rejoins the client's group for final CLI output.
+func OwnForegroundJob(ctx context.Context, in io.Reader, shellGroup int, pause func(context.Context), clientLost <-chan struct{}) (context.Context, func(), error) {
 	tty := detectTTY(in)
+	jobGroup := syscall.Getpgrp()
 	if err := syscall.Setpgid(0, 0); err != nil {
-		return ctx, err
+		return ctx, nil, err
 	}
 	if tty != nil {
 		tty.shellPgrp, tty.pause, tty.clientLost = shellGroup, pause, clientLost
 		ctx = context.WithValue(ctx, foregroundTTYKey{}, tty)
 	}
-	return ctx, nil
+	leave := func() {
+		// The group may already be gone if the terminal client exited.
+		_ = syscall.Setpgid(0, jobGroup)
+	}
+	return ctx, leave, nil
 }
 
 func executionTTY(ctx context.Context, in io.Reader) *ttySession {

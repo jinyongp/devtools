@@ -58,11 +58,30 @@ socketserver.TCPServer.allow_reuse_address=True
 socketserver.TCPServer(('127.0.0.1',int(os.environ['PORT'])),Handler).serve_forever()
 ''')
 (root/"tree.py").write_text('''import os,signal,subprocess,sys,time
-child=subprocess.Popen([sys.executable,"-c","import os,signal,socket,time;signal.signal(signal.SIGTERM,signal.SIG_IGN);s=socket.socket();s.bind(('127.0.0.1',int(os.environ['PORT'])));s.listen();print('ready',flush=True);time.sleep(60)"],stdout=subprocess.PIPE)
+from pathlib import Path
+
+release = os.environ.get("DEVTOOLS_TEST_TREE_RELEASE")
+child_code = """
+import os, signal, socket, time
+from pathlib import Path
+
+release = os.environ.get("DEVTOOLS_TEST_TREE_RELEASE")
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+with socket.socket() as listener:
+    listener.bind(('127.0.0.1', int(os.environ['PORT'])))
+    listener.listen()
+    print('ready', flush=True)
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and not (release and Path(release).exists()):
+        time.sleep(.05)
+"""
+child=subprocess.Popen([sys.executable,"-c",child_code],stdout=subprocess.PIPE)
 assert child.stdout.readline().strip()==b'ready'
 if len(sys.argv)>1:
  signal.signal(signal.SIGTERM,signal.SIG_IGN)
- while True:time.sleep(1)
+ if release:
+  Path(release).with_suffix(".ready").touch()
+ while not (release and Path(release).exists()):time.sleep(.05)
 ''')
 api("var","set","MESSAGE","--value","first")
 api("env","create","local")
@@ -119,8 +138,9 @@ assert api("process","stop",second["id"],"--request-id",stopped["request_id"])["
 with socket.socket() as s:
     s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
     s.bind(("127.0.0.1",port))
-def finished(id):
-    for _ in range(100):
+def finished(id, timeout=8):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         r=api("process","status",id)["item"]
         if r["ended_at"]:return r
         time.sleep(.025)
@@ -175,4 +195,57 @@ finally:
         foreground.terminate()
         foreground.communicate(timeout=10)
 free_tree()
+
+if sys.platform in ("linux", "darwin"):
+    # Kill the terminal client alone. Both owned processes ignore TERM and the
+    # same serving port must become reusable after the owner finishes cleanup.
+    def start_crash_fixture(name):
+        release = root / f"{name}.release"
+        instance = subprocess.Popen(["devtools", "run", "--no-proxy", "stubborn"], cwd=root,
+                                    env=dict(env, DEVTOOLS_TEST_TREE_RELEASE=str(release)),
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        return instance, release
+
+    def fixture_execution(instance, release):
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline and not release.with_suffix(".ready").exists():
+            assert instance.poll() is None, instance.communicate(timeout=3)
+            time.sleep(.025)
+        assert release.with_suffix(".ready").exists(), "Service tree did not start"
+        status = api("project", "status", "stubborn")["observations"][0]
+        assert status["control"]["stop"] and status["port"] == tree_port, status
+        return status["execution_id"]
+
+    crash, release = start_crash_fixture("crash")
+    try:
+        crashed_id = fixture_execution(crash, release)
+        crash.kill()
+        crash.wait(timeout=5)
+        result = finished(crashed_id)
+        assert result["cleanup"]["state"] == "complete" and result["exit_code"] == 137, result
+        assert crash.communicate(timeout=5) == ("", "")
+        free_tree()
+        replacement, replaced_release = start_crash_fixture("replacement")
+        try:
+            replacement_id = fixture_execution(replacement, replaced_release)
+            assert replacement_id != crashed_id
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                assert not any(pool.map(lambda _: mutate("stop", crashed_id)["changed"], range(2)))
+            assert api("process", "status", replacement_id)["item"]["state"] == "running"
+            result = mutate("stop", replacement_id)
+            assert result["item"]["cleanup"]["state"] == "complete", result
+            assert mutate("stop", replacement_id, "--request-id", result["request_id"])["replayed"]
+            assert replacement.communicate(timeout=5) == ("", "")
+        finally:
+            replaced_release.touch()
+            if replacement.poll() is None:
+                replacement.terminate()
+                replacement.communicate(timeout=10)
+    finally:
+        release.touch()
+        if crash.poll() is None:
+            crash.terminate()
+            crash.communicate(timeout=10)
+    free_tree()
+
 print("Installed process lifetime, idempotency, concurrent starts, env conflict, restart, ports and bounded logs verified")

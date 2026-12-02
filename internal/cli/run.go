@@ -68,6 +68,9 @@ func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ an
 	if command.Name == "" && mode == network.PrepareOn {
 		return nil, argumentError("--proxy requires a configured command with declared serve routes.", "proxy")
 	}
+	if result, err, handled := forwardForegroundService(ctx, streams, command); handled {
+		return result, err
+	}
 	needed := false
 	if command.Name != "" {
 		var e *protocol.Error
@@ -117,6 +120,10 @@ func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ an
 		store, storeErr := a.serviceStore()
 		if storeErr != nil {
 			return nil, storeErr
+		}
+		ctx, err = enterForegroundOwner(ctx, streams.In)
+		if err != nil {
+			return nil, err
 		}
 		exit, err = store.RunForeground(ctx, prepared, os.Environ(), streams.In, streams.Out, streams.Err)
 		if err != nil && len(command.Serve) == 0 && prepared.Command.ExecutionID != "" && foregroundTrackingDenied(err) {

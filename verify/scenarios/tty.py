@@ -37,14 +37,23 @@ subprocess.run(
 (root / "devtools.toml").write_text(
     """profile="tty"
 
+[ports.tty]
+range=[24300,24399]
+
 [commands.read]
 exec=["python3","read.py"]
 
+[commands.service-read]
+exec=["python3","read.py"]
+serve=["tty"]
+
 [commands.wait]
 exec=["sh","wait.sh"]
+serve=["tty"]
 
 [commands.bg]
 exec=["python3","bg.py"]
+serve=["tty"]
 
 [commands.missing]
 exec=["./definitely-missing"]
@@ -190,6 +199,29 @@ try:
     send("resumed\n")
     assert b"RESULT:resumed" in read_until(b"RESULT:resumed")
     read_until(prompt)
+
+    # A named service must also resume with fg and stay controllable while its
+    # terminal client is stopped in the original shell's job.
+    send("devtools cmd run --no-proxy service-read\n")
+    read_until(b"READ_READY")
+    service_pgrp = os.tcgetpgrp(master)
+    send(b"\x1a")
+    stopped = read_until(prompt)
+    assert b"Stopped" in stopped or b"stopped" in stopped, stopped
+    send("fg\n")
+    wait_foreground(service_pgrp)
+    send(b"\x1a")
+    read_until(prompt)
+    status = subprocess.run(["devtools", "--format", "json", "project", "status", "service-read"],
+                            cwd=root, env=env, capture_output=True, check=True, timeout=8)
+    service = json.loads(status.stdout)["data"]["observations"][0]
+    assert service["control"]["stop"], service
+    stopped = subprocess.run(["devtools", "--format", "json", "process", "stop", service["execution_id"]],
+                             cwd=root, env=env, capture_output=True, check=True, timeout=8)
+    assert json.loads(stopped.stdout)["data"]["item"]["cleanup"]["state"] == "complete", stopped.stdout
+    send("fg\n")
+    read_until(prompt)
+    wait_foreground(shell_pgrp)
 
     # bg must continue the child without stealing the terminal from the shell.
     send("devtools run bg\n")

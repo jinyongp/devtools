@@ -3,6 +3,7 @@
 package process
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -13,29 +14,61 @@ type ttySession struct {
 	fd         int
 	parentPgrp int
 	shellPgrp  int
+	pause      func(context.Context)
+	clientLost <-chan struct{}
 }
 
-func detectTTY(in io.Reader, out, diagnostic io.Writer) (*ttySession, bool) {
+type foregroundTTYKey struct{}
+
+// ShellProcessGroup is captured by the terminal client before spawning its
+// owner. The owner's immediate parent is the client, not the interactive shell.
+func ShellProcessGroup() int {
+	if ppid := os.Getppid(); ppid > 0 {
+		if group, err := syscall.Getpgid(ppid); err == nil && group > 0 {
+			return group
+		}
+	}
+	return syscall.Getpgrp()
+}
+
+func detectTTY(in io.Reader) *ttySession {
 	input, ok := in.(*os.File)
 	if !ok {
-		return nil, false
+		return nil
 	}
 	fd := int(input.Fd())
 	foreground, err := ttyForegroundPgrp(fd)
 	if err != nil {
-		return nil, false
+		return nil
 	}
 	parent := syscall.Getpgrp()
 	if parent <= 0 || foreground != parent {
-		return nil, false
+		return nil
 	}
-	shellPgrp := parent
-	if ppid := os.Getppid(); ppid > 0 {
-		if pgrp, err := syscall.Getpgid(ppid); err == nil && pgrp > 0 {
-			shellPgrp = pgrp
+	return &ttySession{fd: fd, parentPgrp: parent, shellPgrp: ShellProcessGroup()}
+}
+
+// OwnForegroundJob leaves the shell's job group after interactive preparation.
+// The owner can now clean up even when the terminal client has been suspended.
+func OwnForegroundJob(ctx context.Context, in io.Reader, shellGroup int, pause func(context.Context), clientLost <-chan struct{}) (context.Context, error) {
+	tty := detectTTY(in)
+	if err := syscall.Setpgid(0, 0); err != nil {
+		return ctx, err
+	}
+	if tty != nil {
+		tty.shellPgrp, tty.pause, tty.clientLost = shellGroup, pause, clientLost
+		ctx = context.WithValue(ctx, foregroundTTYKey{}, tty)
+	}
+	return ctx, nil
+}
+
+func executionTTY(ctx context.Context, in io.Reader) *ttySession {
+	if tty, ok := ctx.Value(foregroundTTYKey{}).(*ttySession); ok {
+		if file, ok := in.(*os.File); ok && int(file.Fd()) == tty.fd {
+			return tty
 		}
 	}
-	return &ttySession{fd: fd, parentPgrp: parent, shellPgrp: shellPgrp}, true
+	return detectTTY(in)
 }
 
 func (t *ttySession) childAttrs() *syscall.SysProcAttr {
@@ -43,6 +76,9 @@ func (t *ttySession) childAttrs() *syscall.SysProcAttr {
 }
 
 func (t *ttySession) restoreIfOwned(childPgrp int) error {
+	if !t.clientAvailable() {
+		return nil
+	}
 	foreground, err := ttyForegroundPgrp(t.fd)
 	if err != nil {
 		return err
@@ -54,6 +90,9 @@ func (t *ttySession) restoreIfOwned(childPgrp int) error {
 }
 
 func (t *ttySession) restoreAfterStartFailure() error {
+	if !t.clientAvailable() {
+		return nil
+	}
 	foreground, err := ttyForegroundPgrp(t.fd)
 	if err != nil {
 		return err
@@ -80,28 +119,39 @@ func (t *ttySession) continueChild(childPgrp int) error {
 	return nil
 }
 
-func (t *ttySession) handleStop(childPgrp int) error {
-	foreground, err := ttyForegroundPgrp(t.fd)
-	if err != nil {
+func (t *ttySession) handleStop(ctx context.Context, childPgrp int) error {
+	if err := t.restoreIfOwned(childPgrp); err != nil {
 		return err
 	}
-	if foreground == childPgrp {
-		if err := ttySetForegroundPgrp(t.fd, t.parentPgrp); err != nil {
-			return err
-		}
+	if t.pause != nil {
+		t.pause(ctx)
+	} else if err := PauseForegroundJob(); err != nil {
+		return err
 	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	return t.continueChild(childPgrp)
+}
+
+func (t *ttySession) clientAvailable() bool {
+	select {
+	case <-t.clientLost:
+		return false
+	default:
+		return true
+	}
+}
+
+// PauseForegroundJob is called in the terminal client. Only that client can
+// suspend its own job without suspending the owner that must still serve stop.
+func PauseForegroundJob() error {
 	// Stop the wrapper job group when this process is its leader so pipeline
 	// peers stop with it. If the caller shares a non-job-control parent pgrp,
 	// stop only this process to avoid suspending the parent shell.
 	target := os.Getpid()
-	if t.parentPgrp == target {
-		target = -t.parentPgrp
+	if syscall.Getpgrp() == target {
+		target = 0
 	}
-	if err := syscall.Kill(target, syscall.SIGSTOP); err != nil {
-		return err
-	}
-	// Execution resumes here after the shell sends SIGCONT. If the wrapper was
-	// foregrounded (fg), hand the terminal back to the child. If it was resumed
-	// in the background (bg), continue the child without stealing the terminal.
-	return t.continueChild(childPgrp)
+	return syscall.Kill(target, syscall.SIGSTOP)
 }

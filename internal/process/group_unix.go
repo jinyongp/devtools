@@ -108,7 +108,7 @@ func waitOwnedGroup(ctx context.Context, pid int, tty *ttySession) error {
 				deadline = time.Now().Add(stopGrace)
 			}
 		} else if state == childStopped && tty != nil {
-			if err := tty.handleStop(pid); err != nil {
+			if err := tty.handleStop(ctx, pid); err != nil {
 				_ = syscall.Kill(-pid, syscall.SIGKILL)
 				return err
 			}

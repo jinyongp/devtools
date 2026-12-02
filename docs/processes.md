@@ -32,6 +32,11 @@ devtools schema process stop
 기존 현재 서비스 규칙을 유지한다.
 TTY의 foreground/background와 devtools의 foreground/managed 모드는 별개다.
 
+macOS와 Linux에서는 `serve`를 선언한 `run NAME`을 같은 Devtools 바이너리의 별도 프로세스가
+관리한다. 터미널 CLI가 비정상 종료되면 실행 관리 프로세스가 앱 그룹을 정리하고 서비스의 실행
+잠금을 해제한다. 터미널 작업이 `Ctrl+Z`로 일시 정지된 동안에도 다른 터미널에서 실행 ID로
+`process stop`을 요청할 수 있다. 셸에 일시 정지된 작업이 남아 있으면 `fg`로 종료 결과를 받는다.
+
 Protocol 25의 서비스 충돌 안내는 인증된 제어 연결이 확인되면 실제 실행 ID를 넣은
 `process stop` 명령 하나를 제공한다. 저장된 ID나 PID만으로 중지 가능하다고 판단하지 않는다.
 중지 대상을 확인하지 못하면 같은 profile과 디렉터리의 `project status NAME`을 안내한다.

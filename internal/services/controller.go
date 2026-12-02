@@ -104,7 +104,13 @@ func (s Store) newController(ctx context.Context, r Record) (*executionControlle
 		listener.Close()
 		return nil, err
 	}
-	go func() { _ = c.server.Serve(listener) }()
+	go func() {
+		if err := c.server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+			// The OS runner still owns the app when the control endpoint fails.
+			// Finish cleanup before releasing the execution lease.
+			c.cancel()
+		}
+	}()
 	return c, nil
 }
 

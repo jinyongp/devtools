@@ -9,19 +9,28 @@ on:
       - .github/homebrew/**
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Immutable stable release tag for Homebrew recovery. Leave empty for the Formula check.
+        type: string
+      runner_overrides:
+        description: Optional JSON map of native platforms to runner labels for Homebrew recovery.
+        type: string
+        default: '{}'
 
 permissions:
   contents: read
 
 jobs:
   homebrew:
-    uses: releaseway/homebrew-actions/.github/workflows/check.yml@7e351bd4f3ea1aa0070e4d6556bb5130df2401e6 # v0.5.3
+    if: github.event_name != 'workflow_dispatch' || inputs.release_tag == ''
+    uses: releaseway/homebrew-actions/.github/workflows/check.yml@26364d2e652b6cebd651339316efaffb5e0ed24d # v0.6.0
     with:
       tap-repository: jinyongp/homebrew-tap
 
   validation:
     name: Homebrew validation
-    if: ${{ always() }}
+    if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.release_tag == '') }}
     needs: homebrew
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -30,3 +39,55 @@ jobs:
         env:
           HOMEBREW_RESULT: ${{ needs.homebrew.result }}
         run: test "$HOMEBREW_RESULT" = success
+
+  resolve-release:
+    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - name: Require a published immutable stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo 'Dispatch Homebrew recovery from main.' >&2
+            exit 1
+          fi
+          if ! [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo 'Enter a stable release tag such as v1.2.3.' >&2
+            exit 1
+          fi
+          published_tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" \
+            --jq 'select(.immutable == true and .draft == false and .prerelease == false) | .tag_name')
+          if [[ "$published_tag" != "$RELEASE_TAG" ]]; then
+            echo 'Select a published immutable stable GitHub release.' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.release_tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the tagged main commit
+        id: source
+        run: |
+          commit=$(git rev-parse HEAD)
+          if ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+            echo 'The release tag must point to a commit on main.' >&2
+            exit 1
+          fi
+          printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
+
+  recover:
+    needs: resolve-release
+    uses: releaseway/homebrew-actions/.github/workflows/publish.yml@26364d2e652b6cebd651339316efaffb5e0ed24d # v0.6.0
+    with:
+      commit: ${{ needs.resolve-release.outputs.commit }}
+      version: ${{ inputs.release_tag }}
+      tap-repository: jinyongp/homebrew-tap
+      runner-overrides: ${{ inputs.runner_overrides }}
+    secrets:
+      tap_deploy_key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}

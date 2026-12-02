@@ -458,10 +458,22 @@ Pull Request와 관련 파일의 main push에서는 `.github/workflows/homebrew.
 수행한다. 성공한 플랫폼의 검증 기록은 30일간 보관한다.
 
 배포에는 devtools 저장소의 `HOMEBREW_TAP_DEPLOY_KEY` Actions secret을 사용한다.
-Homebrew 단계가 실패해도 이미 게시된 GitHub Release는 유지되며 해당 job을 다시 실행할 수 있다.
-단, 검증된 Formula SHA-256과 게시 후보가 달라 중단됐다면 push job만 재시도하지 않는다.
-현재 tap을 기준으로 Formula 생성·native 검증·게시를 모두 다시 실행해야 한다.
-Git이 같은 Formula의 변경을 충돌 없이 합쳤더라도 검증하지 않은 바이트는 게시하지 않는다.
+러너 미배정 또는 Formula SHA-256 불일치 후 같은 설정으로 재시도하려면 실패한 Homebrew
+실행의 `generate` job부터 다시 실행한다. 현재 tap을 기준으로 Formula를 생성하고 네 native
+검증과 게시를 같은 시도에서 실행한다.
+
+러너 라벨을 바꾸려면 게시된 immutable 안정 릴리스의 태그로 `main`에서 Homebrew를 새로 실행한다.
+아래 예시는 macOS ARM64에 `macos-15`를 지정한다. `vX.Y.Z`는 복구할 실제 태그로 바꾼다.
+
+```sh
+gh workflow run homebrew.yml --ref main -f release_tag=vX.Y.Z \
+  -f runner_overrides='{"macos-arm64":"macos-15"}'
+```
+
+이 실행은 태그 커밋으로 Formula를 생성하고 네 native 검증을 거쳐 Homebrew 게시만 수행한다.
+`runner_overrides`에서 생략한 플랫폼은 기본 라벨을 사용한다. `macos-latest`와 `macos-15`의
+배정은 GitHub의 호스팅 러너 가용 용량에 달려 있다. 태그를 생략하면 Formula 검사만 실행한다.
+
 Dependabot은 GitHub Actions 의존성을 매주 그룹으로 갱신하므로 Releaseway full-SHA pin도
 일반 Actions 업데이트와 함께 검토한다. Formula 빌드는 `updateManager=homebrew`를 기록해
 업데이트를 Homebrew로 안내한다. 빌드 도구는 `go.mod`에 선언한 정확한 Go 버전을 사용하며,

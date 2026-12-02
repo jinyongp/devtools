@@ -45,7 +45,7 @@ CLI, 프로세스, 저장소 변경의 완료 기준은 사용자가 하려던 �
 | Windows platform boundaries | 모든 PR, 관련 push, Release 호출. x64·ARM64 Go/vet, 보안·복구·프로세스, 패키지·설치·browser, x64 race | 전체 필수 gate 유지. `focus`는 빠른 진단용 |
 | Unix validation | 관련 PR, 수동 실행, Release 호출. Linux·macOS race/static, 네 아키텍처 handoff·다른 UID | 전체 기능 검사 유지. 과거 성능 비교는 Release·선택 수동 실행 |
 | Proxy consumer compatibility | Unix에서 재사용, 독립 수동 실행. 실제 Framework/Library, Chromium/Firefox/WebKit, LAN, Windows·WSL2 browser | Chromium을 HTTP/HTTPS 두 작업으로 분할. 공개 provider는 명시 dispatch만 |
-| Homebrew | 모든 PR, 관련 main push, 수동 실행. Formula 생성·spec/audit | 필수 gate 유지 |
+| Homebrew | 모든 PR, 관련 main push, 태그를 생략한 수동 실행. Formula 생성과 spec/audit | 필수 gate 유지. `main`에서 게시된 안정 태그를 입력해 수동 실행하면 네 native 검증을 거쳐 Homebrew 게시를 재시도 |
 | Homebrew native validation | 수동 실행. 실제 네 플랫폼의 Formula 설치·테스트, native receipt | 배포하지 않고 native 경계를 재검증하는 경로로 유지. PR spec 검사와 구별 |
 | Release tooling validation | 관련 PR/main push, 수동 실행. release 도구의 prepare/preview/distribute, installer byte 일치 | 게시 없이 release 도구 변경을 검증하므로 유지 |
 | Release | 명시 version·commit의 수동 실행. 전체 native·설치·OS vault·profile 교환·패키징, 선택적 게시 | 배포 파이프라인으로 유지. 일반 PR 검사와 목적이 다름 |

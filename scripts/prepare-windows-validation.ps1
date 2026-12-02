@@ -16,7 +16,20 @@ Write-Host "GitHub checkout filesystem: $($checkoutVolume.FileSystem); native va
 # Leave room for nested fixtures and long logical receipt names even when
 # legacy Windows path limits apply to the host's test tools.
 $root = Join-Path $drive ('dvt-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
-New-Item -ItemType Directory -Path $root | Out-Null
+# Go's temporary executable images must not inherit writable drive-root grants.
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+$security = [Security.AccessControl.DirectorySecurity]::new()
+$security.SetOwner($sid)
+$security.SetAccessRuleProtection($true, $false)
+foreach ($principal in @($sid, [Security.Principal.SecurityIdentifier]::new('S-1-5-18'))) {
+    $rule = [Security.AccessControl.FileSystemAccessRule]::new($principal, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+    $security.AddAccessRule($rule)
+}
+if ($PSVersionTable.PSVersion.Major -ge 6) {
+    [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($root), $security) | Out-Null
+} else {
+    [IO.Directory]::CreateDirectory($root, $security) | Out-Null
+}
 
 if ($Commit) {
     $workspace = Join-Path $root 'src'

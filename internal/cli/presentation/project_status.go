@@ -20,33 +20,41 @@ func projectInspectionView(data map[string]any) cliui.Document {
 		observed, _ := value.(map[string]any)
 		owner, _ := observed["owner"].(map[string]any)
 		listener, _ := observed["listener"].(map[string]any)
-		ownerText := listenerDescription(listener)
-		if ownerText == "" && owner["status"] == "verified" {
-			ownerText = fmt.Sprintf("%s (PID %v)", text(owner["command"]), owner["pid"])
+		observation, _ := observed["port_observation"].(map[string]any)
+		listenerText := listenerDescription(listener)
+		if listenerText == "" && observation["status"] == "free" {
+			listenerText = "None"
 		}
-		if ownerText == "" {
+		if listenerText == "" && observation["status"] == "in_use" {
+			listenerText = "Unknown"
+		}
+		ownerText := ""
+		if owner["status"] == "verified" {
+			ownerText = fmt.Sprintf("%s (PID %v)", text(owner["command"]), owner["pid"])
+		} else if observed["claim"] != "inactive" {
 			ownerText = "Unknown"
-			if observation, _ := observed["port_observation"].(map[string]any); observation["status"] == "free" {
-				ownerText = "None"
-			}
 		}
 		portText := "Unassigned"
 		if port := observed["port"]; port != nil {
-			observation, _ := observed["port_observation"].(map[string]any)
 			status := map[string]string{"in_use": "TCP in use", "free": "no TCP listener", "unavailable": "TCP unverified", "not_checked": "TCP not checked"}[text(observation["status"])]
 			portText = fmt.Sprintf("%v (%s)", port, status)
+		} else if observation["reason"] != "assignment_missing" {
+			portText = "Unresolved"
 		}
 		state := map[string]string{"controlled": "Controllable", "untracked": "Unregistered", "unmanaged": "Unmanaged listener", "unavailable": "Unverified", "available": "Not running"}[text(observed["state"])]
 		if observed["allocation"] != nil {
 			state = "Port allocated elsewhere"
 		}
-		rows = append(rows, map[string]any{"command": observed["command"], "service": observed["service"], "port": portText, "owner": ownerText, "control_label": state})
+		rows = append(rows, map[string]any{"command": observed["command"], "service": observed["service"], "port": portText, "listener": listenerText, "owner": ownerText, "control_label": state})
 		if id := text(observed["execution_id"]); id != "" {
 			seen[id] = true
 		}
 	}
 	if len(rows) > 0 {
-		blocks = append(blocks, inventoryTable(inventoryLayout{columns: []ViewColumn{{"command", "Command", ""}, {"service", "Service", ""}, {"port", "Port", ""}, {"owner", "Listener / owner", ""}, {"control_label", "Control", ""}}}, rows))
+		blocks = append(blocks, inventoryTable(inventoryLayout{columns: []ViewColumn{
+			{"command", "Command", ""}, {"service", "Service", ""}, {"port", "Port", ""},
+			{"listener", "TCP listener", ""}, {"owner", "Execution owner", ""}, {"control_label", "Control", ""},
+		}}, rows))
 	}
 	for _, value := range observations {
 		observed, _ := value.(map[string]any)
@@ -73,6 +81,12 @@ func projectInspectionView(data map[string]any) cliui.Document {
 			continue
 		}
 		reason := controlReason(text(observed["reason"]))
+		switch observed["reason"] {
+		case "network_environment_required":
+			reason = "Set the environment variable referenced by the fixed port, then check status again."
+		case "invalid_config":
+			reason = "Could not resolve the fixed port. Check the port declaration and its environment inputs."
+		}
 		if observed["state"] == "unmanaged" {
 			reason = "No verified Devtools execution for this listener. Stop it through the tool that started it or select a different port."
 		}

@@ -59,8 +59,8 @@ func (s Store) Ports() ports.Store {
 	}}
 }
 
-func stopRunAction(id string) protocol.Remedy {
-	return (protocol.Action{Relation: protocol.SameStoreAction, Effect: "system_write", Message: "Stop the existing execution and wait for cleanup before retrying.", Intent: &protocol.CommandIntent{Command: "process stop", Arguments: []string{id}}}).Remedy(protocol.InvocationContext{})
+func stopExecutionAction(id, message string) protocol.Remedy {
+	return (protocol.Action{Relation: protocol.SameStoreAction, Effect: "system_write", Message: message, Intent: &protocol.CommandIntent{Command: "process stop", Arguments: []string{id}}}).Remedy(protocol.InvocationContext{})
 }
 
 func (s Store) resolveService(ctx context.Context, p project.Context, command string, observed ports.RunObservation) ServiceObservation {
@@ -117,7 +117,7 @@ func (s Store) resolveService(ctx context.Context, p project.Context, command st
 	result.OwnerProfile, result.OwnerDirectory = record.Profile, record.Directory
 	if record.Control.Stop {
 		result.State, result.Reason = "controlled", "authenticated_controller"
-		result.Remedies = []protocol.Remedy{stopRunAction(id)}
+		result.Remedies = []protocol.Remedy{stopExecutionAction(id, "Stop the execution that holds this service claim and wait for cleanup.")}
 	} else {
 		result.State, result.Reason = "unavailable", record.Control.Reason
 	}
@@ -233,7 +233,7 @@ func (s Store) InspectProject(ctx context.Context, p project.Context, names []st
 		}
 		result.Items = append(result.Items, current)
 		if current.Control.Stop && !controlled[current.ID] {
-			result.NextActions = append(result.NextActions, stopRunAction(current.ID))
+			result.NextActions = append(result.NextActions, stopExecutionAction(current.ID, "Stop the tracked execution shown above."))
 		}
 	}
 	return result, nil

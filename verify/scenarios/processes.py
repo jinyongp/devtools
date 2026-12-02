@@ -241,6 +241,14 @@ finally:
         foreground.terminate()
         foreground.communicate(timeout=10)
 
+fixed_port_variable = "DEVTOOLS_TEST_FIXED_PORT"
+requester_config.write_text(fixed_config.replace("{PORT}", '"${' + fixed_port_variable + '}"'))
+env.pop(fixed_port_variable, None)
+unresolved = api("project", "status", "web", "--dir", str(requester))
+observation = unresolved["observations"][0]
+assert not unresolved["complete"] and observation["port"] is None, unresolved
+assert observation["reason"] == "network_environment_required" and not observation["control"]["stop"], observation
+env[fixed_port_variable] = str(port)
 allocation_conflict("free")
 status_text = subprocess.run(["devtools", "--format", "text", "project", "status", "web", "--dir", str(requester)],
                              cwd=root, env=env, capture_output=True, text=True, check=True, timeout=10).stdout
@@ -248,10 +256,13 @@ assert "Port allocated elsewhere" in status_text and "no TCP listener" in status
 with socket.socket() as probe:
     probe.bind(("127.0.0.1", 0))
     alternative = probe.getsockname()[1]
-requester_config.write_text(fixed_config.replace("{PORT}", str(alternative)))
+env[fixed_port_variable] = str(alternative)
 moved = subprocess.run(["devtools", "run", "--no-proxy", "web"], cwd=requester, env=env,
                        capture_output=True, text=True, check=True, timeout=10)
 assert moved.stdout.strip() == "bound", moved
+env.pop(fixed_port_variable)
+assigned = api("project", "status", "web", "--dir", str(requester))
+assert assigned["complete"] and assigned["observations"][0]["port"] == alternative, assigned
 assert api("port", "show", "web")["item"]["port"] == port
 
 # The same server script and working directory are not authority to stop it.
@@ -294,6 +305,19 @@ if sys.platform in ("linux", "darwin"):
     starting, starting_release = start_crash_fixture("starting", "starting")
     try:
         starting_id = fixture_execution(starting, starting_release, "starting", "free")
+        # Another process can start listening after the service acquired its claim.
+        with socket.socket() as listener:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind(("127.0.0.1", tree_port))
+            listener.listen()
+            status = api("project", "status", "starting")["observations"][0]
+            assert status["execution_id"] == starting_id and status["control"]["stop"], status
+            assert status["owner"]["pid"] != os.getpid(), status
+            assert any(proc["pid"] == os.getpid() for proc in status["listener"]["processes"]), status
+            shown = subprocess.run(["devtools", "--format", "text", "project", "status", "starting"],
+                                   cwd=root, env=env, capture_output=True, text=True, check=True, timeout=10).stdout
+            assert "TCP listener" in shown and "Execution owner" in shown, shown
+            assert f"PID {os.getpid()}" in shown and f"PID {status['owner']['pid']}" in shown, shown
         starting.kill()
         starting.wait(timeout=5)
         result = finished(starting_id)
@@ -321,7 +345,23 @@ if sys.platform in ("linux", "darwin"):
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
                 assert not any(pool.map(lambda _: mutate("stop", crashed_id)["changed"], range(2)))
             assert api("process", "status", replacement_id)["item"]["state"] == "running"
-            result = mutate("stop", replacement_id)
+            # The old execution remains stoppable after editing the command
+            # even though stopping it cannot release the new port's allocation.
+            old_command = 'exec=["python3","tree.py","hold"]\nserve=["tree"]'
+            changed_config = config.replace(old_command, old_command.replace('serve=["tree"]', 'serve=["alternate"]'))
+            changed_config += f"\n[ports.alternate]\nport={alternative}\nstrict=true\n"
+            (root / "devtools.toml").write_text(changed_config)
+            try:
+                changed = api("project", "status", "stubborn")
+                assert changed["observations"][0]["reason"] == "port_allocated_elsewhere", changed
+                stop = next(action for action in changed["next_actions"] if action["argv"][1:3] == ["process", "stop"])
+                assert stop["argv"][-1] == replacement_id and "tracked execution" in stop["message"], stop
+                result = execute(*stop["argv"])["data"]
+                after_stop = api("project", "status", "stubborn")
+                assert after_stop["observations"][0]["reason"] == "port_allocated_elsewhere", after_stop
+                assert not any(action["argv"][1:3] == ["process", "stop"] for action in after_stop["next_actions"]), after_stop
+            finally:
+                (root / "devtools.toml").write_text(config)
             assert result["item"]["cleanup"]["state"] == "complete", result
             assert mutate("stop", replacement_id, "--request-id", result["request_id"])["replayed"]
             assert replacement.communicate(timeout=5) == ("", "")

@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"os"
 
 	"github.com/jinyongp/devtools/internal/project"
 	"github.com/jinyongp/devtools/internal/protocol"
@@ -65,11 +66,14 @@ func (s Store) ObserveCommand(ctx context.Context, p project.Context, command pr
 				observation.Port = &port
 			}
 		}
-		if observation.Port == nil {
-			if definition, ok := p.Ports[service]; ok && definition.Strict && definition.Port != nil {
-				port := *definition.Port
-				observation.Port = &port
-				observation.Allocation = state.allocationAt(port)
+		if observation.Port == nil && p.Ports[service].Strict {
+			// Use the same fixed-port inputs as run when there is no assignment.
+			resolved, failure := p.ResolvePorts(os.Environ(), []string{service})
+			if failure != nil {
+				observation.PortObservation["reason"] = failure.Code
+			} else if port := resolved.Ports[service].Port; port != nil {
+				observation.Port = port
+				observation.Allocation = state.allocationAt(*port)
 			}
 		}
 		var condition *protocol.Error

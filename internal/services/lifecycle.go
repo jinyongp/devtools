@@ -93,7 +93,7 @@ func executionConflict(r Record) *protocol.Error {
 		},
 	}
 	if r.publicContract().Control.Stop {
-		condition.Details["remedies"] = []protocol.Remedy{stopRunAction(r.ID)}
+		condition.Details["remedies"] = []protocol.Remedy{stopExecutionAction(r.ID, "Stop the existing execution and wait for cleanup before retrying.")}
 	}
 	return condition
 }

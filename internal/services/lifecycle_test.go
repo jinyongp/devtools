@@ -14,6 +14,37 @@ import (
 	"github.com/jinyongp/devtools/internal/tasks"
 )
 
+func TestForegroundClaimStaysHeldUntilReadinessStops(t *testing.T) {
+	store := Store{Data: privateTempDir(t)}
+	now := time.Now().UTC()
+	record := Record{ID: tasks.ID(), Mode: "foreground", Profile: "app", Directory: privateTempDir(t), Command: "web", State: "running", CreatedAt: now, StartedAt: &now}
+	controller, err := store.newController(context.Background(), record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.close()
+	<-controller.probeGate
+	probeFinished := make(chan struct{})
+	go func() {
+		<-controller.ctx.Done()
+		close(probeFinished)
+		controller.probeGate <- struct{}{}
+	}()
+	released := false
+	if err := controller.finish(0, nil, func() {
+		select {
+		case <-probeFinished:
+			released = true
+		default:
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !released {
+		t.Fatal("the service claim was released while readiness still owned a process")
+	}
+}
+
 func TestControllerLossDoesNotReportSuccessfulCleanup(t *testing.T) {
 	store := Store{Data: privateTempDir(t)}
 	now := time.Now().UTC()

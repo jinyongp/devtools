@@ -6,6 +6,7 @@ from pathlib import Path
 import shlex
 import socket
 import subprocess
+import sys
 import time
 import urllib.request
 import uuid
@@ -47,6 +48,9 @@ exec=["python3","tree.py","hold"]
 serve=["tree"]
 [commands.stubborn.bind]
 PORT={port="tree"}
+[commands.starting]
+exec=["python3","tree.py","before-listen"]
+serve=["tree"]
 '''
 (root/"devtools.toml").write_text(config)
 (root/"server.py").write_text('''import http.server,os,socketserver
@@ -61,6 +65,13 @@ socketserver.TCPServer(('127.0.0.1',int(os.environ['PORT'])),Handler).serve_fore
 from pathlib import Path
 
 release = os.environ.get("DEVTOOLS_TEST_TREE_RELEASE")
+if sys.argv[1:] == ["before-listen"]:
+    Path(release).with_suffix(".ready").touch()
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not Path(release).exists():
+        time.sleep(.05)
+    raise SystemExit(0)
+
 child_code = """
 import os, signal, socket, time
 from pathlib import Path
@@ -262,22 +273,37 @@ free_tree()
 if sys.platform in ("linux", "darwin"):
     # Kill the terminal client alone. Both owned processes ignore TERM and the
     # same serving port must become reusable after the owner finishes cleanup.
-    def start_crash_fixture(name):
+    def start_crash_fixture(name, command="stubborn"):
         release = root / f"{name}.release"
-        instance = subprocess.Popen(["devtools", "run", "--no-proxy", "stubborn"], cwd=root,
+        instance = subprocess.Popen(["devtools", "run", "--no-proxy", command], cwd=root,
                                     env=dict(env, DEVTOOLS_TEST_TREE_RELEASE=str(release)),
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         return instance, release
 
-    def fixture_execution(instance, release):
+    def fixture_execution(instance, release, command="stubborn", tcp_state="in_use"):
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline and not release.with_suffix(".ready").exists():
             assert instance.poll() is None, instance.communicate(timeout=3)
             time.sleep(.025)
         assert release.with_suffix(".ready").exists(), "Service tree did not start"
-        status = api("project", "status", "stubborn")["observations"][0]
+        status = api("project", "status", command)["observations"][0]
         assert status["control"]["stop"] and status["port"] == tree_port, status
+        assert status["claim"] == "active" and status["port_observation"]["status"] == tcp_state, status
         return status["execution_id"]
+
+    starting, starting_release = start_crash_fixture("starting", "starting")
+    try:
+        starting_id = fixture_execution(starting, starting_release, "starting", "free")
+        starting.kill()
+        starting.wait(timeout=5)
+        result = finished(starting_id)
+        assert result["cleanup"]["state"] == "complete", result
+        assert starting.communicate(timeout=5) == ("", "")
+    finally:
+        starting_release.touch()
+        if starting.poll() is None:
+            starting.terminate()
+            starting.communicate(timeout=10)
 
     crash, release = start_crash_fixture("crash")
     try:

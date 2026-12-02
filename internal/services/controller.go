@@ -164,13 +164,16 @@ func (c *executionController) run(ctx context.Context, args []string, dir string
 	})
 }
 
-func (c *executionController) finish(code int, condition *protocol.Error) error {
+func (c *executionController) finish(code int, condition *protocol.Error, releaseClaim func()) error {
 	stopped := c.ctx.Err() != nil
 	// Readiness probes own separate process groups/Jobs. Finish them before
 	// terminal publication, while retaining the application's actual outcome.
 	c.cancel()
 	<-c.probeGate
 	c.probeGate <- struct{}{}
+	if releaseClaim != nil {
+		releaseClaim()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	r := &c.record
@@ -250,7 +253,7 @@ func (s Store) serveExecution(ctx context.Context, id string, inherited *os.File
 		return code, condition
 	}
 	condition = execute(c.ctx, r, runner, output)
-	return c.finish(code, condition)
+	return c.finish(code, condition, nil)
 }
 
 // RunForeground uses the same execution records, lease, control and completion
@@ -293,10 +296,9 @@ func (s Store) RunForeground(ctx context.Context, prepared execution.Prepared, p
 	defer c.close()
 	code, condition := prepared.Execute(process.WithRunner(c.ctx, c.run), parent, nil, in, out, diagnostic)
 	defer progress.Begin(ctx, "Releasing service ports and saving execution status")()
-	// Release service claims before publishing terminal completion. The caller
-	// supplies a once-protected Release for preparation and startup failures too.
-	prepared.Release()
-	if err := c.finish(code, condition); err != nil && condition == nil {
+	// Keep the service claims until both the app and its in-flight readiness
+	// probe have finished. The caller also releases on preparation failures.
+	if err := c.finish(code, condition, prepared.Release); err != nil && condition == nil {
 		condition = storageErrorAt("finish_foreground_execution", err)
 	}
 	return code, condition

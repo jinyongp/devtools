@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"sync/atomic"
+
+	"github.com/jinyongp/devtools/internal/terminal"
 )
 
 var ErrOutput = errors.New("output_protection_failed")
@@ -78,8 +80,8 @@ func Protect(ctx context.Context, patterns [][]byte, plan Plan, out, diagnostic 
 
 	streams.matcher = matcher
 	filterFile := func(destination io.Writer, effective Mode, reason string) io.Writer {
-		if _, ok := destination.(*os.File); ok && effective == Redacted && reason != "capture" {
-			sink := newFileSink(child, destination, func() { streams.failed.Store(true); cancel() })
+		if file, ok := destination.(*os.File); ok && effective == Redacted && reason != "capture" {
+			sink := newFileSink(child, terminal.ForwardedOutput(file), func() { streams.failed.Store(true); cancel() })
 			streams.fileSinks = append(streams.fileSinks, sink)
 			return sink
 		}

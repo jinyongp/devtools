@@ -3,10 +3,9 @@
 package process
 
 import (
-	"runtime"
-	"syscall"
 	"time"
 
+	"github.com/jinyongp/devtools/internal/terminal"
 	"golang.org/x/sys/unix"
 )
 
@@ -37,16 +36,7 @@ func ttyResumeForegroundPgrp(fd, parentPgrp, shellPgrp int) (int, error) {
 }
 
 func ttySetForegroundPgrp(fd, pgrp int) error {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-
-	var set unix.Sigset_t
-	signal := uint(syscall.SIGTTOU - 1)
-	set.Val[signal/64] |= 1 << (signal % 64)
-	var old unix.Sigset_t
-	if err := unix.PthreadSigmask(unix.SIG_BLOCK, &set, &old); err != nil {
-		return err
-	}
-	defer func() { _ = unix.PthreadSigmask(unix.SIG_SETMASK, &old, nil) }()
-	return unix.IoctlSetPointerInt(fd, unix.TIOCSPGRP, pgrp)
+	return terminal.WithSIGTTOUBlocked(func() error {
+		return unix.IoctlSetPointerInt(fd, unix.TIOCSPGRP, pgrp)
+	})
 }

@@ -186,9 +186,19 @@ try:
     # error to the shell without being suspended by a background write.
     send("stty tostop\n")
     read_until(prompt)
+    assert termios.tcgetattr(master)[3] & termios.TOSTOP
     send("devtools --format text run --no-proxy missing-interpreter; printf 'SPAWN_STATUS:%s\\n' \"$?\"\n")
     failed_spawn = read_until(prompt)
     assert b"SPAWN_STATUS:127" in failed_spawn and b"script interpreter" in failed_spawn, failed_spawn
+
+    # Explicit redaction copies the app's output through the manager. It must
+    # still reach the terminal while the app owns foreground input.
+    send("devtools --format text run --no-proxy --output redacted service-read\n")
+    read_until(b"READ_READY")
+    send("filtered\n")
+    assert b"RESULT:filtered" in read_until(b"RESULT:filtered")
+    read_until(prompt)
+    assert termios.tcgetattr(master)[3] & termios.TOSTOP
 
     # Terminal-generated SIGINT goes directly to the child process group and
     # devtools preserves the child's chosen exit status.

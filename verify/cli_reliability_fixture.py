@@ -48,8 +48,8 @@ def check_cli_reliability(binary, root, environment=None, expected_commit=None, 
     def argv(words, selected=source, format='json'):
         return [binary, '--isolated-root', str(selected), '--format', format, *map(str, words)]
 
-    def call(*words, selected=source, input='', error=None):
-        p = subprocess.run(argv(words, selected), cwd=project, env=env, input=input,
+    def call(*words, selected=source, input='', error=None, cwd=project):
+        p = subprocess.run(argv(words, selected), cwd=cwd, env=env, input=input,
                            capture_output=True, text=True, encoding='utf-8', timeout=30)
         assert secret not in p.stdout + p.stderr and password not in p.stdout + p.stderr, 'Private input reached output'
         if error:
@@ -266,11 +266,16 @@ def check_cli_reliability(binary, root, environment=None, expected_commit=None, 
     # Exercise actual probe processes on every native platform, with private
     # output canaries and an independent fixture timeout above the probe budget.
     doctor_dir = project/'doctor'; doctor_dir.mkdir()
-    def doctor_config(script):
-        config = ('profile="reliable"\n[tools.probe]\nexecutable='+json.dumps(sys.executable)+
-                  '\nversion="1.2.3"\nversion_args='+json.dumps(['-c',script])+
-                  '\n[defaults]\ntools=["probe"]\n[commands.check]\ninject=false\nexec='+json.dumps([sys.executable,'-c','pass'])+'\n')
-        (doctor_dir/'devtools.toml').write_text(config,encoding='utf-8')
+    doctor_file = doctor_dir/'devtools.toml'
+    probe_marker = doctor_dir/'version-child-started'
+    def doctor_config(script, override=False, version='1.2.3'):
+        marker_script = 'from pathlib import Path; Path("version-child-started").touch()'
+        config = ('profile="reliable"\n[defaults]\ntools=["probe"]\n[commands.check]\ninject=false\nexec='
+                  +json.dumps([sys.executable,'-c',marker_script])+'\n')
+        config += '[tools]\nprobe={}\n[commands.check.tool_overrides.probe]\n' if override else '[tools.probe]\n'
+        config += ('executable='+json.dumps(sys.executable)+'\nversion='+json.dumps(version)
+                   +'\nversion_args='+json.dumps(['-c',script])+'\n')
+        doctor_file.write_text(config,encoding='utf-8')
     def probe_check(report):
         return next(c for c in report['commands'][0]['checks'] if c['id'] == 'tool:probe')
     doctor_config('import time; time.sleep(1); print("1.2.3")')
@@ -294,13 +299,78 @@ def check_cli_reliability(binary, root, environment=None, expected_commit=None, 
     ):
         doctor_config(script)
         check = probe_check(call('doctor','check','--dir',str(doctor_dir),'--timeout','10s'))
-        assert check['status'] == 'fail' and check['reason'] == reason and check['remedies'][0]['effect'] == 'read'
+        effect = 'config_write' if reason == 'version_unreadable' else 'read'
+        assert check['status'] == 'fail' and check['reason'] == reason and check['remedies'][0]['effect'] == effect
     doctor_config('print("1.2.3")')
     assert call('doctor','check','--dir',str(doctor_dir),'--timeout','10s')['ready']
     doctor_config('print("9.0.0")')
     check = probe_check(call('doctor','check','--dir',str(doctor_dir),'--timeout','10s'))
     assert check['reason'] == 'version_mismatch' and check['remedies'][0]['effect'] == 'system_write'
     steps.append('doctor_deadline_probe_reasons_and_recovery_effects')
+
+    version_doctor = ('doctor','check','--dir',str(doctor_dir),'--timeout','10s')
+    version_run = ('run','check')
+    doctor_config('import sys; print("Downloading pnpm-12.25.1.tgz",file=sys.stderr); print("12.25.1")', version='12.25')
+    assert probe_check(call(*version_doctor))['facts']['observed_version'] == '12.25.1'
+    successful_run = subprocess.run(argv(version_run,format='text'),cwd=doctor_dir,env=env,capture_output=True,timeout=30)
+    assert successful_run.returncode == 0 and probe_marker.is_file(), successful_run
+    probe_marker.unlink()
+
+    doctor_config('import sys; print("Launcher shim 1.2.3",file=sys.stderr); print("9.0.0")')
+    rejected = call(*version_run,error='requirements_failed',cwd=doctor_dir)
+    check = next(c for c in rejected['details']['checks'] if c['id'] == 'tool:probe')
+    assert check['reason'] == 'version_mismatch' and check['facts']['observed_version'] == '9.0.0'
+    assert not probe_marker.exists()
+
+    doctor_config('import sys; print("1.2.3"); print("9.0.0",file=sys.stderr)', override=True)
+    check = probe_check(call(*version_doctor))
+    assert check['reason'] == 'version_ambiguous' and check['facts']['probe_detail'] == 'both_streams'
+    effective_path = ['commands','check','tool_overrides','probe','version_output']
+    assert check['sources'][0]['path'] == effective_path and check['remedies'][0]['effect'] == 'config_write'
+    rejection = call(*version_run,error='requirements_failed',cwd=doctor_dir)
+    run_check = next(c for c in rejection['details']['checks'] if c['id'] == 'tool:probe')
+    assert run_check['reason'] == check['reason'] and run_check['sources'] == check['sources']
+    assert run_check['remedies'][0]['message'] == check['remedies'][0]['message'] and not probe_marker.exists()
+    text = subprocess.run(argv(version_run,format='text'),cwd=doctor_dir,env=env,capture_output=True,text=True,encoding='utf-8',timeout=30)
+    message = ' '.join((text.stdout+text.stderr).split())
+    assert text.returncode == 3 and 'different version records in stdout and stderr' in message
+    assert 'version_output' in message and 'select the stream and field' in message
+
+    # Apply the indicated command override in the same configuration and re-run
+    # with the original directory and isolated profile store.
+    with doctor_file.open('a',encoding='utf-8') as config:
+        config.write('version_output = {stream="stdout"}\n')
+    assert call(*version_doctor)['ready']
+    recovered = subprocess.run(argv(version_run,format='text'),cwd=doctor_dir,env=env,capture_output=True,timeout=30)
+    assert recovered.returncode == 0 and probe_marker.is_file(), recovered
+    steps.append('tool_version_streams_actionable_override_and_original_run')
+    probe_marker.unlink()
+
+    release_info = '{"release":"R2026b","helper":"1.2.3"}'
+    doctor_config(f'print({release_info!r})')
+    config = doctor_file.read_text(encoding='utf-8').replace('version="1.2.3"', 'version_exact="R2026b"')
+    config += 'version_output={stream="stdout",json_pointer="/missing"}\n'
+    doctor_file.write_text(config,encoding='utf-8')
+    check = probe_check(call(*version_doctor))
+    assert check['reason'] == 'version_unreadable' and check['facts']['probe_detail'] == 'missing_json_field'
+    assert check['sources'][0]['path'] == ['tools','probe','version_output','json_pointer']
+    assert 'version_output.json_pointer' in check['remedies'][0]['message']
+    doctor_file.write_text(config.replace('"/missing"', '"/release"'),encoding='utf-8')
+    check = probe_check(call(*version_doctor))
+    assert check['reason'] == 'version_match' and check['facts']['expected_version'] == 'R2026b'
+    assert 'observed_version' not in check['facts']
+    dual_versions = 'import sys; print("1.2.3"); print("9.0.0",file=sys.stderr)'
+    doctor_config(dual_versions)
+    config = doctor_file.read_text(encoding='utf-8').replace('tools=["probe"]', 'tools=["probe","helper"]')
+    config += ('version_output={stream="stdout"}\n[tools.helper]\nexecutable='+json.dumps(sys.executable)
+               +'\nversion="9.0.0"\nversion_args='+json.dumps(['-c',dual_versions])
+               +'\nversion_output={stream="stderr"}\n')
+    doctor_file.write_text(config,encoding='utf-8')
+    report = call(*version_doctor)
+    observed = {c['id']: c['facts']['observed_version'] for c in report['commands'][0]['checks']
+                if c['id'].startswith('tool:')}
+    assert report['ready'] and observed == {'tool:probe':'1.2.3','tool:helper':'9.0.0'}
+    steps.append('tool_version_json_recovery_and_independent_selectors')
 
     call('init','--profile','reliable')
     config_before = (project/'devtools.toml').read_bytes()

@@ -43,6 +43,8 @@ Unix PTY·Windows ConPTY는 edit/config의 실제 JSON 경로 표시도 확인�
 `@ref` preview/apply, 이동 anchor·의존성 원소·외부 validation owner의 정확한 위치와
 UUID, 원 plan 안내 실행, 실패 후 상태 보존을 확인한다. doctor는 실제 probe로
 상위 deadline·3초 timeout·판독 실패·비정상 종료·출력 상한과 정상/버전 불일치를 구별한다.
+두 스트림의 안내와 제품 버전을 구분하고, 후보 충돌 안내가 가리킨 설정을 수정한 뒤
+같은 scope의 원래 run이 실행되는지 확인한다. JSON 버전 필드와 출력 선택별 독립 판정도 검증한다.
 PTY/ConPTY에서도 anchor 위치와 deadline의 `read` 복구 안내를 검사한다.
 원격 검증은 기존 Release workflow를 `publish=false`, 최종 main SHA로 실행한다.
 native Secret Service/Keychain/DPAPI fixture에는 backend별 조기 복구 안내 검사도 포함한다.

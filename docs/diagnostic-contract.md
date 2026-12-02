@@ -55,6 +55,8 @@ code·reason을 만들기 위해 원문 메시지를 파싱하지 않는다.
 서비스 충돌 facts는 service/instance_id, port와 port_observation, owner를 제공한다.
 TCP 연결 관찰과 실행 claim은 별개다. owner는 기존 OS lease에 기록한 세대와 프로세스 생성
 identity를 확인한 경우에만 verified이며 controller PID와 앱 PID를 혼동하지 않는다.
+고정 포트의 영구 할당이 충돌 원인이면 allocation에 프로젝트 또는 전역 예약 정보를 담고,
+port_observation에 실제 TCP 상태를 담는다. 할당 충돌에는 요청 프로젝트의 설정 조회를 안내한다.
 legacy·판독 실패·PID 재사용·상태 변경은 구체적인 unavailable 이유로 남긴다. 추가 loopback
 관찰은 registry lock을 놓은 뒤 남은 deadline과 최대 1초 안에서 수행하며, 실패해도 최초
 code/exit/effects/retry를 교체하지 않는다. 진단 때문에 stop/unlock/reserve/provider 실행을 하지 않는다.

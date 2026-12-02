@@ -1800,6 +1800,11 @@
       "properties":{"status":{"enum":["free","in_use","not_checked","unavailable"]},"tcp_reachable":{"type":["boolean","null"]},"reason":{"type":["string","null"]}},
       "required":["status","tcp_reachable","reason"],"additionalProperties":false
     },
+    "PortAllocation": {
+      "type":"object",
+      "properties":{"kind":{"enum":["project","global"]},"name":{"type":"string"},"profile":{"type":"string"},"directory":{"type":"string"}},
+      "required":["kind","name","profile","directory"],"additionalProperties":false
+    },
     "OwnerObservation": {
       "type":"object",
       "properties":{"status":{"enum":["verified","unavailable"]},"kind":{"enum":["foreground","managed","global",null]},"pid":{"type":["integer","null"],"minimum":1},"execution_id":{"type":["string","null"],"format":"uuid"},"command":{"type":["string","null"]},"reason":{"enum":["legacy_run","metadata_unavailable","permission_denied","state_changed","process_unavailable","deadline_exceeded","unsupported_owner_query",null]}},
@@ -1841,6 +1846,7 @@
         "owner_directory": {"type":"string"},
         "port": {"type":["integer","null"],"minimum":1,"maximum":65535},
         "port_observation": {"$ref":"#/$defs/PortObservation"},
+        "allocation": {"$ref":"#/$defs/PortAllocation"},
         "owner": {"$ref":"#/$defs/OwnerObservation"},
         "listener": {"$ref":"#/$defs/ListenerObservation"},
         "observation": {"$ref":"#/$defs/Observation"},

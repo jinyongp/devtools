@@ -40,6 +40,12 @@ func describeRunFailure(e *protocol.Error, profile, directory, instance, service
 	e.Details["facts"] = facts
 	e.Details["target"] = map[string]any{"kind": "service", "name": service, "profile": profile, "directory": directory}
 	e.Details["phase"] = "prepare"
+	if facts["allocation"] != nil {
+		e.Message = fmt.Sprintf("Service %q cannot use port %d because it is allocated elsewhere.", service, port)
+		e.Details["reason"] = "port_allocated_elsewhere"
+		e.Details["remedies"] = []protocol.Remedy{PortAllocationAction(directory)}
+		return e
+	}
 	if e.Code == "port_run_active" {
 		e.Message = fmt.Sprintf("Service %q is claimed by another run.", service)
 	} else {
@@ -49,6 +55,16 @@ func describeRunFailure(e *protocol.Error, profile, directory, instance, service
 	action := RunInspectionAction(owner, profile, directory, command, service)
 	e.Details["remedies"] = []protocol.Remedy{action.Remedy(protocol.InvocationContext{})}
 	return e
+}
+
+// PortAllocationAction points to the requesting project's configuration. A
+// process stop cannot release another project's persistent allocation.
+func PortAllocationAction(directory string) protocol.Remedy {
+	return (protocol.Action{
+		Relation: protocol.SameStoreAction, Effect: "read",
+		Message: "Inspect this project's configuration and select a different port for the service, then retry.",
+		Intent:  &protocol.CommandIntent{Command: "config inspect", Options: []protocol.ActionOption{{Name: "dir", Value: directory}}},
+	}).Remedy(protocol.InvocationContext{})
 }
 
 // RunInspectionAction never treats persisted ownership as live control authority.
@@ -75,6 +91,17 @@ func RunInspectionAction(owner map[string]any, profile, directory, command, serv
 }
 
 func (s Store) finishRunFailure(ctx context.Context, failure *protocol.Error) *protocol.Error {
+	if failure != nil && ctx.Err() == nil {
+		facts, _ := failure.Details["facts"].(map[string]any)
+		if port, ok := facts["port"].(int); ok && facts["allocation"] != nil {
+			free, condition := s.Available(port)
+			if condition != nil {
+				facts["port_observation"] = map[string]any{"status": "unavailable", "tcp_reachable": nil, "reason": condition.Code}
+			} else if !free {
+				facts["port_observation"] = map[string]any{"status": "in_use", "tcp_reachable": nil, "reason": nil}
+			}
+		}
+	}
 	failure = observeRunFailure(ctx, failure)
 	if s.InspectFailure != nil && failure != nil && (failure.Code == "port_run_active" || failure.Code == "port_in_use") {
 		return s.InspectFailure(ctx, failure)
@@ -112,9 +139,15 @@ func observeRunFailure(ctx context.Context, e *protocol.Error) *protocol.Error {
 			status, reachable, reason = "unavailable", nil, "tcp_probe_failed"
 		}
 	}
-	if e.Code == "port_in_use" && status == "free" {
-		// A failed bind is independent of accepting loopback TCP connections.
-		status = "in_use"
+	if status == "free" {
+		previous, _ := facts["port_observation"].(map[string]any)
+		switch {
+		case previous["status"] == "in_use", e.Code == "port_in_use" && facts["allocation"] == nil:
+			// A failed bind is independent of accepting loopback TCP connections.
+			status = "in_use"
+		case previous["status"] == "unavailable":
+			status, reachable, reason = "unavailable", nil, previous["reason"]
+		}
 	}
 	facts["port_observation"] = map[string]any{"status": status, "tcp_reachable": reachable, "reason": reason}
 	if status == "in_use" {

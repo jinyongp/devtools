@@ -163,6 +163,39 @@ stubborn=mutate("start","stubborn")["item"]
 time.sleep(.2)
 assert mutate("stop",stubborn["id"])["item"]["exit_code"]==137
 
+requester = Path.home() / "other project"
+requester.mkdir()
+requester_config = requester / "devtools.toml"
+fixed_config = '''profile="other"
+[ports.web]
+port={PORT}
+strict=true
+[commands.web]
+exec=["python3", "-c", "import os,socket; s=socket.socket(); s.bind(('127.0.0.1',int(os.environ['PORT']))); print('bound')"]
+serve=["web"]
+[commands.web.bind]
+PORT={port="web"}
+'''
+requester_config.write_text(fixed_config.replace("{PORT}", str(port)))
+
+def allocation_conflict(tcp_state):
+    blocked = subprocess.run(["devtools", "run", "--no-proxy", "web"], cwd=requester, env=env,
+                             capture_output=True, text=True, timeout=10)
+    assert blocked.returncode == 3 and not blocked.stdout, blocked
+    details = json.loads(blocked.stderr)["error"]["details"]
+    collision = next(cause for cause in details["causes"] if cause["code"] == "port_in_use")
+    assert collision["reason"] == "port_allocated_elsewhere", collision
+    facts = collision["facts"]
+    assert facts["allocation"]["profile"] == "services" and facts["port_observation"]["status"] == tcp_state, facts
+    actions = details["remedies"]
+    assert len(actions) == 1 and actions[0]["argv"][:3] == ["devtools", "config", "inspect"], actions
+    assert actions[0]["state"] == "ready" and actions[0]["effect"] == "read", actions
+    selected = Path(execute(*actions[0]["argv"])["data"]["config_path"])
+    assert selected.resolve() == requester_config.resolve(), selected
+    status = api("project", "status", "web", "--dir", str(requester))["observations"][0]
+    assert status["allocation"] == facts["allocation"] and not status["control"]["stop"], status
+    assert status["port_observation"]["status"] == tcp_state, status
+
 # A foreground service is controlled from a separate installed CLI invocation.
 # No terminal ownership, child PID or hand-written request UUID is needed.
 foreground=subprocess.Popen(["devtools","run","web"],cwd=root,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
@@ -173,6 +206,8 @@ try:
     foreground_id=current[0]["execution_id"]
     status=api("process","status",foreground_id)["item"]
     assert status["mode"]=="foreground" and status["control"]["stop"] and status["cleanup"]["state"]=="not_requested",status
+    allocation_conflict("in_use")
+    read("second")
     conflict=subprocess.run(["devtools","run","web"],cwd=root,env=env,capture_output=True,text=True,timeout=10)
     assert conflict.returncode==3 and conflict.stdout=="",conflict
     details=json.loads(conflict.stderr)["error"]["details"]
@@ -194,6 +229,34 @@ finally:
     if foreground.poll() is None:
         foreground.terminate()
         foreground.communicate(timeout=10)
+
+allocation_conflict("free")
+status_text = subprocess.run(["devtools", "--format", "text", "project", "status", "web", "--dir", str(requester)],
+                             cwd=root, env=env, capture_output=True, text=True, check=True, timeout=10).stdout
+assert "Port allocated elsewhere" in status_text and "no TCP listener" in status_text and "Unrecognized:" not in status_text, status_text
+with socket.socket() as probe:
+    probe.bind(("127.0.0.1", 0))
+    alternative = probe.getsockname()[1]
+requester_config.write_text(fixed_config.replace("{PORT}", str(alternative)))
+moved = subprocess.run(["devtools", "run", "--no-proxy", "web"], cwd=requester, env=env,
+                       capture_output=True, text=True, check=True, timeout=10)
+assert moved.stdout.strip() == "bound", moved
+assert api("port", "show", "web")["item"]["port"] == port
+
+# The same server script and working directory are not authority to stop it.
+external = subprocess.Popen(["python3", "server.py"], cwd=root,
+                            env=dict(env, MESSAGE="external", PORT=str(port)))
+try:
+    read("external")
+    blocked = api("run", "--no-proxy", "web", expected=3)
+    actions = blocked["details"]["remedies"]
+    assert len(actions) == 1 and actions[0]["argv"][:4] == ["devtools", "project", "status", "web"], actions
+    observed = execute(*actions[0]["argv"])["data"]["observations"][0]
+    assert observed["state"] == "unmanaged" and not observed["control"]["stop"], observed
+    read("external")
+finally:
+    external.terminate()
+    external.wait(timeout=8)
 free_tree()
 
 if sys.platform in ("linux", "darwin"):

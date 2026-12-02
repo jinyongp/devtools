@@ -60,7 +60,7 @@ func (s Store) Ports() ports.Store {
 }
 
 func stopRunAction(id string) protocol.Remedy {
-	return (protocol.Action{Relation: protocol.SameStoreAction, Effect: "system_write", Message: "Stop the existing execution, then retry.", Intent: &protocol.CommandIntent{Command: "process stop", Arguments: []string{id}}}).Remedy(protocol.InvocationContext{})
+	return (protocol.Action{Relation: protocol.SameStoreAction, Effect: "system_write", Message: "Stop the existing execution and wait for cleanup before retrying.", Intent: &protocol.CommandIntent{Command: "process stop", Arguments: []string{id}}}).Remedy(protocol.InvocationContext{})
 }
 
 func (s Store) resolveService(ctx context.Context, p project.Context, command string, observed ports.RunObservation) ServiceObservation {
@@ -80,17 +80,13 @@ func (s Store) resolveService(ctx context.Context, p project.Context, command st
 			result.Reason = reason
 		}
 	}
-	expected := ports.Instance{Profile: p.Profile, Directory: p.Root, ID: observed.InstanceID}
-	owner := observed.Owner
-	if observed.Claim == "inactive" && observed.Port != nil && observed.PortObservation["status"] == "in_use" {
-		// A strict initial port can be held by another project. Match its exact
-		// claim, never a program name or an arbitrary process using that port.
-		if matched, identity, ok := s.claimForPort(ctx, *observed.Port); ok {
-			owner, expected = matched, identity
-			result.Owner = owner
-		}
+	if observed.Allocation != nil {
+		result.Reason, result.Control.Reason = "port_allocated_elsewhere", "port_allocated_elsewhere"
+		result.Remedies = []protocol.Remedy{ports.PortAllocationAction(p.Root)}
+		return result
 	}
-	if owner["status"] != "verified" {
+	owner := observed.Owner
+	if observed.Claim != "active" || owner["status"] != "verified" {
 		result.Control.Reason = result.Reason
 		return result
 	}
@@ -112,7 +108,7 @@ func (s Store) resolveService(ctx context.Context, p project.Context, command st
 		return result
 	}
 	ownerCommand, _ := owner["command"].(string)
-	if record.Profile != expected.Profile || !location.Same(record.Directory, expected.Directory) || expected.ID != "" && record.Instance != expected.ID || ownerCommand != "" && record.Command != ownerCommand {
+	if record.Profile != p.Profile || !location.Same(record.Directory, p.Root) || observed.InstanceID != "" && record.Instance != observed.InstanceID || ownerCommand != "" && record.Command != ownerCommand {
 		result.State, result.Reason = "unavailable", "execution_scope_mismatch"
 		result.Control.Reason = result.Reason
 		return result
@@ -128,41 +124,9 @@ func (s Store) resolveService(ctx context.Context, p project.Context, command st
 	return result
 }
 
-func (s Store) claimForPort(ctx context.Context, port int) (map[string]any, ports.Instance, bool) {
-	store := s.Ports()
-	state, failure := store.Read()
-	if failure != nil {
-		return nil, ports.Instance{}, false
-	}
-	var owner map[string]any
-	var identity ports.Instance
-	for _, assignment := range state.Assignments {
-		if ctx.Err() != nil {
-			return nil, ports.Instance{}, false
-		}
-		if assignment.Port != port {
-			continue
-		}
-		condition := store.Active(ctx, assignment.Instance.ID, assignment.Name)
-		if condition == nil || condition.Code != "port_run_active" {
-			continue
-		}
-		facts, _ := condition.Details["facts"].(map[string]any)
-		candidate, _ := facts["owner"].(map[string]any)
-		if candidate["status"] != "verified" {
-			continue
-		}
-		if owner != nil {
-			return nil, ports.Instance{}, false
-		}
-		owner, identity = candidate, assignment.Instance
-	}
-	return owner, identity, owner != nil
-}
-
 func (s Store) inspectRunFailure(ctx context.Context, p project.Context, command string, failure *protocol.Error) *protocol.Error {
 	facts, _ := failure.Details["facts"].(map[string]any)
-	if facts == nil || p.Profile == "" || p.Root == "" {
+	if facts == nil || facts["allocation"] != nil || p.Profile == "" || p.Root == "" {
 		return failure
 	}
 	observed := ports.RunObservation{Owner: map[string]any{}, Claim: "inactive"}
@@ -178,9 +142,6 @@ func (s Store) inspectRunFailure(ctx context.Context, p project.Context, command
 	}
 	resolved := s.resolveService(ctx, p, command, observed)
 	facts["owner"] = resolved.Owner
-	if resolved.OwnerProfile != "" && (resolved.OwnerProfile != p.Profile || !location.Same(resolved.OwnerDirectory, p.Root)) {
-		facts["owner_profile"], facts["owner_directory"] = resolved.OwnerProfile, resolved.OwnerDirectory
-	}
 	if resolved.Control.Stop {
 		failure.Details["remedies"] = resolved.Remedies
 	} else {
@@ -202,6 +163,7 @@ func (s Store) InspectProject(ctx context.Context, p project.Context, names []st
 	defer finish()
 	controlled := map[string]bool{}
 	selected := map[string]bool{}
+	allocationActionAdded := false
 	all := len(names) == 0
 	if all {
 		for name := range p.Commands {
@@ -231,6 +193,10 @@ func (s Store) InspectProject(ctx context.Context, p project.Context, names []st
 			if resolved.Control.Stop && !controlled[resolved.ExecutionID] {
 				result.NextActions = append(result.NextActions, resolved.Remedies...)
 				controlled[resolved.ExecutionID] = true
+			}
+			if resolved.Allocation != nil && !allocationActionAdded {
+				result.NextActions = append(result.NextActions, resolved.Remedies...)
+				allocationActionAdded = true
 			}
 			if resolved.State == "unavailable" || observed.PortObservation["status"] == "in_use" && observed.Listener.Status != "observed" {
 				result.Complete = false

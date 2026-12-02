@@ -111,6 +111,11 @@ func (st *State) allocate(ctx context.Context, i Instance, name string, p projec
 			selected = *p.Port
 		}
 		if selected == 0 && p.Strict {
+			if allocation := st.allocationAt(*p.Port); allocation != nil {
+				e := fail("port_in_use")
+				e.Details = map[string]any{"facts": map[string]any{"allocation": allocation}}
+				return Assignment{}, false, describeRunFailure(e, i.Profile, i.Directory, i.ID, name, *p.Port)
+			}
 			return Assignment{}, false, fail("port_in_use")
 		}
 	}

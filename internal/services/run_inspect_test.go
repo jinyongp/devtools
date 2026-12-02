@@ -79,7 +79,7 @@ func TestServiceControlRequiresLiveAuthenticationAndExactScope(t *testing.T) {
 	}
 }
 
-func TestForeignStrictPortRecoveryKeepsOwnerScopeAndReleasesRegistryBeforeControl(t *testing.T) {
+func TestStrictPortAllocationDoesNotAuthorizeStoppingAnotherProject(t *testing.T) {
 	store := Store{Data: privateTempDir(t)}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -123,8 +123,11 @@ func TestForeignStrictPortRecoveryKeepsOwnerScopeAndReleasesRegistryBeforeContro
 		t.Fatal(inspection, condition)
 	}
 	observed := inspection.Observations[0]
-	if observed.State != "controlled" || observed.ExecutionID != id || observed.OwnerProfile != owner.Profile || observed.OwnerDirectory != owner.Root {
-		t.Fatal("strict conflict lost the exact foreign owner", observed)
+	if observed.State != "unmanaged" || observed.Control.Stop || observed.ExecutionID != "" || observed.Allocation == nil || observed.Allocation.Profile != owner.Profile || observed.Allocation.Directory != owner.Root {
+		t.Fatal("allocation was confused with listener ownership", observed)
+	}
+	if action := inspection.NextActions[0]; action.Effect != "read" || strings.Join(action.Argv, " ") != "devtools config inspect --dir="+selected.Root {
+		t.Fatal("allocation recovery lost the requesting project", action)
 	}
 	checked := false
 	recoveryStore := store.Ports()
@@ -143,7 +146,26 @@ func TestForeignStrictPortRecoveryKeepsOwnerScopeAndReleasesRegistryBeforeContro
 	}
 	facts := failure.Details["facts"].(map[string]any)
 	actions := failure.Details["remedies"].([]protocol.Remedy)
-	if facts["owner_profile"] != owner.Profile || facts["owner_directory"] != owner.Root || len(actions) != 1 || actions[0].Effect != "system_write" {
-		t.Fatal("recovery hid the owner or lost control", failure)
+	allocation, _ := facts["allocation"].(*ports.PortAllocation)
+	if allocation == nil || allocation.Profile != owner.Profile || allocation.Directory != owner.Root || len(actions) != 1 || actions[0].Effect != "read" {
+		t.Fatal("allocation recovery hid the source or offered a stop", failure)
+	}
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, freeRelease, failure := recoveryStore.Prepare(ctx, selected, command, "", nil, []int{port, port}, false)
+	defer freeRelease()
+	if failure == nil || failure.Details["facts"].(map[string]any)["port_observation"].(map[string]any)["status"] != "free" {
+		t.Fatal("the persistent allocation fabricated a listener on a free port", failure)
+	}
+	checked = false
+	_, sameRelease, failure := recoveryStore.Prepare(ctx, owner, command, "", nil, []int{port, port}, false)
+	defer sameRelease()
+	if failure == nil || !checked {
+		t.Fatal("active claim did not use shared control inspection outside the registry lock", failure)
+	}
+	actions = failure.Details["remedies"].([]protocol.Remedy)
+	if len(actions) != 1 || actions[0].Effect != "system_write" || strings.Join(actions[0].Argv, " ") != "devtools process stop "+id {
+		t.Fatal("verified local claim lost its exact stop target", failure)
 	}
 }

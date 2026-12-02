@@ -37,13 +37,16 @@ func projectInspectionView(data map[string]any) cliui.Document {
 			portText = fmt.Sprintf("%v (%s)", port, status)
 		}
 		state := map[string]string{"controlled": "Controllable", "untracked": "Unregistered", "unmanaged": "Unmanaged listener", "unavailable": "Unverified", "available": "Not running"}[text(observed["state"])]
-		rows = append(rows, map[string]any{"command": observed["command"], "service": observed["service"], "port": portText, "owner": ownerText, "state": state})
+		if observed["allocation"] != nil {
+			state = "Port allocated elsewhere"
+		}
+		rows = append(rows, map[string]any{"command": observed["command"], "service": observed["service"], "port": portText, "owner": ownerText, "control_label": state})
 		if id := text(observed["execution_id"]); id != "" {
 			seen[id] = true
 		}
 	}
 	if len(rows) > 0 {
-		blocks = append(blocks, inventoryTable(inventoryLayout{columns: []ViewColumn{{"command", "Command", ""}, {"service", "Service", ""}, {"port", "Port", ""}, {"owner", "Listener / owner", ""}, {"state", "Control", ""}}}, rows))
+		blocks = append(blocks, inventoryTable(inventoryLayout{columns: []ViewColumn{{"command", "Command", ""}, {"service", "Service", ""}, {"port", "Port", ""}, {"owner", "Listener / owner", ""}, {"control_label", "Control", ""}}}, rows))
 	}
 	for _, value := range observations {
 		observed, _ := value.(map[string]any)
@@ -62,12 +65,16 @@ func projectInspectionView(data map[string]any) cliui.Document {
 		if id := text(observed["execution_id"]); id != "" && observed["state"] != "controlled" {
 			blocks = append(blocks, cliui.Fields(cliui.Field{Label: cliui.Literal("Execution"), Value: cliui.Literal(id)}))
 		}
+		if allocation, ok := observed["allocation"].(map[string]any); ok {
+			blocks = append(blocks, cliui.Paragraph(cliui.Literal(text(observed["service"])+": Port allocation held by "+portAllocationDescription(allocation)+".")))
+			continue
+		}
 		if observed["state"] == "controlled" || observed["state"] == "available" {
 			continue
 		}
 		reason := controlReason(text(observed["reason"]))
 		if observed["state"] == "unmanaged" {
-			reason = "The listener has no verified devtools stop target."
+			reason = "No verified Devtools execution for this listener. Stop it through the tool that started it or select a different port."
 		}
 		blocks = append(blocks, cliui.Paragraph(cliui.Literal(text(observed["service"])+": "+reason)))
 	}

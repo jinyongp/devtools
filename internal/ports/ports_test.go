@@ -81,6 +81,15 @@ func TestReservationPersistsAndExcludesAllocator(t *testing.T) {
 		if err != nil {
 			return false, err
 		}
+		fixed := 32102
+		if _, _, conflict := s.Allocate(ctx, state, *instance, "fixed", project.Port{Port: &fixed, Strict: true}, []int{fixed, fixed}); conflict == nil || conflict.Code != "port_in_use" {
+			t.Fatal("global allocation did not block the strict port", conflict)
+		} else {
+			facts := conflict.Details["facts"].(map[string]any)
+			if info, ok := facts["allocation"].(*PortAllocation); !ok || info.Kind != "global" || info.Name != "proxy" {
+				t.Fatal("global allocation lost its identity", facts)
+			}
+		}
 		assignment, _, err := s.Allocate(ctx, state, *instance, "web", project.Port{}, []int{32102, 32103})
 		if err != nil {
 			return false, err

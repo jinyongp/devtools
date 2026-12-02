@@ -94,6 +94,14 @@ func TestRunConflictInspectionIsExecutableWithoutTheOriginalDirectory(t *testing
 			if hasClaim && !strings.Contains(diagnostic, "not registered") {
 				t.Fatal("older foreground run lost its explanation", diagnostic)
 			}
+			code, stdout, diagnostic = invoke(t, app, "", "--format", "text", "project", "status", "web")
+			label := "Unmanaged listener"
+			if hasClaim {
+				label = "Unregistered"
+			}
+			if code != 0 || diagnostic != "" || !strings.Contains(stdout, label) || strings.Contains(stdout, "Unrecognized:") {
+				t.Fatal("project status lost the listener control label", code, stdout, diagnostic)
+			}
 		})
 	}
 }

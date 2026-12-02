@@ -214,8 +214,11 @@ func resourceFacts(facts map[string]any, message string) []cliui.Block {
 	}
 	owner, _ := facts["owner"].(map[string]any)
 	listener, _ := facts["listener"].(map[string]any)
+	allocation, _ := facts["allocation"].(map[string]any)
 	listenerText := listenerDescription(listener)
-	if owner != nil {
+	if allocation != nil {
+		add("Port allocation", portAllocationDescription(allocation))
+	} else if owner != nil {
 		value := "Unavailable: " + ownerReason(text(owner["reason"]))
 		if owner["status"] == "verified" {
 			name := text(owner["command"])
@@ -242,7 +245,7 @@ func resourceFacts(facts map[string]any, message string) []cliui.Block {
 	if owner["status"] == "verified" {
 		add("Execution", owner["execution_id"])
 	}
-	if owner["status"] == "verified" && listenerText != "" {
+	if (owner["status"] == "verified" || allocation != nil) && listenerText != "" {
 		add("Listener", listenerText)
 	}
 	if observed, ok := facts["observation"].(map[string]any); ok {
@@ -298,6 +301,13 @@ func listenerDescription(listener map[string]any) string {
 	return strings.Join(result, ", ")
 }
 
+func portAllocationDescription(allocation map[string]any) string {
+	if allocation["kind"] == "global" {
+		return "Global reservation " + text(allocation["name"])
+	}
+	return fmt.Sprintf("%s (%s, service %s)", text(allocation["profile"]), text(allocation["directory"]), text(allocation["name"]))
+}
+
 func controlReason(reason string) string {
 	if value := map[string]string{
 		"execution_not_registered":     "Unavailable: this run is not registered for remote stop.",
@@ -306,7 +316,7 @@ func controlReason(reason string) string {
 		"execution_scope_mismatch":     "Unavailable: the execution does not match this service claim.",
 		"permission_denied":            "Unavailable: permission to inspect the owner was denied.",
 		"migration_required":           "Unavailable: process records require a storage upgrade.",
-		"no_verified_execution":        "devtools stop unavailable.",
+		"no_verified_execution":        "No verified Devtools execution for this listener.",
 		"not_running":                  "No active execution.",
 		"assignment_missing":           "No port assignment.",
 		"port_observation_unavailable": "TCP listener status could not be checked.",

@@ -11,10 +11,34 @@ type RunObservation struct {
 	Service         string              `json:"service"`
 	InstanceID      string              `json:"instance_id"`
 	Port            *int                `json:"port"`
+	Allocation      *PortAllocation     `json:"allocation,omitempty"`
 	Claim           string              `json:"claim"`
 	Owner           map[string]any      `json:"owner"`
 	PortObservation map[string]any      `json:"port_observation"`
 	Listener        ListenerObservation `json:"listener"`
+}
+
+// PortAllocation identifies a persistent allocation that prevents selection
+// of a fixed port. It provides no information about the TCP listener.
+type PortAllocation struct {
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	Profile   string `json:"profile"`
+	Directory string `json:"directory"`
+}
+
+func (state *State) allocationAt(port int) *PortAllocation {
+	for _, assignment := range state.Assignments {
+		if assignment.Port == port {
+			return &PortAllocation{Kind: "project", Name: assignment.Name, Profile: assignment.Profile, Directory: assignment.Directory}
+		}
+	}
+	for _, reservation := range state.Reservations {
+		if reservation.Port == port {
+			return &PortAllocation{Kind: "global", Name: reservation.Name}
+		}
+	}
+	return nil
 }
 
 // ObserveCommand reads existing assignments and probes their current claim and
@@ -45,6 +69,7 @@ func (s Store) ObserveCommand(ctx context.Context, p project.Context, command pr
 			if definition, ok := p.Ports[service]; ok && definition.Strict && definition.Port != nil {
 				port := *definition.Port
 				observation.Port = &port
+				observation.Allocation = state.allocationAt(port)
 			}
 		}
 		var condition *protocol.Error

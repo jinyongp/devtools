@@ -9,6 +9,7 @@ func projectResourceFacts(out, input map[string]any) {
 		}
 	}
 	for name, fields := range map[string][]string{
+		"allocation":       {"kind", "name", "profile", "directory"},
 		"port_observation": {"status", "tcp_reachable", "reason"},
 		"owner":            {"status", "kind", "pid", "execution_id", "command", "reason"},
 		"observation":      {"status", "reason", "missing"},

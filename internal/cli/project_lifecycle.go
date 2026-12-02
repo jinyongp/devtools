@@ -107,7 +107,8 @@ func projectStatusSchema() map[string]any {
 		"port":  map[string]any{"type": []string{"integer", "null"}, "minimum": 1, "maximum": 65535},
 		"claim": map[string]any{"enum": []string{"active", "inactive", "unavailable"}},
 		"owner": configcontract.Definition("OwnerObservation"), "port_observation": configcontract.Definition("PortObservation"), "listener": configcontract.Definition("ListenerObservation"),
-		"control": processControlSchema(), "state": map[string]any{"enum": []string{"available", "controlled", "untracked", "unmanaged", "unavailable"}}, "reason": stringSchema(),
+		"allocation": configcontract.Definition("PortAllocation"),
+		"control":    processControlSchema(), "state": map[string]any{"enum": []string{"available", "controlled", "untracked", "unmanaged", "unavailable"}}, "reason": stringSchema(),
 		"execution_id": map[string]any{"type": "string", "format": "uuid"}, "owner_profile": stringSchema(), "owner_directory": stringSchema(), "remedies": arraySchema(remedySchema()),
 	}, "command", "service", "instance_id", "port", "claim", "owner", "port_observation", "listener", "control", "state", "reason", "remedies")
 	return object(map[string]any{

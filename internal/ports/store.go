@@ -81,7 +81,7 @@ func ConditionError(code string) *protocol.Error {
 		"listener_not_found":  "The selected listener is not configured. Inspect proxy status or configure the listener first.",
 		"route_not_found":     "The selected route does not exist. Inspect proxy list in the same store.",
 		"pinned":              "An exposure still owns this resource. Stop the exposure to release its pin.",
-		"port_in_use":         "The requested port is occupied or reserved. Select a different port or stop its current owner.",
+		"port_in_use":         "The requested port is unavailable. Check its allocation and TCP occupancy, or select a different port.",
 		"host_conflict":       "Another route already uses this host and listener. Inspect the route declarations before changing them.",
 		"activation_required": "The route needs current network preparation. Activate it before running the selected command.",
 		"invalid_argument":    "The port or listener input is invalid. Check its option combinations and address range.",

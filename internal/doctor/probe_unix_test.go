@@ -73,7 +73,7 @@ func TestProbeUsesBoundSearchEnvironment(t *testing.T) {
 func TestProbeCacheRespectsRegisteredVersionLabel(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "renamed")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf 'vendor 1.2.3\\n'\n"), 0700); err != nil {
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf 'vendor 1.2.3 (build metadata)\\n'\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	ctx := WithCache(context.Background())

@@ -35,6 +35,7 @@ func versionRecordIdentity(value string) string {
 var executableVersionSuffix = regexp.MustCompile(`^-?[0-9]+(?:\.[0-9]+)*$`)
 var productLabel = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.+-]*$`)
 var versionLikeToken = regexp.MustCompile(`^v?[0-9]+\.[0-9]+[0-9A-Za-z.+_-]*$`)
+var releaseDate = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
 
 func versionExecutableName(path string) string {
 	base := strings.ToLower(filepath.Base(path))
@@ -95,10 +96,31 @@ func versionField(line string, names []string) string {
 	return ""
 }
 
-func readVersionRecords(output string, names []string) versionRecords {
+// A version-only stdout banner may use the product's name instead of the
+// executable's name. Dated release headings can precede runtime metadata.
+func stdoutVersionBanner(line string, singleLine bool) string {
+	fields := strings.Fields(line)
+	if len(fields) < 2 || !productLabel.MatchString(fields[0]) || !versionLikeToken.MatchString(fields[1]) {
+		return ""
+	}
+	if singleLine && len(fields) == 2 {
+		return fields[1]
+	}
+	if (len(fields) == 3 || len(fields) == 4 && fields[3] == "LTS") && releaseDate.MatchString(fields[2]) {
+		return fields[1]
+	}
+	return ""
+}
+
+func readVersionRecords(output string, names []string, stdout bool) versionRecords {
 	var records versionRecords
-	for _, line := range strings.Split(output, "\n") {
-		if value := versionField(line, names); value != "" {
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	for i, line := range lines {
+		value := versionField(line, names)
+		if value == "" && stdout && i == 0 {
+			value = stdoutVersionBanner(line, len(lines) == 1)
+		}
+		if value != "" {
 			if versionrange.Observed(value) {
 				records.add(value, false)
 			} else {
@@ -111,8 +133,8 @@ func readVersionRecords(output string, names []string) versionRecords {
 
 func detectVersion(stdout, stderr string, names ...string) probeResult {
 	stdout, stderr = strings.TrimPrefix(stdout, "\uFEFF"), strings.TrimPrefix(stderr, "\uFEFF")
-	main := readVersionRecords(stdout, names)
-	diagnostic := readVersionRecords(stderr, names)
+	main := readVersionRecords(stdout, names, true)
+	diagnostic := readVersionRecords(stderr, names, false)
 	switch {
 	case main.invalid || diagnostic.invalid && strings.TrimSpace(stdout) == "":
 		return probeResult{reason: "version_unreadable", detail: "invalid_version_record"}
@@ -170,7 +192,7 @@ func selectVersion(stdout, stderr string, selector configcontract.VersionOutput,
 		}
 		missing = "missing_pattern_capture"
 	} else {
-		records = readVersionRecords(output, names)
+		records = readVersionRecords(output, names, selector.Stream == "stdout")
 		records.value = strings.TrimPrefix(records.value, "v")
 	}
 	switch {

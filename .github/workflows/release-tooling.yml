@@ -42,14 +42,14 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Resolve and verify the stable release tag
         id: release
-        uses: releaseway/actions/prepare@b6f17f2ffe2c8fd92bdf6be4729e1e56d151bef3 # v0.8.0
+        uses: releaseway/actions/prepare@9a7e940e474bbe73e870bd07b78d22152a9a3ef1 # v0.8.1
         with:
           mode: resolve
           tag: ${{ steps.source.outputs.tag }}
           tag-prefix: v
       - name: Preview release notes without publishing
         id: preview
-        uses: releaseway/actions@b6f17f2ffe2c8fd92bdf6be4729e1e56d151bef3 # v0.8.0
+        uses: releaseway/actions@9a7e940e474bbe73e870bd07b78d22152a9a3ef1 # v0.8.1
         with:
           tag: ${{ steps.release.outputs.tag }}
           commit: ${{ steps.release.outputs.commit }}
@@ -64,7 +64,7 @@ jobs:
           test "$NOTES_STATE" = prepared
       - name: Prepare published installers without deploying
         id: installers
-        uses: releaseway/actions/distribute@b6f17f2ffe2c8fd92bdf6be4729e1e56d151bef3 # v0.8.0
+        uses: releaseway/actions/distribute@9a7e940e474bbe73e870bd07b78d22152a9a3ef1 # v0.8.1
         with:
           tag: ${{ steps.release.outputs.tag }}
           commit: ${{ steps.release.outputs.commit }}

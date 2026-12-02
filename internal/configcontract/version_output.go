@@ -99,3 +99,25 @@ func SelectVersionJSON(body, pointer string) (string, string) {
 	}
 	return version, ""
 }
+
+// VersionJSONRecords recognizes a version field at the top level or in a
+// successful version response. Other fields need an explicit JSON Pointer.
+func VersionJSONRecords(body string) []any {
+	value, issue := decodeJSON([]byte(body), false)
+	object, ok := value.(map[string]any)
+	if issue != nil || !ok {
+		return nil
+	}
+	var records []any
+	if version, exists := object["version"]; exists {
+		records = append(records, version)
+	}
+	if success, _ := object["ok"].(bool); success {
+		if data, ok := object["data"].(map[string]any); ok {
+			if version, exists := data["version"]; exists {
+				records = append(records, version)
+			}
+		}
+	}
+	return records
+}

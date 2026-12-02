@@ -90,6 +90,7 @@ build metadata는 버전 우선순위 비교에 영향을 주지 않는다.
 있으면 그 값을 사용하고, stdout이 비어 있으면 stderr의 버전도 읽는다. 서로 다른
 버전 레코드가 확인되면 `version_ambiguous`로 보고한다.
 제품명과 버전만 출력하는 stdout 한 줄 또는 출시일이 있는 첫 제품 헤더도 읽는다.
+JSON은 최상위 `version` 문자열과 `ok = true`인 응답의 `data.version` 문자열을 기본으로 읽는다.
 
 도구가 여러 버전을 출력하면 `version_args`에 제품 버전만 표시하는 인수를 지정하거나
 `version_output`에서 읽을 스트림과 필드를 지정한다.

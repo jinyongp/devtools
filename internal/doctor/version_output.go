@@ -24,6 +24,14 @@ func (r *versionRecords) add(value string, exact bool) {
 	}
 }
 
+func (r *versionRecords) addSemVer(value string) {
+	if versionrange.Observed(value) {
+		r.add(value, false)
+	} else {
+		r.invalid = true
+	}
+}
+
 func versionRecordIdentity(value string) string {
 	value = strings.TrimPrefix(value, "v")
 	if strings.Count(value, ".") == 1 && !strings.ContainsAny(value, "-+") {
@@ -114,18 +122,22 @@ func stdoutVersionBanner(line string, singleLine bool) string {
 
 func readVersionRecords(output string, names []string, stdout bool) versionRecords {
 	var records versionRecords
-	lines := strings.Split(strings.TrimSpace(output), "\n")
+	output = strings.TrimSpace(output)
+	if strings.HasPrefix(output, "{") {
+		for _, value := range configcontract.VersionJSONRecords(output) {
+			version, _ := value.(string)
+			records.addSemVer(version)
+		}
+		return records
+	}
+	lines := strings.Split(output, "\n")
 	for i, line := range lines {
 		value := versionField(line, names)
 		if value == "" && stdout && i == 0 {
 			value = stdoutVersionBanner(line, len(lines) == 1)
 		}
 		if value != "" {
-			if versionrange.Observed(value) {
-				records.add(value, false)
-			} else {
-				records.invalid = true
-			}
+			records.addSemVer(value)
 		}
 	}
 	return records

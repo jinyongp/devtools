@@ -102,6 +102,7 @@ api("process", "start", "check", "--request-id", str(uuid.uuid4()), expected=3)
 assert not (project / "marker").exists()
 
 # All aliases refer to one file. Every pair overlaps, but all three do not.
+tool.write_text(f"#!/bin/sh\necho 'fixture-tool 1.2.30 {canary}'\n")
 alias_config = '''profile = "fixture"
 [tools]
 a = { executable = "./fixture-tool", version = "1 || 2" }

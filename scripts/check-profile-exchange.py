@@ -37,7 +37,7 @@ def cli(binary, root, *args, input=None, error=None):
     return envelope['data']
 
 
-def export_fixture(binary, root, output, origin, commit):
+def export_fixture(binary, root, output, origin, commit, reject_output_under):
     output.mkdir(parents=True, exist_ok=False)
     def api(*args, **kwargs):
         return cli(binary, root, *args, '--profile', 'portable', **kwargs)
@@ -70,6 +70,16 @@ def export_fixture(binary, root, output, origin, commit):
     validation = mutate('validation', 'add', body={'task_id': task, 'title': 'Portable validation',
                                                  'method': 'Read after native import'})['item']['id']
     expected = api('task', 'workstream', 'export', workstream)
+    if reject_output_under is not None:
+        with tempfile.TemporaryDirectory(prefix='dvt-archive-rejection-', dir=reject_output_under) as rejected_dir:
+            rejected = Path(rejected_dir) / 'portable.age'
+            failure = api('profile', 'export', '--passphrase-stdin', '--output', str(rejected),
+                          input=PASSPHRASE, error='backup_error')['details']
+            assert failure['reason'] == 'unsupported_filesystem', failure
+            assert failure['facts']['resource'] == 'archive_output', failure
+            assert 'local NTFS volume' in failure['remedies'][0]['message'], failure
+            assert not any(rejected.parent.iterdir()), 'rejected export left an output or temporary file'
+        print(json.dumps({'archive_output_on_refs': 'rejected', 'reason': 'unsupported_filesystem'}))
     archive = output / 'portable.age'
     api('profile', 'export', '--passphrase-stdin', '--output', str(archive), input=PASSPHRASE)
     encrypted = archive.read_bytes()
@@ -175,13 +185,15 @@ def main():
     parser.add_argument('--commit', required=True)
     parser.add_argument('--binary', type=Path)
     parser.add_argument('--directory', required=True, type=Path)
+    parser.add_argument('--reject-output-under', type=Path)
     parser.add_argument('--evidence', type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='devtools-profile-exchange-') as temporary:
         root = Path(temporary)
         try:
             if args.mode == 'export':
-                export_fixture(args.binary.resolve(), root, args.directory.resolve(), args.origin, args.commit)
+                export_fixture(args.binary.resolve(), root, args.directory.resolve(), args.origin, args.commit,
+                               args.reject_output_under)
             else:
                 result = import_fixtures(root, args.directory.resolve(), args.origin, args.commit)
                 args.evidence.write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')

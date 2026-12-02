@@ -2,7 +2,7 @@ param([Parameter(Mandatory=$true)][string]$Binary, [switch]$Child)
 $ErrorActionPreference = 'Stop'
 function Require([bool]$Condition,[string]$Message) { if (-not $Condition) { throw $Message } }
 if (-not $Child) {
-    $scriptCopy = Join-Path $env:RUNNER_TEMP ('completion-smoke-' + [Guid]::NewGuid().ToString('N') + '.ps1')
+    $scriptCopy = Join-Path ([IO.Path]::GetTempPath()) ('completion-smoke-' + [Guid]::NewGuid().ToString('N') + '.ps1')
     [IO.File]::WriteAllText($scriptCopy, [IO.File]::ReadAllText($PSCommandPath), [Text.UTF8Encoding]::new($true))
     try {
         $results = @()

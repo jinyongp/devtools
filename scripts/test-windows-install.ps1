@@ -8,8 +8,7 @@ param(
     [ValidatePattern('^(|[0-9a-f]{40})$')][string]$PackageCommit = ''
 )
 $ErrorActionPreference = 'Stop'
-$temporaryBase = $env:RUNNER_TEMP
-if (-not $temporaryBase) { $temporaryBase = [IO.Path]::GetTempPath() }
+$temporaryBase = [IO.Path]::GetTempPath()
 $root = Join-Path $temporaryBase ('devtools-install-check-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $root | Out-Null
 $releases = Join-Path $root 'release files 한글'

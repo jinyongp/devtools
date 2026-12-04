@@ -156,9 +156,10 @@ jobs:
           INSTALLED_VERSION: ${{ steps.setup.outputs.version }}
         run: |
           if ($env:INSTALLED_VERSION -cne '0.50.3') { throw 'Setup reported the wrong version.' }
-          $devtools = Get-Command devtools -CommandType Application
-          $aliasCommand = Get-Command dvt -CommandType Application
-          if ($devtools.Source -notmatch '[/\\]devtools-setup\.' -or
+          $devtools = Get-Command devtools
+          $aliasCommand = Get-Command dvt
+          if ($devtools.CommandType -ne 'Application' -or $aliasCommand.CommandType -ne 'Application' -or
+              $devtools.Source -notmatch '[/\\]devtools-setup\.' -or
               (Split-Path $devtools.Source) -cne (Split-Path $aliasCommand.Source)) {
             throw 'Both commands must resolve to the action installation.'
           }
@@ -187,8 +188,8 @@ jobs:
               $actual.data.version -cne $env:LATEST_VERSION -or $env:LATEST_VERSION -notmatch '^\d+\.\d+\.\d+$') {
             throw 'The latest stable installation did not become active.'
           }
-          $secondBin = Split-Path (Get-Command dvt -CommandType Application).Source
-          $devtoolsBin = Split-Path (Get-Command devtools -CommandType Application).Source
+          $secondBin = Split-Path (Get-Command dvt).Source
+          $devtoolsBin = Split-Path (Get-Command devtools).Source
           if ($secondBin -notmatch '[/\\]devtools-setup\.' -or $secondBin -eq $env:FIRST_BIN -or $secondBin -ne $devtoolsBin) {
             throw "The second setup must activate a new directory for both commands. First: $env:FIRST_BIN. Active: $secondBin, $devtoolsBin."
           }

@@ -1,0 +1,5 @@
+profile = "setup-action-smoke"
+
+[commands.ci]
+exec = ["devtools", "--format", "json", "version"]
+inject = false

@@ -10,6 +10,8 @@ on:
       - .github/workflows/pages.yml
       - scripts/release.mjs
       - scripts/publish_release_tag.py
+      - setup/**
+      - verify/fixtures/setup-action/**
   pull_request:
     paths:
       - .github/workflows/release-tooling.yml
@@ -17,6 +19,8 @@ on:
       - .github/workflows/pages.yml
       - scripts/release.mjs
       - scripts/publish_release_tag.py
+      - setup/**
+      - verify/fixtures/setup-action/**
 
 # Preview and distribution preparation must work with read access only. This
 # exercises the publishing action even when Release's publish=false skips it.
@@ -93,3 +97,94 @@ jobs:
             ${{ steps.installers.outputs.report }}
           if-no-files-found: error
           retention-days: 7
+
+  setup:
+    name: Setup Devtools (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, macos-15, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Reject a corrupted archive on Linux
+        if: matrix.runner == 'ubuntu-24.04'
+        shell: bash
+        run: bash verify/fixtures/setup-action/check-checksum.sh "$GITHUB_WORKSPACE/setup/install.sh"
+      - name: Reject a corrupted archive on Windows
+        if: matrix.runner == 'windows-2025'
+        shell: pwsh
+        run: ./verify/fixtures/setup-action/check-checksum.ps1 (Join-Path $env:GITHUB_WORKSPACE setup/install.ps1)
+      - name: Reject a version range
+        if: matrix.runner == 'ubuntu-24.04' || matrix.runner == 'windows-2025'
+        id: invalid
+        continue-on-error: true
+        uses: ./setup
+        with:
+          version: '0.50.x'
+      - name: Reject a missing release
+        if: matrix.runner == 'ubuntu-24.04' || matrix.runner == 'windows-2025'
+        id: missing
+        continue-on-error: true
+        uses: ./setup
+        with:
+          version: '0.0.0-setup-action-fixture'
+      - name: Check failure outcomes before using a valid version
+        if: matrix.runner == 'ubuntu-24.04' || matrix.runner == 'windows-2025'
+        shell: pwsh
+        env:
+          INVALID_OUTCOME: ${{ steps.invalid.outcome }}
+          MISSING_OUTCOME: ${{ steps.missing.outcome }}
+        run: |
+          if ($env:INVALID_OUTCOME -ne 'failure' -or $env:MISSING_OUTCOME -ne 'failure') {
+            throw 'Invalid and unavailable versions must fail setup.'
+          }
+          if (($env:PATH -split [IO.Path]::PathSeparator) -match '[/\\]devtools-setup\.') {
+            throw 'Failed setup added a directory to PATH.'
+          }
+      - name: Install a published version
+        id: setup
+        uses: ./setup
+        with:
+          version: v0.50.3
+      - name: Run the installed commands from another step
+        shell: pwsh
+        working-directory: verify/fixtures/setup-action
+        env:
+          INSTALLED_VERSION: ${{ steps.setup.outputs.version }}
+        run: |
+          if ($env:INSTALLED_VERSION -cne '0.50.3') { throw 'Setup reported the wrong version.' }
+          $devtools = Get-Command devtools -CommandType Application
+          $aliasCommand = Get-Command dvt -CommandType Application
+          if ($devtools.Source -notmatch '[/\\]devtools-setup\.' -or
+              (Split-Path $devtools.Source) -cne (Split-Path $aliasCommand.Source)) {
+            throw 'Both commands must resolve to the action installation.'
+          }
+          $direct = devtools --format json version | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or -not $direct.ok -or $direct.data.version -cne $env:INSTALLED_VERSION) {
+            throw 'The installed devtools did not report the requested version.'
+          }
+          $saved = dvt run ci | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or -not $saved.ok -or $saved.data.version -cne $env:INSTALLED_VERSION) {
+            throw 'dvt run ci did not execute the configured command.'
+          }
+      - name: Install the latest stable version
+        if: matrix.runner == 'ubuntu-24.04' || matrix.runner == 'windows-2025'
+        id: latest
+        uses: ./setup
+      - name: Check latest output and PATH after a second installation
+        if: matrix.runner == 'ubuntu-24.04' || matrix.runner == 'windows-2025'
+        shell: pwsh
+        env:
+          LATEST_VERSION: ${{ steps.latest.outputs.version }}
+        run: |
+          $actual = dvt --format json version | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or -not $actual.ok -or
+              $actual.data.version -cne $env:LATEST_VERSION -or $env:LATEST_VERSION -notmatch '^\d+\.\d+\.\d+$') {
+            throw 'The latest stable installation did not become active.'
+          }
+          $setupPaths = ($env:PATH -split [IO.Path]::PathSeparator) -match '[/\\]devtools-setup\.'
+          if ($setupPaths.Count -ne 2 -or (Split-Path (Get-Command dvt -CommandType Application).Source) -cne $setupPaths[0]) {
+            throw 'A second setup must put its own directory first on PATH.'
+          }

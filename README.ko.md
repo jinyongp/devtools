@@ -8,6 +8,8 @@ devtools는 프로젝트의 개발환경과 작업을 한곳에서 관리하는 
 
 ## 설치
 
+GitHub Actions에서는 [Devtools setup 액션](docs/install.md#github-actions)을 사용합니다.
+
 아래 명령은 최신 안정 버전을 설치합니다. 설치 스크립트를 사용하면 Go를 따로 설치할 필요가 없습니다.
 
 ### Windows (PowerShell)

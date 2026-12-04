@@ -1,0 +1,30 @@
+name: Setup Devtools
+description: Install Devtools for subsequent steps in a GitHub Actions job.
+inputs:
+  version:
+    description: An exact Devtools release version, with or without v, or latest for the latest stable release.
+    default: latest
+outputs:
+  version:
+    description: The installed Devtools version, without the v prefix.
+    value: ${{ steps.unix.outputs.version || steps.windows.outputs.version }}
+runs:
+  using: composite
+  steps:
+    - id: unix
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        DEVTOOLS_SETUP_PATH: ${{ github.action_path }}
+        DEVTOOLS_SETUP_VERSION: ${{ inputs.version }}
+        DEVTOOLS_SETUP_OS: ${{ runner.os }}
+        DEVTOOLS_SETUP_ARCH: ${{ runner.arch }}
+      run: bash "$DEVTOOLS_SETUP_PATH/install.sh"
+    - id: windows
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        DEVTOOLS_SETUP_PATH: ${{ github.action_path }}
+        DEVTOOLS_SETUP_VERSION: ${{ inputs.version }}
+        DEVTOOLS_SETUP_ARCH: ${{ runner.arch }}
+      run: '& (Join-Path $env:DEVTOOLS_SETUP_PATH install.ps1)'

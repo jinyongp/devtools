@@ -102,6 +102,34 @@ npx skills update devtools
 
 Use `--global` for a global Skill installation. See [Agent Skill setup](agent-skill.md).
 
+## GitHub Actions
+
+Use `jinyongp/devtools/setup` after checking out your project. It installs the
+Devtools CLI on GitHub-hosted Linux, macOS, and Windows runners (x64 and ARM64).
+The action checks the release archive's SHA-256 and adds `devtools` and `dvt` to
+PATH for later steps in the same job. It needs no token, Go installation, or
+administrator access.
+
+```yaml
+- uses: jinyongp/devtools/setup@ACTION_COMMIT_SHA
+  with:
+    version: '0.50.3'
+- run: dvt run ci
+  env:
+    API_TOKEN: ${{ secrets.API_TOKEN }}
+```
+
+Replace `ACTION_COMMIT_SHA` with the full commit SHA of the Devtools release that
+contains the action. `version` selects the CLI binary independently. Pass an
+exact version with or without `v`, or omit it to install the latest stable
+release. The action exposes the installed version as `steps.<id>.outputs.version`
+when you give the setup step an `id`.
+
+Define `ci` in your checked-in `devtools.toml`. Set up the tools and dependencies
+required by that command in the workflow, and pass CI secrets as step environment
+variables. If the command uses Devtools profile values, provision those values in
+the CI environment before running it.
+
 ## Custom installation
 
 ### Choose a directory

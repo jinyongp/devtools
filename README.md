@@ -11,6 +11,8 @@ pick up where you left off in another session or with a coding agent.
 
 Install the latest stable release. No Go installation required when using the install scripts.
 
+For CI, use the [Devtools setup action](docs/install.md#github-actions).
+
 ### Windows (PowerShell)
 
 ```powershell

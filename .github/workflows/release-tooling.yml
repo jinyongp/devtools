@@ -149,6 +149,7 @@ jobs:
         with:
           version: v0.50.3
       - name: Run the installed commands from another step
+        id: installed
         shell: pwsh
         working-directory: verify/fixtures/setup-action
         env:
@@ -169,6 +170,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not $saved.ok -or $saved.data.version -cne $env:INSTALLED_VERSION) {
             throw 'dvt run ci did not execute the configured command.'
           }
+          "bin=$(Split-Path $aliasCommand.Source)" >> $env:GITHUB_OUTPUT
       - name: Install the latest stable version
         if: matrix.runner == 'ubuntu-24.04' || matrix.runner == 'windows-2025'
         id: latest
@@ -178,13 +180,15 @@ jobs:
         shell: pwsh
         env:
           LATEST_VERSION: ${{ steps.latest.outputs.version }}
+          FIRST_BIN: ${{ steps.installed.outputs.bin }}
         run: |
           $actual = dvt --format json version | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or -not $actual.ok -or
               $actual.data.version -cne $env:LATEST_VERSION -or $env:LATEST_VERSION -notmatch '^\d+\.\d+\.\d+$') {
             throw 'The latest stable installation did not become active.'
           }
-          $setupPaths = ($env:PATH -split [IO.Path]::PathSeparator) -match '[/\\]devtools-setup\.'
-          if ($setupPaths.Count -ne 2 -or (Split-Path (Get-Command dvt -CommandType Application).Source) -cne $setupPaths[0]) {
-            throw 'A second setup must put its own directory first on PATH.'
+          $secondBin = Split-Path (Get-Command dvt -CommandType Application).Source
+          $devtoolsBin = Split-Path (Get-Command devtools -CommandType Application).Source
+          if ($secondBin -notmatch '[/\\]devtools-setup\.' -or $secondBin -eq $env:FIRST_BIN -or $secondBin -ne $devtoolsBin) {
+            throw "The second setup must activate a new directory for both commands. First: $env:FIRST_BIN. Active: $secondBin, $devtoolsBin."
           }

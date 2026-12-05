@@ -18,6 +18,28 @@ func singletonIdentity(profile, directory, command string) string {
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
 
+func (s Store) lockOperations(ctx context.Context) (func(), *protocol.Error) {
+	release, err := tasks.LockShared(ctx, filepath.Join(s.root(), "operations.lock"))
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, protocol.ContextError(ctx.Err())
+		}
+		return nil, storageErrorAt("lock_process_operation", err)
+	}
+	return release, nil
+}
+
+func (s Store) lockSingleton(ctx context.Context, identity string) (func(), *protocol.Error) {
+	release, err := tasks.Lock(ctx, filepath.Join(s.root(), "operation-locks", "singleton-"+identity+".lock"))
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, protocol.ContextError(ctx.Err())
+		}
+		return nil, storageErrorAt("lock_process_singleton", err)
+	}
+	return release, nil
+}
+
 // Existing executions supply immutable identity even after configuration changes.
 // A new start uses the same canonical root identity as instance registration.
 func (s Store) operationIdentity(q Request) (string, *protocol.Error) {

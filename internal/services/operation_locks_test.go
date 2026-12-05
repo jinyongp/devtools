@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jinyongp/devtools/internal/execution"
+	"github.com/jinyongp/devtools/internal/profilekey"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/tasks"
 )
@@ -69,6 +71,29 @@ func TestIndependentOperationsAndSingletonExclusion(t *testing.T) {
 			case e := <-aDone:
 				t.Fatal("A was not held", e)
 			default:
+			}
+			aProject, condition := profilekey.ResolveProject(s.Data, a, "")
+			if condition != nil {
+				t.Fatal(condition)
+			}
+			bProject, condition := profilekey.ResolveProject(s.Data, b, "")
+			if condition != nil {
+				t.Fatal(condition)
+			}
+			foreground, condition := s.lockForegroundLaunch(ctx, execution.Command{Project: bProject, Name: "web"})
+			if condition != nil {
+				t.Fatal("independent foreground launch waited for A", condition)
+			}
+			foreground()
+			waitForeground, cancelForeground := context.WithTimeout(ctx, 80*time.Millisecond)
+			foreground, condition = s.lockForegroundLaunch(waitForeground, execution.Command{Project: aProject, Name: "web"})
+			cancelForeground()
+			if foreground != nil {
+				foreground()
+				t.Fatal("foreground launch bypassed the managed singleton")
+			}
+			if condition == nil || condition.Code != "deadline_exceeded" {
+				t.Fatal("foreground wait did not preserve cancellation", condition)
 			}
 			// Both same-request and new-request/same-singleton contenders must
 			// time out without reaching preflight or writing a new receipt.

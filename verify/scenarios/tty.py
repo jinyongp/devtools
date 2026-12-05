@@ -221,6 +221,26 @@ try:
     status = read_until(prompt)
     assert b"STATUS:42" in status, status
 
+    # A managed predecessor is cleaned up before the new foreground job
+    # receives terminal input. Ctrl+C returns its own status to this shell.
+    managed = subprocess.run(["devtools", "--format", "json", "process", "start", "wait", "--no-proxy"],
+                             cwd=root, env=env, capture_output=True, check=True, timeout=15)
+    previous = json.loads(managed.stdout)["data"]["item"]["id"]
+    send("stty tostop; devtools --format text cmd run --replace --no-proxy wait; printf 'REPLACE_STATUS:%s\\n' \"$?\"; stty -tostop\n")
+    read_until(b"WAIT_READY")
+    inspected = subprocess.run(["devtools", "--format", "json", "project", "status", "wait"],
+                               cwd=root, env=env, capture_output=True, check=True, timeout=8)
+    replacements = json.loads(inspected.stdout)["data"]["items"]
+    assert len(replacements) == 1 and replacements[0]["previous_id"] == previous, replacements
+    assert replacements[0]["mode"] == "foreground", replacements
+    send(b"\x03")
+    status = read_until(prompt)
+    assert b"REPLACE_STATUS:42" in status, status
+    replacement = subprocess.run(["devtools", "--format", "json", "process", "status", replacements[0]["id"]],
+                                 cwd=root, env=env, capture_output=True, check=True, timeout=8)
+    cleaned = json.loads(replacement.stdout)["data"]["item"]
+    assert cleaned["exit_code"] == 42 and cleaned["cleanup"]["state"] == "complete", cleaned
+
     # Ctrl+Z stops the child, devtools yields the terminal to the shell, and fg
     # restores the child as foreground before continuing it.
     send("devtools run read\n")

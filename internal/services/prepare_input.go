@@ -7,6 +7,7 @@ import (
 	"github.com/jinyongp/devtools/internal/doctor"
 	"github.com/jinyongp/devtools/internal/execution"
 	"github.com/jinyongp/devtools/internal/network"
+	"github.com/jinyongp/devtools/internal/ports"
 	"github.com/jinyongp/devtools/internal/profilekey"
 	"github.com/jinyongp/devtools/internal/protocol"
 )
@@ -34,7 +35,7 @@ func PrepareFrozenInput(ctx context.Context, data string, r Record, n *network.E
 		return execution.Prepared{}, e
 	}
 	dependencies.CaptureOutput = r.Capture
-	dependencies.DeferServing = true
+	dependencies.Serving = ports.DeferServing
 	dependencies.IsolatedRoot = r.IsolatedRoot
 	command.Invocation.IsolatedRoot = r.IsolatedRoot
 	prepared, e := execution.PrepareInput(ctx, command, dependencies, os.Environ(), execution.PlanOptions{Mode: "managed"})

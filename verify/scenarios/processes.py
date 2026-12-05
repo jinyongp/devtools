@@ -276,9 +276,112 @@ try:
     observed = execute(*actions[0]["argv"])["data"]["observations"][0]
     assert observed["state"] == "unmanaged" and not observed["control"]["stop"], observed
     read("external")
+    assert api("run", "--replace", "web", expected=3)["code"] == "port_in_use"
+    read("external")
 finally:
     external.terminate()
     external.wait(timeout=8)
+
+# Replace a managed execution using only the named run, keeping the exact
+# predecessor alive if any other required service prevents the replacement.
+api("var", "set", "MESSAGE", "--env", "local", "--value", "predecessor")
+previous = mutate("start", "web", "--env", "local")["item"]
+read("predecessor")
+(root / "devtools.toml").write_text(broken)
+assert api("run", "--replace", "web", expected=127)["code"] == "executable_not_found"
+read("predecessor")
+requester_config.write_text(fixed_config.replace('profile="other"', 'profile="services"').replace("{PORT}", str(port)))
+wrong_worktree = subprocess.run(["devtools", "run", "--replace", "web"], cwd=requester, env=env,
+                                capture_output=True, text=True, timeout=10)
+assert wrong_worktree.returncode == 3 and not wrong_worktree.stdout, wrong_worktree
+read("predecessor")
+
+other_service = config + """
+[commands.side]
+exec=["python3","server.py"]
+serve=["tree"]
+[commands.side.bind]
+PORT={port="tree"}
+"""
+(root / "devtools.toml").write_text(other_service)
+side = mutate("start", "side")["item"]
+(root / "devtools.toml").write_text(other_service.replace('serve=["web"]', 'serve=["web","tree"]', 1))
+blocked = api("run", "--replace", "web", expected=3)
+assert blocked["code"] == "port_run_active", blocked
+assert blocked["details"]["target"]["name"] == "tree", blocked
+assert api("process", "status", side["id"])["item"]["state"] == "running"
+read("predecessor")
+mutate("stop", side["id"])
+
+# Changing serve can leave two live instances of the same command. The
+# replacement must not infer which one to stop from the new port alone.
+(root / "devtools.toml").write_text(config.replace('serve=["web"]', 'serve=["tree"]', 1)
+                                   .replace('PORT={port="web"}', 'PORT={port="tree"}', 1))
+overlapping = subprocess.Popen(["devtools", "run", "web"], cwd=root, env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+try:
+    deadline = time.monotonic() + 8
+    while True:
+        active = api("project", "status", "web")["items"]
+        current = [item for item in active if item["state"] == "running" and item["mode"] == "foreground"]
+        if current:
+            break
+        assert overlapping.poll() is None and time.monotonic() < deadline, active
+        time.sleep(.025)
+    ambiguous = api("run", "--replace", "web", expected=3)
+    assert ambiguous["code"] == "process_conflict", ambiguous
+    assert {item["id"] for item in api("project", "status", "web")["items"]} == {previous["id"], current[0]["id"]}
+    mutate("stop", current[0]["id"])
+    overlapping.communicate(timeout=8)
+finally:
+    if overlapping.poll() is None:
+        overlapping.terminate()
+        overlapping.communicate(timeout=8)
+
+(root / "devtools.toml").write_text(config)
+replacement = subprocess.Popen(["devtools", "run", "--replace", "--env", "", "web"], cwd=root, env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+try:
+    read("second")
+    current = api("project", "status", "web")["items"]
+    assert len(current) == 1 and current[0]["previous_id"] == previous["id"], current
+    assert current[0]["mode"] == "foreground" and current[0]["env"] == "", current
+    assert api("process", "status", previous["id"])["item"]["cleanup"]["state"] == "complete"
+    foreground_id = current[0]["id"]
+    # A second terminal can replace a foreground controller just as it can
+    # replace a managed controller, and the original run returns to its shell.
+    (root / "devtools.toml").write_text(config.replace(
+        'exec=["python3","server.py"]',
+        'exec=["python3","-c","import sys;print(sys.argv[1]);sys.exit(17)"]', 1))
+    successor = subprocess.run(["devtools", "run", "--replace", "web", "--replace"], cwd=root, env=env,
+                               capture_output=True, text=True, timeout=10)
+    assert (successor.returncode, successor.stdout, successor.stderr) == (17, "--replace\n", ""), successor
+    assert replacement.communicate(timeout=8) == ("", "")
+    history = api("process", "list", "--view", "history", "--mode", "foreground", "--command", "web")["items"]
+    newest = api("process", "status", history[0]["execution_id"])["item"]
+    assert newest["previous_id"] == foreground_id and newest["cleanup"]["state"] == "complete", newest
+    # With no live target the same explicit flag starts a fresh execution.
+    cold = subprocess.run(["devtools", "run", "--replace", "web", "fresh"], cwd=root, env=env,
+                          capture_output=True, text=True, timeout=10)
+    assert (cold.returncode, cold.stdout, cold.stderr) == (17, "fresh\n", ""), cold
+finally:
+    (root / "devtools.toml").write_text(config)
+    if replacement.poll() is None:
+        replacement.terminate()
+        replacement.communicate(timeout=8)
+
+previous = mutate("start", "web")["item"]
+missing_loader = root / "missing-loader"
+missing_loader.write_text("#!/devtools-fixture/no-such-interpreter\n")
+missing_loader.chmod(0o700)
+(root / "devtools.toml").write_text(config.replace('exec=["python3","server.py"]', 'exec=["./missing-loader"]', 1))
+outage = api("run", "--replace", "web", expected=127)
+assert outage["details"]["effects"] == "partial" and outage["details"]["facts"]["outage"], outage
+inspect = outage["details"]["remedies"][0]
+replacement_record = execute(*inspect["argv"])["data"]["item"]
+assert replacement_record["previous_id"] == previous["id"] and replacement_record["started_at"] is None, outage
+assert api("process", "status", previous["id"])["item"]["cleanup"]["state"] == "complete"
+(root / "devtools.toml").write_text(config)
 free_tree()
 
 if sys.platform in ("linux", "darwin"):

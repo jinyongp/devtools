@@ -27,7 +27,7 @@ type Dependencies struct {
 	CaptureOutput    bool
 	IsolatedRoot     string
 	VaultDirectory   string
-	DeferServing     bool
+	Serving          ports.ServingPreparation
 	ValueSnapshot    func(context.Context, string, string, bool) (*values.Snapshot, *protocol.Error)
 	ValuesDirectory  string
 	Ports            ports.Store
@@ -187,7 +187,7 @@ func prepareResolved(ctx context.Context, command Command, state *values.State, 
 		}
 		return nil
 	}
-	prepared, release, err := dependencies.Ports.PrepareForLauncher(ctx, command.Project, command.projectCommand(), command.Env, state, dependencies.PortDefaults, options.preview, parent, dependencies.DeferServing, prepareBindings)
+	prepared, release, err := dependencies.Ports.PrepareForLauncher(ctx, command.Project, command.projectCommand(), command.Env, state, dependencies.PortDefaults, options.preview, parent, dependencies.Serving, prepareBindings)
 	if err != nil {
 		return out, err
 	}

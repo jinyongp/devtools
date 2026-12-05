@@ -20,17 +20,26 @@ type Prepared struct {
 	Assignments []Assignment
 }
 
+// ServingPreparation controls when a launcher checks and claims its ports.
+type ServingPreparation uint8
+
+const (
+	ClaimServing ServingPreparation = iota
+	CheckServing
+	DeferServing
+)
+
 func (s Store) Prepare(ctx context.Context, p project.Context, c project.Command, env string, valuesState *values.State, defaults []int, preview bool) (Prepared, func(), *protocol.Error) {
 	return s.PrepareWithEnvironment(ctx, p, c, env, valuesState, defaults, preview, os.Environ())
 }
 
 func (s Store) PrepareWithEnvironment(ctx context.Context, p project.Context, c project.Command, env string, valuesState *values.State, defaults []int, preview bool, parent []string) (Prepared, func(), *protocol.Error) {
-	return s.PrepareForLauncher(ctx, p, c, env, valuesState, defaults, preview, parent, false, nil)
+	return s.PrepareForLauncher(ctx, p, c, env, valuesState, defaults, preview, parent, ClaimServing, nil)
 }
 
 // PrepareForLauncher freezes assignments/bindings before an old server stops.
 // Deferred serving claims are acquired against these exact assignments later.
-func (s Store) PrepareForLauncher(ctx context.Context, p project.Context, c project.Command, env string, valuesState *values.State, defaults []int, preview bool, parent []string, deferServing bool, validate func(Prepared) *protocol.Error) (Prepared, func(), *protocol.Error) {
+func (s Store) PrepareForLauncher(ctx context.Context, p project.Context, c project.Command, env string, valuesState *values.State, defaults []int, preview bool, parent []string, serving ServingPreparation, validate func(Prepared) *protocol.Error) (Prepared, func(), *protocol.Error) {
 	result := Prepared{}
 	var resolveErr *protocol.Error
 	p, resolveErr = p.ResolvePorts(parent, c.Serve)
@@ -56,7 +65,7 @@ func (s Store) PrepareForLauncher(ctx context.Context, p project.Context, c proj
 			if !ok {
 				return false, fail("port_not_found")
 			}
-			if !deferServing {
+			if serving != DeferServing {
 				if e := s.Active(ctx, i.ID, name); e != nil {
 					port := 0
 					if assignment := st.Get(i.ID, name); assignment != nil {
@@ -73,7 +82,7 @@ func (s Store) PrepareForLauncher(ctx context.Context, p project.Context, c proj
 				}
 				return false, describeRunFailure(e, p.Profile, p.Root, i.ID, name, port)
 			}
-			if !deferServing {
+			if serving != DeferServing {
 				free, e := s.Available(a.Port)
 				if e != nil {
 					return false, e
@@ -99,7 +108,7 @@ func (s Store) PrepareForLauncher(ctx context.Context, p project.Context, c proj
 				return false, e
 			}
 		}
-		if !preview && !deferServing && len(names) > 0 {
+		if !preview && serving == ClaimServing && len(names) > 0 {
 			var e *protocol.Error
 			release, e = s.Claim(ctx, i.ID, names)
 			if e != nil {
@@ -302,6 +311,48 @@ func (st *State) bind(p project.Context, c project.Command, env string, state *v
 	return out, pending, nil
 }
 
+// CheckPrepared checks every frozen assignment before a replacement stops its
+// authenticated predecessor. Only that predecessor's matching claims may be
+// busy. ClaimPrepared still requires the ports to be free after cleanup.
+func (s Store) CheckPrepared(ctx context.Context, assignments []Assignment, predecessor RunOwner) *protocol.Error {
+	state, err := s.Read()
+	if err != nil {
+		return err
+	}
+	for _, assignment := range assignments {
+		if e := s.checkPrepared(ctx, state, assignment, predecessor); e != nil {
+			return s.finishRunFailure(ctx, e)
+		}
+	}
+	return nil
+}
+
+func (s Store) checkPrepared(ctx context.Context, state *State, assignment Assignment, predecessor RunOwner) *protocol.Error {
+	if ctx.Err() != nil {
+		return protocol.ContextError(ctx.Err())
+	}
+	current := state.Get(assignment.Instance.ID, assignment.Name)
+	if current == nil || current.Port != assignment.Port || current.Instance.Profile != assignment.Instance.Profile || current.Instance.Directory != assignment.Instance.Directory {
+		return fail("port_assignment_changed")
+	}
+	if e := s.Active(ctx, assignment.Instance.ID, assignment.Name); e != nil {
+		facts, _ := e.Details["facts"].(map[string]any)
+		owner, _ := facts["owner"].(map[string]any)
+		if e.Code == "port_run_active" && predecessor.ExecutionID != "" && owner["status"] == "verified" && owner["execution_id"] == predecessor.ExecutionID && owner["command"] == predecessor.Command && owner["kind"] == predecessor.Kind {
+			return nil
+		}
+		return describeRunFailure(e, assignment.Profile, assignment.Directory, assignment.Instance.ID, assignment.Name, assignment.Port)
+	}
+	free, err := s.Available(assignment.Port)
+	if err != nil {
+		return err
+	}
+	if !free {
+		return describeRunFailure(fail("port_in_use"), assignment.Profile, assignment.Directory, assignment.Instance.ID, assignment.Name, assignment.Port)
+	}
+	return nil
+}
+
 // ClaimPrepared accepts only the already frozen assignments. It never resolves
 // config or profile values after an old process was stopped.
 func (s Store) ClaimPrepared(ctx context.Context, assignments []Assignment) (func(), *protocol.Error) {
@@ -317,19 +368,8 @@ func (s Store) ClaimPrepared(ctx context.Context, assignments []Assignment) (fun
 	}
 	err := s.Update(ctx, func(st *State) (bool, *protocol.Error) {
 		for _, a := range assignments {
-			current := st.Get(a.Instance.ID, a.Name)
-			if current == nil || current.Port != a.Port || current.Instance.Profile != a.Instance.Profile || current.Instance.Directory != a.Instance.Directory {
-				return false, fail("port_assignment_changed")
-			}
-			if err := s.Active(ctx, a.Instance.ID, a.Name); err != nil {
-				return false, describeRunFailure(err, a.Profile, a.Directory, a.Instance.ID, a.Name, a.Port)
-			}
-			free, err := s.Available(a.Port)
-			if err != nil {
+			if err := s.checkPrepared(ctx, st, a, RunOwner{}); err != nil {
 				return false, err
-			}
-			if !free {
-				return false, describeRunFailure(fail("port_in_use"), a.Profile, a.Directory, a.Instance.ID, a.Name, a.Port)
 			}
 			claimed, err := s.Claim(ctx, a.Instance.ID, []string{a.Name})
 			if err != nil {

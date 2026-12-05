@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/jinyongp/devtools/internal/execution"
+	"github.com/jinyongp/devtools/internal/ports"
 	"github.com/jinyongp/devtools/internal/process"
 	"github.com/jinyongp/devtools/internal/project"
 	"github.com/jinyongp/devtools/internal/protocol"
@@ -38,21 +39,17 @@ func (a *App) executionDependencies(command execution.Command) (dependencies exe
 	return (services.Store{Data: filepath.Dir(directory)}).ExecutionDependencies(command, configRoot)
 }
 
-func (a *App) prepareExecution(ctx context.Context, command execution.Command, preview bool, streams ...IO) (execution.Prepared, *protocol.Error) {
+func (a *App) prepareExecution(ctx context.Context, command execution.Command, serving ports.ServingPreparation, streams IO) (execution.Prepared, *protocol.Error) {
 	dependencies, err := a.executionDependencies(command)
 	if err != nil {
 		return execution.Prepared{}, err
 	}
-	if len(streams) > 0 {
-		dependencies.StdoutTTY = process.OutputTTY(streams[0].Out)
-		dependencies.StderrTTY = process.OutputTTY(streams[0].Err)
-	}
+	dependencies.StdoutTTY = process.OutputTTY(streams.Out)
+	dependencies.StderrTTY = process.OutputTTY(streams.Err)
 	if directories, e := a.currentPaths(); e == nil {
 		dependencies.IsolatedRoot = directories.IsolatedRoot
 	}
-	if preview {
-		return execution.Prepare(ctx, command, dependencies, true)
-	}
+	dependencies.Serving = serving
 	return execution.PrepareInput(ctx, command, dependencies, os.Environ(), execution.PlanOptions{})
 }
 

@@ -144,7 +144,9 @@ def main():
         backend = project / "server.mjs"
         backend.write_text('''import http from 'node:http';
 const server=http.createServer((req,res)=>{res.writeHead(200,{'content-type':'text/plain'});res.end('native-product-canary');});
-server.listen(Number(process.env.PORT),'127.0.0.1');
+server.listen(Number(process.env.PORT),'127.0.0.1',()=>{
+  if(process.argv.includes('--foreground-replacement'))console.log('REPLACEMENT_READY');
+});
 for(const name of ['SIGINT','SIGBREAK','SIGTERM'])process.on(name,()=>server.close(()=>process.exit(0)));
 ''', encoding="utf-8")
         probe = "fetch('http://127.0.0.1:'+process.env.PORT+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
@@ -296,7 +298,19 @@ timeout = "3s"
                     body.extend(chunk)
                 assert body.startswith(b"HTTP/1.1 200") and b"native-product-canary" in body
         restarted = mutate("project", "restart", "web", "--timeout", "15s", settle=True)
-        assert restarted["items"][0]["item"]["id"] != execution
+        predecessor = restarted["items"][0]["item"]["id"]
+        assert predecessor != execution
+        code, output = windows_terminal(
+            [str(binary), "--format", "text", "run", "--replace", "web", "--foreground-replacement"],
+            source_env, project, input_steps=(("REPLACEMENT_READY", "\x03"),),
+        )
+        assert code in (0, 130) and "REPLACEMENT_READY" in output, (code, output)
+        assert api("process", "status", predecessor)["item"]["cleanup"]["state"] == "complete"
+        history = api("process", "list", "--view", "history", "--mode", "foreground", "--command", "web")["items"]
+        assert len(history) == 1, history
+        replacement = api("process", "status", history[0]["execution_id"])["item"]
+        assert replacement["previous_id"] == predecessor and replacement["cleanup"]["state"] == "complete", replacement
+        steps.append("native_console_replaces_managed_service_and_cleans_up_on_interrupt")
         mutate("project", "down", "web")
         running = False
         mutate("proxy", "stop")

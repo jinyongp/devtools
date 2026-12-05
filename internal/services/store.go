@@ -754,12 +754,9 @@ func (s Store) Apply(ctx context.Context, q Request) (Result, *protocol.Error) {
 	}
 	// Store.Lock remains exclusive for maintenance and old clients. Independent
 	// operations share that barrier and serialize only their request/resource.
-	unlock, e := tasks.LockShared(ctx, filepath.Join(s.root(), "operations.lock"))
-	if e != nil {
-		if ctx.Err() != nil {
-			return out, protocol.ContextError(ctx.Err())
-		}
-		return out, storageErrorAt("lock_process_operation", e)
+	unlock, lockErr := s.lockOperations(ctx)
+	if lockErr != nil {
+		return out, lockErr
 	}
 	defer unlock()
 	requestUnlock, bindingErr := s.lockExecutionRequest(ctx, q.RequestID)
@@ -777,7 +774,7 @@ func (s Store) Apply(ctx context.Context, q Request) (Result, *protocol.Error) {
 	receiptPath := filepath.Join(s.root(), "receipts", q.RequestID+".json")
 	var old receipt
 	receiptExists := false
-	if e = s.readReceipt(receiptPath, &old); e == nil {
+	if e := s.readReceipt(receiptPath, &old); e == nil {
 		receiptExists = true
 		if old.Fingerprint != fingerprint {
 			return out, failure("request_conflict")
@@ -796,9 +793,9 @@ func (s Store) Apply(ctx context.Context, q Request) (Result, *protocol.Error) {
 	if identityErr != nil {
 		return out, identityErr
 	}
-	resourceUnlock, lockErr := tasks.Lock(ctx, filepath.Join(s.root(), "operation-locks", "singleton-"+identity+".lock"))
+	resourceUnlock, lockErr := s.lockSingleton(ctx, identity)
 	if lockErr != nil {
-		return out, storageErrorAt("lock_process_singleton", lockErr)
+		return out, lockErr
 	}
 	defer resourceUnlock()
 	q.lockIdentity = identity

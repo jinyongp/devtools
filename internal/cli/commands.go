@@ -152,6 +152,7 @@ func (a *App) registerCommands() {
 			a.commands[index].Options = append(a.commands[index].Options, Option{Name: "bundle", Pattern: project.ProfilePattern, Completion: completeSelection, Description: "Select all, none, or one shared value bundle; overrides command and project selection."})
 			a.commands[index].Options = append(a.commands[index].Options, Option{Name: "proxy", Boolean: true, Description: "Require matching declared routes and prepare them, including disabled routes; false skips preparation."})
 			a.commands[index].Options = append(a.commands[index].Options, Option{Name: "no-proxy", Boolean: true, Description: "Skip proxy preparation; existing routes and listeners remain unchanged."})
+			a.commands[index].Options = append(a.commands[index].Options, Option{Name: "replace", Boolean: true, Description: "Start this service command in the current terminal, replacing its verified execution in this project if one is running."})
 		}
 	}
 }

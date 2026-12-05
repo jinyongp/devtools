@@ -10,9 +10,11 @@ import (
 	"github.com/jinyongp/devtools/internal/doctor"
 	"github.com/jinyongp/devtools/internal/execution"
 	"github.com/jinyongp/devtools/internal/network"
+	"github.com/jinyongp/devtools/internal/ports"
 	"github.com/jinyongp/devtools/internal/process"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/redact"
+	"github.com/jinyongp/devtools/internal/services"
 	"github.com/jinyongp/devtools/internal/tasks"
 	"github.com/jinyongp/devtools/internal/values"
 )
@@ -69,8 +71,25 @@ func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ an
 	if command.Name == "" && mode == network.PrepareOn {
 		return nil, argumentError("--proxy requires a configured command with declared serve routes.", "proxy")
 	}
+	replace := request.Options["replace"] == "true"
+	if replace && (len(command.Serve) == 0 || process.HasRunner(ctx)) {
+		return nil, argumentError("--replace requires a configured, Devtools-controlled command with declared services.", "replace")
+	}
 	if result, err, handled := forwardForegroundService(ctx, streams, command); handled {
 		return result, err
+	}
+	var store services.Store
+	var replacement *services.ForegroundReplacement
+	if replace {
+		var err *protocol.Error
+		store, err = a.serviceStore()
+		if err != nil {
+			return nil, err
+		}
+		replacement, err = store.ObserveForegroundReplacement(ctx, command)
+		if err != nil {
+			return nil, err
+		}
 	}
 	needed := false
 	if command.Name != "" {
@@ -84,7 +103,11 @@ func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ an
 		foreground := &foregroundNetworkRun{command: command, confirmHostsRecovery: hostsRecoveryConfirmation(streams, request, fmt.Sprintf(" and start %q", command.Name))}
 		defer func() {
 			if foreground.changed {
-				protocol.WithEffects(failure, "partial")
+				if replace {
+					protocol.WithOutcomes(failure, "partial", map[string]any{"name": "Network preparation", "state": "changed"})
+				} else {
+					protocol.WithEffects(failure, "partial")
+				}
 			}
 		}()
 		snapshots, e := a.prepareNetworkForExecution(ctx, command.Project, []string{command.Name}, nil, map[string]*string{command.Name: command.EnvOverride}, streams, tasks.ID(), mode, false, foreground, map[string]string{command.Name: command.Selection})
@@ -93,14 +116,21 @@ func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ an
 		}
 		command.Network = snapshots[command.Name]
 	}
+	serving := ports.ClaimServing
 	if command.Name != "" && !process.HasRunner(ctx) {
 		command.ExecutionID = tasks.ID()
+		if len(command.Serve) != 0 {
+			serving = ports.CheckServing
+			if replace {
+				serving = ports.DeferServing
+			}
+		}
 	}
-	prepared, err := a.prepareExecution(ctx, command, false, streams)
+	prepared, err := a.prepareExecution(ctx, command, serving, streams)
 	if err != nil && err.Code == "migration_required" && err.Details["domain"] == "values" && command.NeedsValues() {
 		if data, condition := a.dataDirectory(); condition == nil {
 			if values.UpgradeProfileForExecution(ctx, filepath.Dir(data), command.Project.Profile) == nil {
-				prepared, err = a.prepareExecution(ctx, command, false, streams)
+				prepared, err = a.prepareExecution(ctx, command, serving, streams)
 			}
 		}
 	}
@@ -124,15 +154,17 @@ func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ an
 	}
 	exit := 0
 	if command.ExecutionID != "" {
-		store, storeErr := a.serviceStore()
-		if storeErr != nil {
-			return nil, storeErr
+		if !replace {
+			store, err = a.serviceStore()
+			if err != nil {
+				return nil, err
+			}
 		}
 		ctx, leaveForegroundOwner, err = enterForegroundOwner(ctx, streams.In)
 		if err != nil {
 			return nil, err
 		}
-		exit, err = store.RunForeground(ctx, prepared, os.Environ(), streams.In, streams.Out, streams.Err)
+		exit, err = store.RunForeground(ctx, prepared, replacement, os.Environ(), streams.In, streams.Out, streams.Err)
 		if err != nil && len(command.Serve) == 0 && prepared.Command.ExecutionID != "" && foregroundTrackingDenied(err) {
 			// A one-off command must retain its existing read-only execution
 			// contract. Service ownership, in contrast, requires registration.

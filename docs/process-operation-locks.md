@@ -17,7 +17,7 @@ leases. No new daemon, journal format or lock framework is needed.
 
 | Lock / identity | Mode and lifetime | Protected state |
 | --- | --- | --- |
-| `processes/operations.lock` | Shared for each Apply; exclusive for Store.Lock callers | Quiescence barrier for maintenance and old clients |
+| `processes/operations.lock` | Shared for Apply and foreground service admission; exclusive for Store.Lock callers | Quiescence barrier for maintenance and old clients |
 | Request UUID, including identical-input retries | Exclusive until receipt completion/pending persistence | Fingerprint, saved result and the request's execution identity |
 | Profile + canonical project root + command | Exclusive through start/stop/restart and result persistence | Singleton selection and all executions in that singleton |
 | `processes/publication.lock` | Exclusive for staging cleanup or atomic launch publication only | Unpublished stages, rename and directory durability |
@@ -37,6 +37,16 @@ process lock while one is held. Resolve existing request receipts before project
 configuration so replay still works after files change or disappear. For a
 pending start, use its persisted execution identity when one exists. Re-read
 mutable execution state after acquiring the singleton lock.
+
+A tracked foreground service prepares its inputs before taking operations and
+singleton locks. It takes its service claims under those locks and releases
+the locks when the controller publishes the new start. The controller and
+service claims stay alive through owned cleanup. A foreground replacement
+pins the observed execution ID before preparation and checks it again under
+the singleton lock. After input admission it verifies all required service
+assignments and stops the verified predecessor. It checks for free ports when
+taking the new claims and verifies the network snapshot again before spawn.
+An intervening successor requires a new decision.
 
 Recovery verifies the existing parent preparation fingerprint and the process or
 project fingerprint. New intent journals store only the canonical caller in the

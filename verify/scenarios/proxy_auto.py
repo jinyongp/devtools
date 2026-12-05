@@ -8,6 +8,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import time
 import uuid
 
 home = Path.home()
@@ -205,7 +206,84 @@ try:
     assert not off.get("proxy_mode", False)
     replacement = mutate("process", "restart", off["id"])["item"]
     assert not replacement.get("proxy_mode", False)
-    mutate("process", "stop", replacement["id"])
+
+    foreground = subprocess.Popen([str(binary), "--isolated-root", str(state), "run", "--replace", "web"],
+                                  cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 10
+        while True:
+            rows = api("project", "status", "web")["items"]
+            new = [row for row in rows if row.get("previous_id") == replacement["id"] and row["state"] == "running"]
+            if new:
+                code, body = request("alt.main.auto.localhost", True)
+                if code == 200:
+                    break
+            assert foreground.poll() is None and time.monotonic() < deadline, rows
+            time.sleep(.025)
+        assert new[0]["mode"] == "foreground" and new[0]["proxy_mode"], new
+        assert json.loads(body)["port"] == web["port"]
+        assert request("main.auto.localhost")[0] == 503
+        assert json.loads(request("feature.auto.localhost", True)[1])["pid"] == sibling["pid"]
+        mutate("process", "stop", new[0]["id"])
+        assert foreground.communicate(timeout=8) == ("", "")
+    finally:
+        if foreground.poll() is None:
+            foreground.terminate()
+            foreground.communicate(timeout=8)
+
+    # A reviewed proxy snapshot can go stale while the old app handles stop.
+    # The completed stop and the rejected start must both be visible.
+    (root / "wait-for-cleanup.py").write_text("""from pathlib import Path
+import signal, time
+
+def stop(*_):
+    Path("stopping").touch()
+    while not Path("finish-cleanup").exists():
+        time.sleep(.01)
+    raise SystemExit(0)
+
+signal.signal(signal.SIGTERM, stop)
+if hasattr(signal, "SIGBREAK"):
+    signal.signal(signal.SIGBREAK, stop)
+Path("ready").touch()
+while True:
+    time.sleep(.05)
+""", encoding="utf-8")
+    previous_config = config.replace(json.dumps([sys.executable, "server.py"]),
+                                     json.dumps([sys.executable, "wait-for-cleanup.py"]), 1)
+    config_file = root / "devtools.toml"
+    config_file.write_text(previous_config)
+    previous = mutate("process", "start", "web", "--no-proxy")["item"]
+    foreground = None
+
+    def wait_for_marker(name):
+        deadline = time.monotonic() + 8
+        while not (root / name).exists():
+            assert time.monotonic() < deadline, name
+            time.sleep(.01)
+
+    try:
+        wait_for_marker("ready")
+        foreground = subprocess.Popen(
+            [str(binary), "--format", "json", "--isolated-root", str(state), "run", "--replace", "web"],
+            cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        wait_for_marker("stopping")
+        config_file.write_text(previous_config.replace("alt.${instance.alias}.auto.localhost", "new.${instance.alias}.auto.localhost"))
+        (root / "finish-cleanup").touch()
+        stdout, stderr = foreground.communicate(timeout=8)
+        assert foreground.returncode == 3 and not stdout, (stdout, stderr)
+        error = json.loads(stderr)["error"]
+        assert error["code"] == "network_snapshot_changed" and error["details"]["facts"]["outage"], error
+        ended = api("process", "status", previous["id"])["item"]
+        assert ended["cleanup"]["state"] == "complete", ended
+        assert not api("project", "status", "web")["items"]
+    finally:
+        (root / "finish-cleanup").touch()
+        config_file.write_text(config)
+        if foreground is not None and foreground.poll() is None:
+            foreground.terminate()
+            foreground.communicate(timeout=8)
 
     # Immutable old request projection: a completed pre-auto receipt replays without
     # resolving a newly broken declaration or creating a new parent intent journal.

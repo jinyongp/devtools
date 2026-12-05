@@ -92,6 +92,7 @@ var reviewedExamples = map[string][]helpExample{
 	},
 	"command run": {
 		{Purpose: "Configured command", Command: "devtools run dev:web"},
+		{Purpose: "Replace a running project service in this terminal", Command: "devtools run --replace dev:web"},
 		{Purpose: "Common values layer", Command: "devtools run --env '' dev:web"},
 		{Purpose: "Direct program", Command: "devtools run -- node --version"},
 	},

@@ -32,6 +32,7 @@ type executionController struct {
 	probe          func(context.Context) Readiness
 	probeGate      chan struct{}
 	server         *http.Server
+	launchRecorded func()
 	stopValueWatch func()
 }
 
@@ -138,6 +139,7 @@ func (c *executionController) run(ctx context.Context, args []string, dir string
 		config := process.ReadyProbe(ctx)
 		next.ReadyConfigured = config != nil
 		next.StartedAt, next.State = &now, "running"
+		next.Outage = false
 		if next.InputSnapshotID != "" {
 			next.LaunchPhase = "spawned"
 		}
@@ -151,6 +153,9 @@ func (c *executionController) run(ctx context.Context, args []string, dir string
 			c.probe = func(query context.Context) Readiness { return runProbe(query, *config, dir, preparedEnv) }
 		}
 		c.mu.Unlock()
+		if c.launchRecorded != nil {
+			c.launchRecorded()
+		}
 		if next.Mode == "managed" {
 			c.stopValueWatch = c.store.startValueWatch(ctx, func() Record { c.mu.Lock(); defer c.mu.Unlock(); return c.record }, func(status ValueWatchStatus) {
 				c.mu.Lock()
@@ -259,9 +264,27 @@ func (s Store) serveExecution(ctx context.Context, id string, inherited *os.File
 // RunForeground uses the same execution records, lease, control and completion
 // rules as detached runs, while preserving the caller's streams and terminal.
 // Callers decide whether tracking is required before invoking this method.
-func (s Store) RunForeground(ctx context.Context, prepared execution.Prepared, parent []string, in io.Reader, out, diagnostic io.Writer) (int, *protocol.Error) {
+func (s Store) RunForeground(ctx context.Context, prepared execution.Prepared, replacement *ForegroundReplacement, parent []string, in io.Reader, out, diagnostic io.Writer) (int, *protocol.Error) {
 	command := prepared.Command
+	var releaseLaunch func()
+	if len(prepared.Assignments) > 0 {
+		var err *protocol.Error
+		releaseLaunch, err = s.lockForegroundLaunch(ctx, command)
+		if err != nil {
+			return 0, err
+		}
+		defer releaseLaunch()
+	}
+	var previous Record
+	if replacement != nil {
+		var err *protocol.Error
+		previous, err = s.recheckForegroundReplacement(ctx, prepared, replacement)
+		if err != nil {
+			return 0, err
+		}
+	}
 	r := Record{ID: command.ExecutionID, Mode: "foreground", Profile: command.Project.Profile, Directory: command.Project.Root, Command: command.Name, Env: command.Env, Inject: &command.Inject, Selection: command.Selection, IsolatedRoot: s.IsolatedRoot, CreatedAt: time.Now().UTC(), State: "starting"}
+	r.Previous = previous.ID
 	r.EnvOverride, r.BundleOverride = command.EnvOverride, command.BundleOverride
 	r.ProxyMode = command.Network != nil
 	if command.Network != nil {
@@ -294,12 +317,73 @@ func (s Store) RunForeground(ctx context.Context, prepared execution.Prepared, p
 		return 0, condition
 	}
 	defer c.close()
-	code, condition := prepared.Execute(process.WithRunner(c.ctx, c.run), parent, nil, in, out, diagnostic)
+	c.launchRecorded = releaseLaunch
+	portStore := s.Ports()
+	portStore.Owner = ports.RunOwner{Kind: "foreground", Command: command.Name, ExecutionID: r.ID}
+	releaseClaims := func() {}
+	defer func() { releaseClaims() }()
+	runner := func(ctx context.Context, args []string, dir string, env []string, in io.Reader, out, diagnostic io.Writer) (int, *protocol.Error) {
+		// Execute has opened and validated the frozen input, protected the
+		// streams and admitted its value snapshot before calling this runner.
+		networkDeps := execution.Dependencies{Ports: portStore}
+		if previous.ID != "" && previous.EndedAt == nil {
+			if condition := execution.ValidateNetwork(command, networkDeps); condition != nil {
+				return 0, condition
+			}
+			owner := ports.RunOwner{Kind: previous.Mode, Command: previous.Command, ExecutionID: previous.ID}
+			if condition := portStore.CheckPrepared(ctx, prepared.Assignments, owner); condition != nil {
+				return 0, condition
+			}
+			stopped, condition := s.stopForegroundPredecessor(ctx, previous)
+			if condition != nil {
+				return 0, condition
+			}
+			if stopped {
+				if err := c.noteForegroundOutage(); err != nil {
+					return 0, err
+				}
+			}
+		}
+		claim, condition := portStore.ClaimPrepared(ctx, prepared.Assignments)
+		if condition != nil {
+			return 0, condition
+		}
+		releaseClaims = sync.OnceFunc(claim)
+		// Network mutations have their own locks and can complete during
+		// predecessor cleanup. Verify the snapshot at the spawn boundary.
+		if condition := execution.ValidateNetwork(command, networkDeps); condition != nil {
+			return 0, condition
+		}
+		return c.run(ctx, args, dir, env, in, out, diagnostic)
+	}
+	code, condition := prepared.Execute(process.WithRunner(c.ctx, runner), parent, nil, in, out, diagnostic)
+	if c.record.Outage && c.record.StartedAt == nil {
+		if condition == nil {
+			condition = protocol.ContextError(c.ctx.Err())
+			if condition == nil {
+				condition = failure("process_not_running")
+			}
+		}
+		condition = foregroundOutage(condition, c.record)
+	}
 	defer progress.Begin(ctx, "Releasing service ports and saving execution status")()
 	// Keep the service claims until both the app and its in-flight readiness
 	// probe have finished. The caller also releases on preparation failures.
-	if err := c.finish(code, condition, prepared.Release); err != nil && condition == nil {
+	if err := c.finish(code, condition, func() {
+		releaseClaims()
+		prepared.Release()
+	}); err != nil && condition == nil {
 		condition = storageErrorAt("finish_foreground_execution", err)
 	}
 	return code, condition
+}
+
+func (c *executionController) noteForegroundOutage() *protocol.Error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.record.Outage = true
+	if err := writePrivate(c.store.path(c.record.ID, "record.json"), c.record); err != nil {
+		return storageErrorAt("write_execution_record", err)
+	}
+	return nil
 }

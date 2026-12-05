@@ -1,5 +1,13 @@
 # Devtools implementation and review
 
+## Branch scope
+
+Make changes and run CI on the current branch. Create or switch branches only
+when the user explicitly requests it. This includes local branches, remote
+branches, and temporary branches for diagnostics or GitHub Actions.
+
+## Implementation and verification
+
 For CLI, lifecycle, storage, or recovery changes, read the user-outcome review
 criteria in [docs/verification.md](docs/verification.md#사용자-결과를-기준으로-리뷰하기).
 Use the existing checks, installed scenarios, and native workflows described there.

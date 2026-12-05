@@ -12,10 +12,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func readProfileLine(ctx context.Context, streams IO, prompt string) (value string, result *protocol.Error) {
+func readTerminalLine(ctx context.Context, streams IO, prompt string) (value string, result *protocol.Error) {
 	defer progress.Suspend(ctx)()
 	failure := func() *protocol.Error {
-		return initInputError("input_required", "Profile input is unavailable; provide --profile explicitly.", 3)
+		return protocol.NewError("input_required", "Terminal input is unavailable.", 3, nil)
 	}
 	file, ok := streams.In.(*os.File)
 	if !ok {
@@ -39,9 +39,10 @@ func readProfileLine(ctx context.Context, streams IO, prompt string) (value stri
 		}
 	}()
 	if _, err := io.WriteString(streams.Err, prompt); err != nil {
-		return "", initInputError("io_error", "Cannot write profile prompt.", 1)
+		return "", protocol.NewError("io_error", "Cannot write the terminal prompt.", 1, nil)
 	}
-	units := make([]uint16, 0, 129)
+	units := make([]uint16, 0, maxTerminalResponseLength)
+	excess := 0
 	for {
 		if failure := protocol.ContextError(ctx.Err()); failure != nil {
 			return "", failure
@@ -66,26 +67,35 @@ func readProfileLine(ctx context.Context, streams IO, prompt string) (value stri
 		}
 		switch event.character {
 		case 3:
-			return "", initInputError("canceled", "Project initialization canceled.", 130)
+			return "", protocol.ContextError(context.Canceled)
 		case 4, 26:
 			return "", failure()
 		case 10, 13:
 			if _, err := io.WriteString(streams.Err, "\n"); err != nil {
 				return "", failure()
 			}
+			if excess > 0 {
+				return "", terminalResponseTooLong()
+			}
 			return string(utf16.Decode(units)), nil
 		case 8:
-			for n := uint16(0); n < event.repeat && len(units) > 0; n++ {
-				units = units[:len(units)-1]
+			for n := uint16(0); n < event.repeat && (excess > 0 || len(units) > 0); n++ {
+				if excess > 0 {
+					excess--
+				} else {
+					units = units[:len(units)-1]
+				}
 				_, _ = io.WriteString(streams.Err, "\b \b")
 			}
 		case 0:
 		default:
 			for n := uint16(0); n < event.repeat; n++ {
-				if len(units) < 129 {
+				if len(units) < maxTerminalResponseLength {
 					units = append(units, event.character)
+				} else {
+					excess++
 				}
-				// Profile input is public. Render control characters as a visible
+				// Render control characters as a visible
 				// replacement while retaining them for validation.
 				shown := event.character
 				if shown < 32 || shown == 127 {

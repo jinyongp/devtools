@@ -8,3 +8,5 @@ import (
 )
 
 func ForwardedOutput(file *os.File) io.Writer { return file }
+
+func InputInForeground(int) bool { return true }

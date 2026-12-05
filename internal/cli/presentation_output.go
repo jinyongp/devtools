@@ -28,11 +28,13 @@ type responseContextKey struct{}
 type responseContext struct {
 	format    presentation.Format
 	requestID string
+	agent     bool
 }
 
 func (o *outputController) progressContext(ctx context.Context, mode OutputMode) (context.Context, func()) {
-	ctx = context.WithValue(ctx, responseContextKey{}, responseContext{o.decision.Format, o.requestID})
-	if o.streams.Err == nil || o.decision.Format != presentation.FormatText || len(o.environment.Signals) > 0 || mode != OutputJSON && mode != OutputPassthrough {
+	response := responseContext{format: o.decision.Format, requestID: o.requestID, agent: len(o.environment.Signals) > 0}
+	ctx = context.WithValue(ctx, responseContextKey{}, response)
+	if o.streams.Err == nil || response.format != presentation.FormatText || response.agent || mode != OutputJSON && mode != OutputPassthrough {
 		return ctx, func() {}
 	}
 	options := textOptions(o.environment, true)

@@ -2,8 +2,11 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"strings"
 
+	"github.com/jinyongp/devtools/internal/cli/presentation"
 	"github.com/jinyongp/devtools/internal/hosts"
 	"github.com/jinyongp/devtools/internal/netops"
 	"github.com/jinyongp/devtools/internal/network"
@@ -12,7 +15,118 @@ import (
 	"github.com/jinyongp/devtools/internal/proxy"
 )
 
+func hostsChangesText(changes []hosts.FileMappingChange) string {
+	var text strings.Builder
+	for _, change := range changes {
+		verb := "Add"
+		if change.Action == "remove" {
+			verb = "Remove"
+		}
+		fmt.Fprintf(&text, "  %s %s -> %s\n", verb, change.Host, change.Address)
+	}
+	return text.String()
+}
+
+func hostsFileChangesText(changes []hosts.FileMappingChange) string {
+	if len(changes) == 0 {
+		return "  Normalize the Devtools-managed section of the hosts file.\n"
+	}
+	return hostsChangesText(changes)
+}
+
+func canReviewHosts(streams IO, request Request) bool {
+	return !request.Agent && request.OutputFormat == presentation.FormatText && hasTerminalStreams(streams)
+}
+
+func hostsRecoveryConfirmation(streams IO, request Request, continueWith string) func(context.Context, hosts.RecoveryStatus) *protocol.Error {
+	if !canReviewHosts(streams, request) {
+		return nil
+	}
+	return func(ctx context.Context, status hosts.RecoveryStatus) *protocol.Error {
+		prompt := "A hosts change is pending.\n"
+		if ref := status.RouteRef; ref != nil && ref.Scope == "project" {
+			prompt = fmt.Sprintf("A hosts change for %s/%s is pending.\n", ref.Profile, ref.Proxy)
+		}
+		if status.FileChanges != nil {
+			prompt += hostsFileChangesText(*status.FileChanges)
+		} else {
+			changes := make([]hosts.FileMappingChange, 0, len(status.Changes))
+			for _, change := range status.Changes {
+				changes = append(changes, change.FileMappingChange)
+			}
+			prompt += hostsChangesText(changes)
+		}
+		if status.RecoveryAction == "finalize" {
+			prompt += "The hosts file already reflects this change. Record recovery" + continueWith + "? [y/N] "
+		} else {
+			prompt += "Administrator approval may be required. Apply this change" + continueWith + "? [y/N] "
+		}
+		answer, e := readTerminalLine(ctx, streams, prompt)
+		if e != nil {
+			return e
+		}
+		switch strings.ToLower(strings.TrimSpace(answer)) {
+		case "y", "yes":
+			return nil
+		default:
+			return protocol.NewError("canceled", "Hosts recovery declined. Run the command again to review the pending change.", 130, nil)
+		}
+	}
+}
+
+func hostsStatusGuidance(e *protocol.Error, invocation protocol.InvocationContext) *protocol.Error {
+	if e.Details == nil {
+		e.Details = map[string]any{}
+	}
+	e.Details["remedies"] = []protocol.Remedy{hosts.StatusAction().Remedy(invocation)}
+	return e
+}
+
+func (a *App) recoverHosts(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
+	hm, e := a.hostsManager(ctx, streams)
+	if e != nil {
+		return nil, e
+	}
+	finalizeOnly := r.Options["finalize-only"] == "true"
+	if token := r.Options["apply"]; token != "" {
+		if finalizeOnly {
+			return hm.FinalizeRecovery(ctx, r.Options["request-id"], token)
+		}
+		return hm.Recover(ctx, r.Options["request-id"], token)
+	}
+	hm.ConfirmRecovery = hostsRecoveryConfirmation(streams, r, "")
+	if hm.ConfirmRecovery == nil {
+		message := "Use a foreground terminal to confirm recovery, or use --apply from hosts status."
+		if r.Agent || r.OutputFormat == presentation.FormatJSON {
+			message = "Automated recovery requires --apply from hosts status."
+		}
+		return nil, hostsStatusGuidance(protocol.NewError("invalid_argument", message, 2, nil), r.Invocation)
+	}
+	status := hm.RecoveryStatus()
+	if status.State == "none" {
+		return map[string]any{"item": map[string]any{"state": "none", "os_write": "not_performed"}, "changed": false, "replayed": false}, nil
+	}
+	if status.Digest == "" {
+		return nil, hostsStatusGuidance(protocol.NewError("recovery_required", "The pending hosts operation needs inspection before it can be recovered.", 3, nil), r.Invocation)
+	}
+	if finalizeOnly && status.RecoveryAction != "finalize" {
+		return nil, hostsStatusGuidance(protocol.NewError("stale_preview", "The pending change now requires a hosts write. Review the current change.", 3, nil), r.Invocation)
+	}
+	return hm.RecoverReviewed(ctx, status)
+}
+
 func (a *App) registerHosts() {
+	recoverToken := hostsConfirmationOption()
+	recoverToken.Required = false
+	resolved := mutationSchema(map[string]any{
+		"item": object(map[string]any{
+			"state": enumStrings("resolved"), "method": enumStrings("apply_saved", "finalize", "rebase"), "os_write": hostsWriteSchema(),
+			"origin_request_id": stringSchema(), "step_id": stringSchema(),
+		}, "state", "method", "os_write"), "request_id": stringSchema(),
+	}, "item", "request_id")
+	noPending := mutationSchema(map[string]any{
+		"item": object(map[string]any{"state": enumStrings("none"), "os_write": enumStrings("not_performed")}, "state", "os_write"),
+	}, "item")
 	a.commands = append(a.commands,
 		Command{Name: "proxy hosts status", Description: "Inspect the pending hosts operation in the selected data store.", Output: object(map[string]any{
 			"item": hostsRecoveryStatusSchema(), "next_actions": arraySchema(remedySchema()),
@@ -24,32 +138,27 @@ func (a *App) registerHosts() {
 			item := hm.RecoveryStatus()
 			actions := []protocol.Remedy{}
 			if item.Digest != "" {
-				id := item.RecoveryRequestID
-				if id == "" {
-					id = protocol.NewRequestID()
+				argv := []string{"devtools", "proxy", "hosts", "recover"}
+				if !canReviewHosts(streams, r) {
+					id := item.RecoveryRequestID
+					if id == "" {
+						id = protocol.NewRequestID()
+					}
+					argv = append(argv, "--apply", item.Digest, "--request-id", id)
 				}
-				effect, message := "system_write", "Apply the reviewed pending mappings and record the hosts step."
+				effect, message := "system_write", "Apply the listed hosts changes and finish recovery."
 				if item.RecoveryAction == "finalize" {
-					effect, message = "value_write", "Record the hosts step using the verified file."
+					effect, message = "value_write", "Finish recovery using the verified hosts file."
+					argv = append(argv, "--finalize-only")
 				}
-				argv := []string{"devtools", "proxy", "hosts", "recover", "--apply", item.Digest, "--request-id", id}
 				actions = append(actions, protocol.LocalAction(argv, nil, message, effect).Remedy(r.Invocation))
 			}
 			return map[string]any{"item": item, "next_actions": actions}, nil
 		}},
-		Command{Name: "proxy hosts recover", Description: "Resolve one confirmed hosts step using the token from hosts status.", Options: []Option{hostsConfirmationOption(), requestIDOption(uuidPattern)}, Output: mutationSchema(map[string]any{
-			"item": object(map[string]any{
-				"state": enumStrings("resolved"), "method": enumStrings("apply_saved", "finalize", "rebase"), "os_write": hostsWriteSchema(),
-				"origin_request_id": stringSchema(), "step_id": stringSchema(),
-			}, "state", "method", "os_write"),
-			"request_id": stringSchema(),
-		}, "item", "request_id"), Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
-			hm, e := a.hostsManager(ctx, streams)
-			if e != nil {
-				return nil, e
-			}
-			return hm.Recover(ctx, r.Options["request-id"], r.Options["apply"])
-		}},
+		Command{Name: "proxy hosts recover", Description: "Review and resolve a pending hosts change in a terminal, or use the token from hosts status.", Options: []Option{
+			recoverToken, requestIDOption(uuidPattern, supplied("apply")),
+			{Name: "finalize-only", Boolean: true, Description: "Record recovery after verifying that the change is already reflected in the OS hosts file."},
+		}, Output: map[string]any{"oneOf": []any{resolved, noPending}}, Run: a.recoverHosts},
 	)
 	for _, action := range []string{"preview", "apply", "remove"} {
 		c := Command{Name: "proxy hosts " + action, Description: "Inspect or repair only devtools-owned hosts mappings; normal route starts prepare these automatically.", Arguments: []Argument{{Name: "name", Required: true, Pattern: project.ProfilePattern}}, Options: []Option{{Name: "global", Boolean: true, Description: "Select a global route."}, {Name: "dir", MinLength: 1, Description: "Project directory."}}, Output: map[string]any{"type": "object"}}
@@ -61,7 +170,10 @@ func (a *App) registerHosts() {
 			c.Options = append(c.Options, hostsConfirmationOption())
 		}
 		if action == "preview" {
-			c.Output = object(map[string]any{"digest": stringSchema(), "changed": boolSchema(), "mappings": arraySchema(object(map[string]any{"host": stringSchema(), "address": stringSchema()}, "host", "address"))}, "digest", "changed", "mappings")
+			c.Output = object(map[string]any{
+				"digest": stringSchema(), "changed": boolSchema(), "file_changes": hostsFileChangesSchema(),
+				"mappings": arraySchema(object(map[string]any{"host": stringSchema(), "address": stringSchema()}, "host", "address")),
+			}, "digest", "changed", "mappings")
 			c.Output["properties"].(map[string]any)["next_actions"] = arraySchema(remedySchema())
 		} else {
 			c.Output = mutationSchema(map[string]any{"route_ref": routeRefSchema(), "os_write": hostsWriteSchema()}, "route_ref")
@@ -205,11 +317,18 @@ func hostsRecoveryStatusSchema() map[string]any {
 	f["changes"] = arraySchema(object(map[string]any{
 		"action": enumStrings("add", "remove"), "owner": stringSchema(), "host": stringSchema(), "address": stringSchema(),
 	}, "action", "owner", "host", "address"))
+	f["file_changes"] = hostsFileChangesSchema()
 	for _, key := range []string{"origin_request_id", "step_id", "listener_id", "recovery_request_id", "digest"} {
 		f[key] = stringSchema()
 	}
 	f["route_ref"] = routeRefSchema()
 	return object(f, "state", "pending", "changes", "recovery_action")
+}
+
+func hostsFileChangesSchema() map[string]any {
+	return arraySchema(object(map[string]any{
+		"action": enumStrings("add", "remove"), "host": stringSchema(), "address": stringSchema(),
+	}, "action", "host", "address"))
 }
 
 func routeHostsAction(issue, name, directory, scope string, invocation protocol.InvocationContext) (protocol.Remedy, bool) {

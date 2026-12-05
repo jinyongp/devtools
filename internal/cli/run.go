@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -80,7 +81,7 @@ func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ an
 		}
 	}
 	if needed {
-		foreground := &foregroundNetworkRun{command: command}
+		foreground := &foregroundNetworkRun{command: command, confirmHostsRecovery: hostsRecoveryConfirmation(streams, request, fmt.Sprintf(" and start %q", command.Name))}
 		defer func() {
 			if foreground.changed {
 				protocol.WithEffects(failure, "partial")

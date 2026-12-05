@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/signal"
@@ -136,7 +137,16 @@ func main() {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		if (hosts.System{}).Apply(ctx, request) != nil {
+		if request.ReportProgress {
+			fmt.Fprintln(os.Stderr, "Updating the OS hosts file...")
+		}
+		if problem := (hosts.System{}).Apply(ctx, request); problem != nil {
+			switch problem.Code {
+			case "hosts_busy":
+				os.Exit(privilege.HostsLockTimeoutExitCode)
+			case "canceled":
+				os.Exit(130)
+			}
 			os.Exit(3)
 		}
 		return

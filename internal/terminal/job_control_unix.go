@@ -8,8 +8,20 @@ import (
 	"os"
 	"runtime"
 
+	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )
+
+func ForegroundProcessGroup(fd int) (int, error) {
+	return unix.IoctlGetInt(fd, unix.TIOCGPGRP)
+}
+
+// InputInForeground distinguishes a readable terminal from one that will stop
+// a background job as soon as it attempts to prompt.
+func InputInForeground(fd int) bool {
+	group, err := ForegroundProcessGroup(fd)
+	return err == nil && group > 0 && group == unix.Getpgrp()
+}
 
 // WithSIGTTOUBlocked allows one terminal operation without stopping the
 // calling process group. The signal mask only changes on the calling thread.

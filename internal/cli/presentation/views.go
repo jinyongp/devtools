@@ -73,6 +73,7 @@ var readViews = map[string]Definition{
 	"port show":               {Family: "detail", Title: "Port", Required: []Requirement{{"item", "object"}}},
 	"proxy list":              {Family: "list", Title: "Proxies", Required: []Requirement{{"items", "array"}, {"items.*.kind", "string"}, {"items.*.status", "string"}}, Columns: []ViewColumn{{"kind", "Kind", ""}, {"status", "Status", ""}}},
 	"proxy status":            {Family: "detail", Title: "Proxy status", Required: []Requirement{{"", "object"}}},
+	"proxy hosts status":      {Family: "detail", Title: "Hosts recovery", Required: []Requirement{{"item", "object"}}},
 	"proxy env":               {Family: "detail", Title: "Proxy environment", Required: []Requirement{{"", "object"}}},
 	"proxy logs":              {Family: "list", Title: "Proxy events", Required: []Requirement{{"items", "array"}, {"items.*.time", "string"}, {"items.*.listener", "string"}, {"items.*.state", "string"}}, Columns: []ViewColumn{{"time", "Time", ""}, {"listener", "Listener", ""}, {"state", "State", ""}}},
 	"expose list":             {Family: "list", Title: "Exposures", Required: []Requirement{{"items", "array"}, {"items.*.id", "string"}, {"items.*.state", "string"}, {"items.*.url", "string"}}, Columns: []ViewColumn{{"id", "ID", ""}, {"state", "State", ""}, {"url", "URL", ""}}},

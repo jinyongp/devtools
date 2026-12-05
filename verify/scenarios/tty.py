@@ -98,6 +98,9 @@ if pid == 0:
     attrs[3] &= ~termios.ECHO
     termios.tcsetattr(0, termios.TCSANOW, attrs)
     child_env = dict(env)
+    for name in ("AI_AGENT", "CODEX_THREAD_ID", "CODEX_CI", "CLAUDECODE", "CLAUDE_CODE",
+                 "CURSOR_AGENT", "GEMINI_CLI", "OPENCODE", "OPENCODE_CLIENT"):
+        child_env.pop(name, None)
     os.chdir(root)
     os.execvpe("bash", ["bash", "--noprofile", "--norc", "-i"], child_env)
 
@@ -118,6 +121,12 @@ def wait_foreground(pgrp, timeout=3):
         if foreground == pgrp:
             return
         time.sleep(0.01)
+    if select.select([master], [], [], 0)[0]:
+        try:
+            pending.extend(os.read(master, 4096))
+        except OSError as error:
+            if error.errno != errno.EIO:
+                raise
     raise AssertionError(("foreground_pgrp", pgrp, foreground, observed, bytes(pending)))
 
 
@@ -277,6 +286,19 @@ try:
     send("printf 'FINAL_OK\\n'\n")
     final = read_until(prompt)
     assert b"FINAL_OK" in final, final
+
+    # Background jobs still have a terminal descriptor. Recovery must leave
+    # input with the shell, even when the job explicitly opens the terminal.
+    send("devtools --format text proxy hosts recover </dev/tty & p=$!; wait \"$p\"; printf 'HOSTS_BACKGROUND:%s\\n' \"$?\"\n")
+    background_recovery = read_until(prompt)
+    assert b"HOSTS_BACKGROUND:2" in background_recovery and b"Use a foreground terminal" in background_recovery, background_recovery
+    wait_foreground(shell_pgrp)
+    send("AI_AGENT=1 devtools --format text proxy hosts recover\n")
+    agent_recovery = read_until(prompt)
+    assert b"Automated recovery requires --apply" in agent_recovery, agent_recovery
+    send("devtools --format text proxy hosts recover\n")
+    idle_recovery = read_until(prompt)
+    assert b"No pending hosts operation." in idle_recovery, idle_recovery
 
     # Source-first profile transfer prompts securely on a real terminal. Turn
     # shell echo on deliberately so ReadPassword must suppress only the secret.

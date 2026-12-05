@@ -127,6 +127,12 @@ func conciseError(e map[string]any, inputs []InputHint) cliui.Document {
 				}
 				state, _ := outcome["state"].(string)
 				if name != "" && state != "" {
+					switch {
+					case outcome["kind"] == "assignment" && state == "committed":
+						name, state = "Port assignment for "+name, "saved"
+					case outcome["kind"] == "backend" && state == "not_attempted":
+						state = "not started"
+					}
 					blocks = append(blocks, cliui.Fields(cliui.Field{Label: cliui.Literal(name), Value: cliui.Literal(strings.ReplaceAll(state, "_", " "))}))
 				}
 			}

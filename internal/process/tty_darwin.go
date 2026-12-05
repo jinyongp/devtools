@@ -9,12 +9,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func ttyForegroundPgrp(fd int) (int, error) {
-	return unix.IoctlGetInt(fd, unix.TIOCGPGRP)
-}
-
 func ttyResumeForegroundPgrp(fd, parentPgrp, _ int) (int, error) {
-	foreground, err := ttyForegroundPgrp(fd)
+	foreground, err := terminal.ForegroundProcessGroup(fd)
 	if err != nil {
 		return 0, err
 	}
@@ -30,7 +26,7 @@ func ttyResumeForegroundPgrp(fd, parentPgrp, _ int) (int, error) {
 	deadline := time.Now().Add(100 * time.Millisecond)
 	for time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
-		foreground, err = ttyForegroundPgrp(fd)
+		foreground, err = terminal.ForegroundProcessGroup(fd)
 		if err != nil {
 			return 0, err
 		}

@@ -16,23 +16,45 @@ import (
 )
 
 type RecoveryStatus struct {
-	State             string            `json:"state"`
-	Pending           *bool             `json:"pending"`
-	Changes           []MappingChange   `json:"changes"`
-	RecoveryAction    string            `json:"recovery_action"`
-	Digest            string            `json:"digest,omitempty"`
-	Reason            string            `json:"reason,omitempty"`
-	OriginRequestID   string            `json:"origin_request_id,omitempty"`
-	StepID            string            `json:"step_id,omitempty"`
-	RouteRef          *network.RouteRef `json:"route_ref,omitempty"`
-	ListenerID        string            `json:"listener_id,omitempty"`
-	RecoveryRequestID string            `json:"recovery_request_id,omitempty"`
+	State             string               `json:"state"`
+	Pending           *bool                `json:"pending"`
+	Changes           []MappingChange      `json:"changes"`
+	FileChanges       *[]FileMappingChange `json:"file_changes,omitempty"`
+	RecoveryAction    string               `json:"recovery_action"`
+	Digest            string               `json:"digest,omitempty"`
+	Reason            string               `json:"reason,omitempty"`
+	OriginRequestID   string               `json:"origin_request_id,omitempty"`
+	StepID            string               `json:"step_id,omitempty"`
+	RouteRef          *network.RouteRef    `json:"route_ref,omitempty"`
+	ListenerID        string               `json:"listener_id,omitempty"`
+	RecoveryRequestID string               `json:"recovery_request_id,omitempty"`
+}
+
+type FileMappingChange struct {
+	Action string `json:"action"`
+	Mapping
 }
 
 type MappingChange struct {
-	Action string `json:"action"`
-	Owner  string `json:"owner"`
-	Mapping
+	FileMappingChange
+	Owner string `json:"owner"`
+}
+
+func mappingChanges(previous, next []Owner) []MappingChange {
+	changes := []MappingChange{}
+	compare := func(action string, from, to []Owner) {
+		index := indexOwners(to)
+		for _, owner := range from {
+			for _, mapping := range owner.Mappings {
+				if !index[ownerMapping{owner.Key, mapping}] {
+					changes = append(changes, MappingChange{FileMappingChange{action, mapping}, owner.Key})
+				}
+			}
+		}
+	}
+	compare("remove", previous, next)
+	compare("add", next, previous)
+	return changes
 }
 
 type recoveryApproval struct {
@@ -63,13 +85,17 @@ func staleRecovery() *protocol.Error {
 }
 
 func (m Manager) RecoveryStatus() RecoveryStatus {
+	return m.inspectRecovery().Status
+}
+
+func (m Manager) inspectRecovery() recoveryPlan {
 	for range 2 {
 		st, e := m.read()
 		if e != nil {
 			break
 		}
 		if st.Pending == nil {
-			return m.recovery(st, nil, false).Status
+			return m.recovery(st, nil, false)
 		}
 		body, busy, e := m.System.observe()
 		current, readErr := m.read()
@@ -77,10 +103,10 @@ func (m Manager) RecoveryStatus() RecoveryStatus {
 			break
 		}
 		if stateDigest(st) == stateDigest(current) {
-			return m.recovery(st, body, e != nil || busy).Status
+			return m.recovery(st, body, e != nil || busy)
 		}
 	}
-	return RecoveryStatus{State: "unavailable", Changes: []MappingChange{}, RecoveryAction: "blocked", Reason: "references_unavailable"}
+	return recoveryPlan{Status: RecoveryStatus{State: "unavailable", Changes: []MappingChange{}, RecoveryAction: "blocked", Reason: "references_unavailable"}}
 }
 
 func (m Manager) token(values ...any) string {
@@ -105,18 +131,7 @@ func (m Manager) recovery(st state, body []byte, unavailable bool) recoveryPlan 
 			info.RouteRef = &p.Step.Intent.Route
 		}
 	}
-	compare := func(action string, from, to []Owner) {
-		index := indexOwners(to)
-		for _, owner := range from {
-			for _, mapping := range owner.Mappings {
-				if !index[ownerMapping{owner.Key, mapping}] {
-					info.Changes = append(info.Changes, MappingChange{action, owner.Key, mapping})
-				}
-			}
-		}
-	}
-	compare("remove", st.Owners, p.Owners)
-	compare("add", p.Owners, st.Owners)
+	info.Changes = mappingChanges(st.Owners, p.Owners)
 	info.RecoveryAction = "blocked"
 	if unavailable {
 		info.State, info.Reason = "unavailable", "hosts_unavailable"
@@ -160,6 +175,8 @@ func (m Manager) recovery(st state, body []byte, unavailable bool) recoveryPlan 
 		return out
 	}
 	if info.RecoveryAction != "finalize" {
+		changes := fileMappingChanges(body, newBody)
+		info.FileChanges = &changes
 		if m.Isolated {
 			info.RecoveryAction, info.Reason = "blocked", "isolated_write"
 			return out
@@ -176,7 +193,58 @@ func (m Manager) recovery(st state, body []byte, unavailable bool) recoveryPlan 
 	return out
 }
 
+// RecoverMatching offers one pending forward change to the current run. The
+// owner includes the route instance and listener identity. Recover rechecks the
+// reviewed token under the hosts lock before applying anything.
+func (m Manager) RecoverMatching(ctx context.Context, desired map[string][]Mapping) (bool, *protocol.Error) {
+	if m.ConfirmRecovery == nil || len(desired) == 0 {
+		return false, nil
+	}
+	plan := m.inspectRecovery()
+	status, step := plan.Status, plan.Step
+	if status.Digest == "" || step == nil || step.Guard != nil ||
+		!step.Intent.Route.Valid() || step.Owner != step.Intent.Route.Key()+"/"+step.Intent.Listener ||
+		!protocol.ValidUUID(step.Intent.Listener) || !protocol.ValidUUID(step.ID) {
+		return false, nil
+	}
+	mappings := desired[step.Owner]
+	if len(mappings) == 0 || !slices.Equal(mappings, step.Desired) {
+		return false, nil
+	}
+	result, e := m.RecoverReviewed(ctx, status)
+	data, _ := result.(map[string]any)
+	return e == nil && data["changed"] == true && data["replayed"] != true, e
+}
+
+// RecoverReviewed uses the saved request identity and limits record-only
+// approval to finalization, even when a prior write approval still exists.
+func (m Manager) RecoverReviewed(ctx context.Context, status RecoveryStatus) (any, *protocol.Error) {
+	if m.ConfirmRecovery == nil || status.Digest == "" {
+		return nil, staleRecovery()
+	}
+	if e := m.ConfirmRecovery(ctx, status); e != nil {
+		return nil, e
+	}
+	if e := protocol.ContextError(ctx.Err()); e != nil {
+		return nil, e
+	}
+	id := status.RecoveryRequestID
+	if id == "" {
+		id = protocol.NewRequestID()
+	}
+	m.Preview = nil // The user already reviewed these changes in the prompt.
+	return m.recover(ctx, id, status.Digest, status.RecoveryAction == "finalize")
+}
+
 func (m Manager) Recover(ctx context.Context, id, token string) (any, *protocol.Error) {
+	return m.recover(ctx, id, token, false)
+}
+
+func (m Manager) FinalizeRecovery(ctx context.Context, id, token string) (any, *protocol.Error) {
+	return m.recover(ctx, id, token, true)
+}
+
+func (m Manager) recover(ctx context.Context, id, token string, finalizeOnly bool) (any, *protocol.Error) {
 	id = strings.ToLower(id)
 	store := netops.Store{Data: m.Data}
 	if !store.Completed(id) {
@@ -249,6 +317,12 @@ func (m Manager) Recover(ctx context.Context, id, token string) (any, *protocol.
 				}
 				return nil, staleRecovery()
 			}
+			// A saved write approval keeps its digest when the file reaches
+			// the after image. A later record-only review cannot authorize
+			// replaying that write if the file returns to its before image.
+			if finalizeOnly && current.Status.RecoveryAction != "finalize" {
+				return nil, staleRecovery()
+			}
 			if !approved {
 				plan = current
 				if e := j.Set("recovery", plan); e != nil {
@@ -265,7 +339,7 @@ func (m Manager) Recover(ctx context.Context, id, token string) (any, *protocol.
 			}
 			if current.Status.RecoveryAction == "finalize" {
 				effect = "not_performed"
-				if plan.Status.RecoveryAction != "finalize" {
+				if !finalizeOnly && plan.Status.RecoveryAction != "finalize" {
 					effect = "unknown"
 				}
 				// A confirmed external edit may have preserved the planned

@@ -28,15 +28,16 @@ func (a *App) hostsManager(ctx context.Context, streams IO) (hosts.Manager, *pro
 		return hosts.Manager{}, failure
 	}
 	response, fromCLI := ctx.Value(responseContextKey{}).(responseContext)
-	manager := hosts.Manager{Data: filepath.Dir(profiles), Isolated: d.IsolatedRoot != "", Terminal: interactive(streams), Preview: func(mappings []hosts.Mapping) {
-		if interactive(streams) && response.format != presentation.FormatJSON {
+	manager := hosts.Manager{Data: filepath.Dir(profiles), Isolated: d.IsolatedRoot != "", Terminal: !response.agent && interactive(streams)}
+	if manager.Terminal && response.format != presentation.FormatJSON && streams.Err != nil {
+		manager.ReportProgress = true
+		manager.Preview = func(changes []hosts.FileMappingChange) {
 			defer progress.Suspend(ctx)()
-			fmt.Fprintln(streams.Err, "Preparing devtools-owned hosts mappings:")
-			for _, m := range mappings {
-				fmt.Fprintf(streams.Err, "  %s %s\n", m.Address, m.Host)
-			}
+			fmt.Fprintln(streams.Err, "Pending changes to Devtools hosts mappings")
+			fmt.Fprint(streams.Err, hostsFileChangesText(changes))
+			fmt.Fprintln(streams.Err, "Administrator approval may be required.")
 		}
-	}}
+	}
 	if fromCLI {
 		manager = manager.WithOrigin(response.requestID)
 	}

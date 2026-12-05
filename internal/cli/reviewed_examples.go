@@ -415,7 +415,7 @@ var reviewedExamples = map[string][]helpExample{
 		{Purpose: "Inspect a pending hosts operation", Command: "devtools proxy hosts status"},
 	},
 	"proxy hosts recover": {
-		{Purpose: "Resolve the confirmed hosts step", Command: "devtools proxy hosts recover --apply DIGEST"},
+		{Purpose: "Review a pending change in a foreground terminal", Command: "devtools proxy hosts recover"},
 	},
 	"proxy hosts apply": {
 		{Purpose: "Apply reviewed project mapping", Command: "devtools proxy hosts apply api --apply DIGEST"},

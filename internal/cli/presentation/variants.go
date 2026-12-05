@@ -20,13 +20,16 @@ func variantView(d Definition, data map[string]any) (cliui.Document, bool) {
 		}
 	case "proxy hosts recover":
 		if item, ok := data["item"].(map[string]any); ok {
+			if item["state"] == "none" {
+				return cliui.NewDocument(outcomeHeading("No pending hosts operation.")), true
+			}
 			message := "Hosts recovery recorded."
-			if data["replayed"] == true {
+			replayed := data["replayed"] == true
+			if replayed {
 				message = "Saved result replayed."
 			}
 			return cliui.NewDocument(outcomeHeading(message),
-				cliui.Paragraph(cliui.Literal(hostsWriteMessage(item["os_write"]))),
-				selectedFields(item, "method", "origin_request_id"),
+				cliui.Paragraph(cliui.Literal(hostsWriteMessage(item["os_write"], replayed))),
 			), true
 		}
 	case "proxy hosts apply", "proxy hosts remove":
@@ -38,12 +41,13 @@ func variantView(d Definition, data map[string]any) (cliui.Document, bool) {
 			if data["changed"] == false {
 				message = "No changes to hosts mappings."
 			}
+			replayed := data["replayed"] == true
+			if replayed {
+				message = "Saved result replayed."
+			}
 			blocks := []cliui.Block{outcomeHeading(message), cliui.Fields(cliui.Field{Label: cliui.Literal("Route"), Value: cliui.Literal(routeIdentity(ref))})}
 			if data["os_write"] != nil {
-				blocks = append(blocks, cliui.Paragraph(cliui.Literal(hostsWriteMessage(data["os_write"]))))
-			}
-			if data["replayed"] == true {
-				blocks = append(blocks, cliui.Paragraph(cliui.Literal("Saved result replayed.")))
+				blocks = append(blocks, cliui.Paragraph(cliui.Literal(hostsWriteMessage(data["os_write"], replayed))))
 			}
 			blocks = append(blocks, inventoryNotes(data)...)
 			return cliui.NewDocument(blocks...), true

@@ -15,6 +15,10 @@ type Runner func(context.Context, string, any, bool) *protocol.Error
 
 const BoundedBodySize = 1 << 20
 
+// HostsLockTimeoutExitCode is the Unix hosts helper's private exit status
+// for timing out before acquiring the OS hosts lock.
+const HostsLockTimeoutExitCode = 75
+
 func encodeRequest(kind string, input any) ([]byte, *protocol.Error) {
 	encoded, err := json.Marshal(input)
 	if err != nil {

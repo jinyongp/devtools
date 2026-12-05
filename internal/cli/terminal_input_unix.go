@@ -9,21 +9,25 @@ import (
 
 	"github.com/jinyongp/devtools/internal/progress"
 	"github.com/jinyongp/devtools/internal/protocol"
+	"github.com/jinyongp/devtools/internal/terminal"
 	"golang.org/x/sys/unix"
 )
 
 // Poll the caller's terminal directly: cancellation leaves no blocked reader.
-// Unlike secret entry, profile input keeps canonical editing and visible echo.
-func readProfileLine(ctx context.Context, streams IO, prompt string) (string, *protocol.Error) {
+// Visible input keeps canonical editing and echo enabled.
+func readTerminalLine(ctx context.Context, streams IO, prompt string) (string, *protocol.Error) {
 	defer progress.Suspend(ctx)()
 	failure := func() *protocol.Error {
-		return initInputError("input_required", "Profile input is unavailable; provide --profile explicitly.", 3)
+		return protocol.NewError("input_required", "Terminal input is unavailable.", 3, nil)
 	}
 	file, ok := streams.In.(*os.File)
 	if !ok {
 		return "", failure()
 	}
 	fd := int(file.Fd())
+	if !terminal.InputInForeground(fd) {
+		return "", failure()
+	}
 	state, err := unix.IoctlGetTermios(fd, terminalReadState)
 	if err != nil {
 		return "", failure()
@@ -50,9 +54,10 @@ func readProfileLine(ctx context.Context, streams IO, prompt string) (string, *p
 	}
 	defer func() { _, _ = unix.FcntlInt(uintptr(fd), unix.F_SETFL, flags) }()
 	if _, err := io.WriteString(streams.Err, prompt); err != nil {
-		return "", initInputError("io_error", "Cannot write profile prompt.", 1)
+		return "", protocol.NewError("io_error", "Cannot write the terminal prompt.", 1, nil)
 	}
-	body := make([]byte, 0, 129)
+	body := make([]byte, 0, maxTerminalResponseLength)
+	tooLong := false
 	poll := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
 	var buffer [1]byte
 	for {
@@ -77,10 +82,15 @@ func readProfileLine(ctx context.Context, streams IO, prompt string) (string, *p
 			return "", failure()
 		}
 		if buffer[0] == '\n' {
+			if tooLong {
+				return "", terminalResponseTooLong()
+			}
 			return string(body), nil
 		}
-		if len(body) < 129 {
+		if len(body) < maxTerminalResponseLength {
 			body = append(body, buffer[0])
+		} else {
+			tooLong = true
 		}
 	}
 }

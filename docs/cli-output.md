@@ -278,10 +278,15 @@ text 렌더 실패 시 기존 오류는 전체 escaped public 진단과 원 종�
 - `proxy hosts status`의 `item.state`는 `none`, `before`, `after`, `diverged`,
   `unavailable`이다. `pending`은 장부가 읽히면 boolean이고 판독 실패 시 null이다.
   승인할 수 있는 단계가 있을 때만 `digest`와 `next_actions`의 실행 명령을 제공한다.
-- `proxy hosts recover`의 `item.method`는 `apply_saved`, `finalize`, `rebase`다.
-  `item.os_write`의 `performed`, `not_performed`, `unknown`은 이번 요청의
-  OS 효과를 나타낸다. `request_id`는 복구 호출이며 `item.origin_request_id`는
-  확인된 원래 작업이다. 새 hosts apply/remove에는 선택적 `data.os_write`가 있다.
+- `status`의 `changes`는 관리 매핑의 소유자별 등록 변경이다. `status`와
+  `preview`에 선택적으로 표시하는 `file_changes`는 실제 hosts 파일에서 추가하거나
+  삭제할 관리 매핑이다. 이 배열이 비어 있으면 주소 변경 없이 관리 구획을 정리한다.
+- `proxy hosts recover`가 복구를 기록하면 `item.method`는 `apply_saved`, `finalize`,
+  `rebase` 중 하나다. 대화형 복구에서 보류 작업이 없으면 `item.state`가 `none`이다.
+  `item.os_write`의 `performed`, `not_performed`, `unknown`은 요청의 OS 효과를
+  나타낸다. 재생 응답은 저장된 결과의 효과를 보여 준다. `request_id`는 복구 호출이며
+  `item.origin_request_id`는 확인된 원래 작업이다. 새 hosts apply/remove에는 선택적
+  `data.os_write`가 있다.
 - 새 `proxy up`의 `prepared: true`는 확인 시점 준비 상태다. 완료 영수증에는
   당시 필드가 보존된다. `changed`는 확정된 자원 효과를 의미한다.
 - 영향받는 라우트에 선택적 `dns_issue`를 제공한다. 실패에서 `details.facts.hosts`와

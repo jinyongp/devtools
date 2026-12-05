@@ -71,7 +71,7 @@ def run(binary, directory, environment, terminal=None):
     def call(path, arguments, expected=0, input="unread-input", extra=None):
         nonlocal count
         result = subprocess.run([*cli, "--format", "json", *arguments], cwd=path,
-            env=dict(environment, **(extra or {})), input=input, capture_output=True, text=True, timeout=15)
+            env=dict(environment, **(extra or {})), input=input, capture_output=True, text=True, encoding="utf-8", timeout=15)
         assert result.returncode == expected, (arguments, result.returncode, result.stderr)
         assert not (result.stdout and result.stderr)
         body = json.loads(result.stdout or result.stderr)

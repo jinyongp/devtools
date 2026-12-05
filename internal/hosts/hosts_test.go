@@ -2,6 +2,7 @@ package hosts
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,6 +43,14 @@ func TestHostsSharedOwnershipAndNoOp(t *testing.T) {
 	}
 	if *calls != 1 {
 		t.Fatal("same mapping asked for privilege twice", *calls)
+	}
+	other := Mapping{"other.test", "127.0.0.1"}
+	preview, e := m.PreviewChange("project/a/listener", []Mapping{other})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if changes, ok := preview["file_changes"].([]FileMappingChange); !ok || len(changes) != 1 || changes[0] != (FileMappingChange{Action: "add", Mapping: other}) {
+		t.Fatal("mapping still in use must stay out of the file delta", preview)
 	}
 	if e := m.Sync(ctx, "project/a/listener", nil, ""); e != nil {
 		t.Fatal(e)
@@ -190,6 +199,67 @@ func TestHostsConcurrentSystemWriters(t *testing.T) {
 	}
 }
 
+func TestHostsPreviewShowsMissingFileMappingForExistingOwner(t *testing.T) {
+	m, calls := testManager(t)
+	ctx := context.Background()
+	desired := []Mapping{{"app.test", "127.0.0.1"}}
+	if e := m.Sync(ctx, "a", desired, ""); e != nil {
+		t.Fatal(e)
+	}
+	body, e := m.System.Read()
+	if e != nil {
+		t.Fatal(e)
+	}
+	missing := strings.Replace(string(body), "127.0.0.1\tapp.test\n", "", 1)
+	if missing == string(body) {
+		t.Fatal("fixture did not remove the managed mapping")
+	}
+	if err := os.WriteFile(m.System.Path, []byte(missing), 0640); err != nil {
+		t.Fatal(err)
+	}
+	want := FileMappingChange{Action: "add", Mapping: desired[0]}
+	checkFileChanges := func(value any) {
+		t.Helper()
+		b, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var view struct {
+			Changes []FileMappingChange `json:"file_changes"`
+		}
+		if err := json.Unmarshal(b, &view); err != nil || len(view.Changes) != 1 || view.Changes[0] != want {
+			t.Fatalf("expected the missing mapping in the file preview, got %s (%v)", b, err)
+		}
+	}
+	preview, e := m.PreviewChange("a", desired)
+	if e != nil || preview["changed"] != true {
+		t.Fatal(preview, e)
+	}
+	run := m.Run
+	var helperPreview []FileMappingChange
+	m.Preview = func(changes []FileMappingChange) { helperPreview = changes }
+	m.Run = func(context.Context, string, any, bool) *protocol.Error { return failure("permission_required") }
+	if e := m.Sync(ctx, "a", desired, ""); e == nil {
+		t.Fatal("expected a pending repair")
+	}
+	if len(helperPreview) != 1 || helperPreview[0] != want {
+		t.Fatal("helper expected to preview the file edit", helperPreview)
+	}
+	checkFileChanges(preview)
+	status := m.RecoveryStatus()
+	if status.State != "before" || status.RecoveryAction != "apply_saved" || len(status.Changes) != 0 {
+		t.Fatal(status)
+	}
+	checkFileChanges(status)
+	m.Run = run
+	if _, e := m.Recover(ctx, protocol.NewRequestID(), status.Digest); e != nil {
+		t.Fatal(e)
+	}
+	if *calls != 2 || !m.Prepared("a", desired[0]) || m.RecoveryStatus().State != "none" {
+		t.Fatal(*calls, m.RecoveryStatus())
+	}
+}
+
 func TestHostsRecovery(t *testing.T) {
 	for _, tc := range []struct {
 		name, fileState, action, write   string
@@ -323,6 +393,190 @@ func TestHostsRecoveryRetainsInterruptedRebaseApproval(t *testing.T) {
 	result, e := m.Recover(ctx, id, first.Digest)
 	if e != nil || result.(map[string]any)["item"].(map[string]any)["os_write"] != "unknown" || *calls != 1 {
 		t.Fatal(result, e, *calls)
+	}
+}
+
+func TestHostsRunRecoveryMatchesAndRechecksTheReviewedChange(t *testing.T) {
+	m, calls := testManager(t)
+	ctx := context.Background()
+	route := network.RouteRef{Scope: "project", Profile: "app", InstanceID: strings.Repeat("a", 32), Proxy: "web"}
+	listener := protocol.NewRequestID()
+	owner := route.Key() + "/" + listener
+	mapping := []Mapping{{"app.test", "127.0.0.1"}}
+	run := m.Run
+	m.Run = func(context.Context, string, any, bool) *protocol.Error { return failure("permission_required") }
+	if e := m.ForRequest(protocol.NewRequestID(), "batch-forward/", route, listener).Sync(ctx, owner, mapping, ""); e == nil {
+		t.Fatal("expected interrupted write")
+	}
+	approvedID := protocol.NewRequestID()
+	if _, e := m.Recover(ctx, approvedID, m.RecoveryStatus().Digest); e == nil {
+		t.Fatal("expected interrupted recovery")
+	}
+	m.Run = run
+	before, issue := m.System.Read()
+	if issue != nil {
+		t.Fatal(issue)
+	}
+	m.ConfirmRecovery = func(context.Context, RecoveryStatus) *protocol.Error {
+		t.Fatal("a different owner or mapping must not be offered")
+		return nil
+	}
+	for _, desired := range []map[string][]Mapping{
+		{route.Key() + "/" + protocol.NewRequestID(): mapping},
+		{owner: {{"new.test", "127.0.0.1"}}},
+	} {
+		if recovered, e := m.RecoverMatching(ctx, desired); recovered || e != nil {
+			t.Fatal(recovered, e)
+		}
+	}
+	desired := map[string][]Mapping{owner: mapping}
+	m.ConfirmRecovery = func(_ context.Context, status RecoveryStatus) *protocol.Error {
+		if status.RecoveryRequestID != approvedID || len(status.Changes) != 1 || status.Changes[0].Mapping != mapping[0] {
+			t.Fatal(status)
+		}
+		return protocol.ContextError(context.Canceled)
+	}
+	if recovered, e := m.RecoverMatching(ctx, desired); recovered || e == nil || e.Code != "canceled" || *calls != 0 {
+		t.Fatal(recovered, e, *calls)
+	}
+	m.ConfirmRecovery = func(_ context.Context, status RecoveryStatus) *protocol.Error {
+		if err := os.WriteFile(m.System.Path, append([]byte("# changed during review\n"), before...), 0640); err != nil {
+			t.Fatal(err)
+		}
+		return nil
+	}
+	if recovered, e := m.RecoverMatching(ctx, desired); recovered || e == nil || e.Code != "stale_preview" || *calls != 0 {
+		t.Fatal(recovered, e, *calls)
+	}
+	if err := os.WriteFile(m.System.Path, before, 0640); err != nil {
+		t.Fatal(err)
+	}
+	confirmations := 0
+	m.ConfirmRecovery = func(_ context.Context, status RecoveryStatus) *protocol.Error {
+		confirmations++
+		if status.RecoveryRequestID != approvedID || status.RecoveryAction != "apply_saved" {
+			t.Fatal(status)
+		}
+		return nil
+	}
+	if recovered, e := m.RecoverMatching(ctx, desired); !recovered || e != nil {
+		t.Fatal(recovered, e)
+	}
+	if m.RecoveryStatus().State != "none" || !m.Prepared(owner, mapping[0]) || *calls != 1 || confirmations != 1 {
+		t.Fatal(m.RecoveryStatus(), *calls, confirmations)
+	}
+}
+
+func TestHostsMatchingRecoveryDoesNotCountAnotherInvocationAsAChange(t *testing.T) {
+	m, calls := testManager(t)
+	ctx := context.Background()
+	route := network.RouteRef{Scope: "project", Profile: "app", InstanceID: strings.Repeat("a", 32), Proxy: "web"}
+	listener := protocol.NewRequestID()
+	owner := route.Key() + "/" + listener
+	mapping := []Mapping{{"app.test", "127.0.0.1"}}
+	write := m.Run
+	m.Run = func(context.Context, string, any, bool) *protocol.Error { return failure("permission_required") }
+	if e := m.ForRequest(protocol.NewRequestID(), "batch-forward/", route, listener).Sync(ctx, owner, mapping, ""); e == nil {
+		t.Fatal("expected interrupted write")
+	}
+	id := protocol.NewRequestID()
+	if _, e := m.Recover(ctx, id, m.RecoveryStatus().Digest); e == nil {
+		t.Fatal("expected saved recovery approval")
+	}
+	m.Run = write
+	m.ConfirmRecovery = func(ctx context.Context, status RecoveryStatus) *protocol.Error {
+		if status.RecoveryRequestID != id {
+			t.Fatal(status)
+		}
+		// Another invocation finishes the approved operation during review.
+		_, e := m.Recover(ctx, id, status.Digest)
+		return e
+	}
+	if changed, e := m.RecoverMatching(ctx, map[string][]Mapping{owner: mapping}); changed || e != nil {
+		t.Fatal("a replay claimed the other invocation's change", changed, e)
+	}
+	if *calls != 1 || !m.Prepared(owner, mapping[0]) || m.RecoveryStatus().State != "none" {
+		t.Fatal(*calls, m.RecoveryStatus())
+	}
+}
+
+func TestHostsRecordOnlyReviewCannotBecomeWrite(t *testing.T) {
+	m, calls := testManager(t)
+	ctx := context.Background()
+	route := network.RouteRef{Scope: "project", Profile: "app", InstanceID: strings.Repeat("a", 32), Proxy: "web"}
+	listener := protocol.NewRequestID()
+	owner := route.Key() + "/" + listener
+	mapping := []Mapping{{"app.test", "127.0.0.1"}}
+	before, e := m.System.Read()
+	if e != nil {
+		t.Fatal(e)
+	}
+	run := m.Run
+	m.Run = func(context.Context, string, any, bool) *protocol.Error { return failure("permission_required") }
+	if e := m.ForRequest(protocol.NewRequestID(), "batch-forward/", route, listener).Sync(ctx, owner, mapping, ""); e == nil {
+		t.Fatal("expected interrupted write")
+	}
+	m.Run = func(ctx context.Context, kind string, request any, tty bool) *protocol.Error {
+		if e := run(ctx, kind, request, tty); e != nil {
+			return e
+		}
+		return failure("permission_required")
+	}
+	id := protocol.NewRequestID()
+	if _, e := m.Recover(ctx, id, m.RecoveryStatus().Digest); e == nil || e.Code != "recovery_required" {
+		t.Fatal("expected applied file and lost response", e)
+	}
+	m.Run = run
+	m.ConfirmRecovery = func(_ context.Context, status RecoveryStatus) *protocol.Error {
+		if status.RecoveryRequestID != id || status.RecoveryAction != "finalize" {
+			t.Fatal(status)
+		}
+		if e := os.WriteFile(m.System.Path, before, 0640); e != nil {
+			t.Fatal(e)
+		}
+		return nil
+	}
+	if recovered, e := m.RecoverMatching(ctx, map[string][]Mapping{owner: mapping}); recovered || e == nil || e.Code != "stale_preview" || *calls != 1 {
+		t.Fatal("record-only approval wrote to hosts", recovered, e, *calls)
+	}
+	if status := m.RecoveryStatus(); status.State != "before" || status.RecoveryRequestID != id {
+		t.Fatal(status)
+	}
+}
+
+func TestHostsInterruptionReportsObservedFileAndUnsettledHelper(t *testing.T) {
+	for _, tc := range []struct {
+		name, effect, state, message string
+		apply, unsettled             bool
+	}{
+		{name: "before", effect: "none", state: "before", message: "unchanged"},
+		{name: "after", effect: "partial", state: "after", message: "file contains the planned changes", apply: true},
+		{name: "unsettled", effect: "unknown", state: "before", message: "canceled", unsettled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _ := testManager(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			run := m.Run
+			m.Run = func(ctx context.Context, kind string, request any, tty bool) *protocol.Error {
+				if tc.apply {
+					if e := run(ctx, kind, request, tty); e != nil {
+						t.Fatal(e)
+					}
+				}
+				cancel()
+				failure := protocol.ContextError(ctx.Err())
+				if tc.unsettled {
+					failure.Details = map[string]any{"effects": "unknown"}
+				}
+				return failure
+			}
+			e := m.Sync(ctx, "a", []Mapping{{"app.test", "127.0.0.1"}}, "")
+			if e == nil || e.Code != "canceled" || e.Details["effects"] != tc.effect || !strings.Contains(e.Message, tc.message) ||
+				tc.unsettled && strings.Contains(e.Message, "unchanged") || m.RecoveryStatus().State != tc.state {
+				t.Fatal(e, m.RecoveryStatus())
+			}
+		})
 	}
 }
 

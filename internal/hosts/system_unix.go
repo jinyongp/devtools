@@ -76,7 +76,10 @@ func (s System) Apply(ctx context.Context, q Request) *protocol.Error {
 	tick := time.NewTicker(15 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		if ctx.Err() != nil {
+		if err := ctx.Err(); err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return failure("hosts_busy")
+			}
 			return failure("canceled")
 		}
 		err = syscall.Flock(int(original.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
@@ -88,7 +91,6 @@ func (s System) Apply(ctx context.Context, q Request) *protocol.Error {
 		}
 		select {
 		case <-ctx.Done():
-			return failure("canceled")
 		case <-tick.C:
 		}
 	}

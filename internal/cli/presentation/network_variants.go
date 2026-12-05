@@ -2,7 +2,17 @@ package presentation
 
 import "github.com/jinyongp/devtools/internal/cliui"
 
-func hostsWriteMessage(effect any) string {
+func hostsWriteMessage(effect any, replayed bool) string {
+	if replayed {
+		switch effect {
+		case "performed":
+			return "The saved request updated the OS hosts file."
+		case "not_performed":
+			return "The saved request needed no OS hosts write."
+		default:
+			return "The saved result could not confirm an OS hosts write."
+		}
+	}
 	switch effect {
 	case "performed":
 		return "The OS hosts file was updated."
@@ -11,6 +21,14 @@ func hostsWriteMessage(effect any) string {
 	default:
 		return "The hosts step is recorded. The OS write could not be attributed to this invocation."
 	}
+}
+
+func hostsChangeTable(rows []any, includeOwner bool) cliui.Block {
+	columns := []ViewColumn{{"action", "Change", ""}, {"host", "Host", ""}, {"address", "Address", ""}}
+	if includeOwner {
+		columns = append(columns, ViewColumn{"owner", "Owner", ""})
+	}
+	return inventoryTable(inventoryLayout{columns: columns}, rows)
 }
 
 func hostsStatusView(data, item map[string]any) cliui.Document {
@@ -22,14 +40,24 @@ func hostsStatusView(data, item map[string]any) cliui.Document {
 		heading = "The pending hosts operation could not be inspected."
 	}
 	blocks := []cliui.Block{outcomeHeading(heading)}
-	if ref, ok := item["route_ref"].(map[string]any); ok {
+	ref, hasRoute := item["route_ref"].(map[string]any)
+	if hasRoute {
 		blocks = append(blocks, cliui.Fields(cliui.Field{Label: cliui.Literal("Route"), Value: cliui.Literal(routeIdentity(ref))}))
 	}
-	blocks = append(blocks, selectedFields(item, "state", "origin_request_id", "recovery_request_id"))
-	if rows, ok := item["changes"].([]any); ok && len(rows) > 0 {
-		blocks = append(blocks, inventoryTable(inventoryLayout{columns: []ViewColumn{
-			{"action", "Change", ""}, {"host", "Host", ""}, {"address", "Address", ""}, {"owner", "Owner", ""},
-		}}, rows))
+	if item["state"] == "diverged" {
+		blocks = append(blocks, cliui.Paragraph(cliui.Words("The OS hosts file changed since this operation was saved.")))
+	}
+	if item["recovery_action"] == "finalize" {
+		blocks = append(blocks, cliui.Paragraph(cliui.Words("The hosts file already reflects the planned change. Finish recovery to record the result.")))
+	}
+	if rows, ok := item["file_changes"].([]any); ok {
+		if len(rows) > 0 {
+			blocks = append(blocks, hostsChangeTable(rows, false))
+		} else {
+			blocks = append(blocks, cliui.Paragraph(cliui.Literal("Recovery would normalize the Devtools-managed section of the hosts file.")))
+		}
+	} else if rows, ok := item["changes"].([]any); ok && len(rows) > 0 {
+		blocks = append(blocks, hostsChangeTable(rows, !hasRoute))
 	}
 	if item["recovery_action"] == "blocked" {
 		reason := map[string]string{
@@ -51,7 +79,13 @@ func hostsStatusView(data, item map[string]any) cliui.Document {
 
 func hostsPreviewView(data map[string]any) cliui.Document {
 	blocks := []cliui.Block{outcomeHeading("Preview: Update hosts mappings.")}
-	if mappings, ok := data["mappings"].([]any); ok && len(mappings) > 0 {
+	if rows, ok := data["file_changes"].([]any); ok {
+		if len(rows) > 0 {
+			blocks = append(blocks, hostsChangeTable(rows, false))
+		} else {
+			blocks = append(blocks, cliui.Paragraph(cliui.Literal("The Devtools-managed section of the hosts file would be normalized.")))
+		}
+	} else if mappings, ok := data["mappings"].([]any); ok && len(mappings) > 0 {
 		blocks = append(blocks, inventoryTable(inventoryLayout{columns: []ViewColumn{{"host", "Host", ""}, {"address", "Address", ""}}}, mappings))
 	} else {
 		blocks = append(blocks, cliui.Paragraph(cliui.Literal("No hosts mappings required.")))

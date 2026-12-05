@@ -38,8 +38,14 @@ type activationBatch struct {
 
 // ActivateProjectBatch prepares every DNS mapping and socket before atomically
 // activating the routes. Backend assignment is an earlier, independent commit.
-func (m Manager) ActivateProjectBatch(ctx context.Context, p project.Context, activations []network.Activation, hm hosts.Manager, id string, preserveDisabled ...bool) (bool, *protocol.Error) {
+func (m Manager) ActivateProjectBatch(ctx context.Context, p project.Context, activations []network.Activation, hm hosts.Manager, id string, preserveDisabled ...bool) (_ bool, failure *protocol.Error) {
 	m.hostSystem = hm.System
+	recovered := false
+	defer func() {
+		if recovered && failure != nil {
+			failure = protocol.WithOutcomes(failure, "partial", map[string]any{"kind": "hosts", "name": "Hosts recovery", "state": "committed", "changed": true})
+		}
+	}()
 	guardDisabled := len(preserveDisabled) > 0 && preserveDisabled[0]
 	resources := []string{}
 	for _, a := range activations {
@@ -245,6 +251,18 @@ func (m Manager) ActivateProjectBatch(ctx context.Context, p project.Context, ac
 				}
 			}
 		}
+		if hm.ConfirmRecovery != nil {
+			desired := make(map[string][]hosts.Mapping, len(batch.DNS))
+			for _, mapping := range batch.DNS {
+				if len(mapping.Desired) > 0 {
+					desired[mapping.Owner] = mapping.Desired
+				}
+			}
+			recovered, e = hm.RecoverMatching(ctx, desired)
+			if e != nil {
+				return nil, e
+			}
+		}
 		changed := false
 		for i := range batch.DNS {
 			mapping := &batch.DNS[i]
@@ -352,7 +370,7 @@ func (m Manager) ActivateProjectBatch(ctx context.Context, p project.Context, ac
 				return nil, protocol.WithOutcomes(e, "partial", routeOutcome(route.Activation.Route, "route", "committed", activationChanged))
 			}
 		}
-		return map[string]any{"changed": changed || activationChanged}, nil
+		return map[string]any{"changed": recovered || changed || activationChanged}, nil
 	})
 	if e != nil {
 		return false, e

@@ -26,8 +26,9 @@ type Mapping struct {
 	Address string `json:"address"`
 }
 type Request struct {
-	Expected string    `json:"expected_digest"`
-	Mappings []Mapping `json:"mappings"`
+	Expected       string    `json:"expected_digest"`
+	Mappings       []Mapping `json:"mappings"`
+	ReportProgress bool      `json:"report_progress,omitempty"`
 }
 type System struct{ Path string }
 
@@ -65,28 +66,75 @@ func split(b []byte) ([]byte, []byte, *protocol.Error) {
 	return outside, b[start:last], nil
 }
 
-// A marked block can belong to another user data root or an interrupted older
-// installation. Its marker alone does not authorize replacing unknown mappings.
-func validateOwnership(before []byte, known []Mapping) *protocol.Error {
-	_, block, e := split(before)
+func managedMappings(body []byte) (map[Mapping]bool, *protocol.Error) {
+	_, block, e := split(body)
 	if e != nil {
-		return e
+		return nil, e
 	}
-	owned := map[Mapping]bool{}
-	for _, m := range known {
-		owned[m] = true
-	}
+	entries := map[Mapping]bool{}
 	for _, line := range strings.Split(string(block), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || line == begin || line == end {
 			continue
 		}
 		fields := strings.Fields(line)
-		if len(fields) != 2 || !owned[Mapping{Host: fields[1], Address: fields[0]}] {
+		if len(fields) != 2 {
+			return nil, failure("hosts_ownership_unknown")
+		}
+		entries[Mapping{Host: fields[1], Address: fields[0]}] = true
+	}
+	return entries, nil
+}
+
+// A marked block can belong to another user data root or an interrupted older
+// installation. Its marker alone does not authorize replacing unknown mappings.
+func validateOwnership(before []byte, known []Mapping) *protocol.Error {
+	entries, e := managedMappings(before)
+	if e != nil {
+		return e
+	}
+	owned := map[Mapping]bool{}
+	for _, mapping := range known {
+		owned[mapping] = true
+	}
+	for mapping := range entries {
+		if !owned[mapping] {
 			return failure("hosts_ownership_unknown")
 		}
 	}
 	return nil
+}
+
+// The file preview compares validated images. Reference changes can differ
+// when the existing block needs repair or several routes share a mapping.
+func fileMappingChanges(before, after []byte) []FileMappingChange {
+	previous, beforeErr := managedMappings(before)
+	next, afterErr := managedMappings(after)
+	if beforeErr != nil || afterErr != nil {
+		return nil
+	}
+	changes := []FileMappingChange{}
+	for mapping := range previous {
+		if !next[mapping] {
+			changes = append(changes, FileMappingChange{Action: "remove", Mapping: mapping})
+		}
+	}
+	for mapping := range next {
+		if !previous[mapping] {
+			changes = append(changes, FileMappingChange{Action: "add", Mapping: mapping})
+		}
+	}
+	sort.Slice(changes, func(i, j int) bool {
+		a, b := changes[i], changes[j]
+		if a.Action != b.Action {
+			return a.Action == "remove"
+		}
+		if a.Host != b.Host {
+			return a.Host < b.Host
+		}
+		return a.Address < b.Address
+	})
+	return changes
 }
 
 // Render preserves external bytes and never takes ownership of an existing

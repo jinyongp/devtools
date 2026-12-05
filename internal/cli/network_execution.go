@@ -10,6 +10,7 @@ import (
 
 	"github.com/jinyongp/devtools/internal/doctor"
 	"github.com/jinyongp/devtools/internal/execution"
+	"github.com/jinyongp/devtools/internal/hosts"
 	"github.com/jinyongp/devtools/internal/lifecycle"
 	"github.com/jinyongp/devtools/internal/netops"
 	"github.com/jinyongp/devtools/internal/network"
@@ -37,8 +38,9 @@ type networkCandidateFields struct {
 }
 
 type foregroundNetworkRun struct {
-	command execution.Command
-	changed bool
+	command              execution.Command
+	confirmHostsRecovery func(context.Context, hosts.RecoveryStatus) *protocol.Error
+	changed              bool
 }
 
 func (a *App) prepareProxyNetwork(ctx context.Context, p project.Context, names []string, originals []services.Record, overrides map[string]*string, streams IO, id string, selections ...map[string]string) (map[string]*network.ExecutionSnapshot, *protocol.Error) {
@@ -378,6 +380,21 @@ func (a *App) prepareNetworkForExecution(ctx context.Context, p project.Context,
 		activations := []network.Activation{}
 		if len(names) > 0 {
 			activations = snapshots[names[0]].Activations
+		}
+		if foreground != nil && foreground.confirmHostsRecovery != nil {
+			hm.ConfirmRecovery = func(ctx context.Context, status hosts.RecoveryStatus) *protocol.Error {
+				if e := foreground.confirmHostsRecovery(ctx, status); e != nil {
+					return e
+				}
+				source, e := p.NetworkSources()
+				if e != nil {
+					return e
+				}
+				if source != fields.SourceDigest {
+					return portFailure("network_snapshot_changed")
+				}
+				return nil
+			}
 		}
 		activated, e := m.ActivateProjectBatch(ctx, p, activations, hm, fields.ActivationID, mode == network.PrepareAuto)
 		if e != nil {

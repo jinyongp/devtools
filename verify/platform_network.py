@@ -1,12 +1,16 @@
 """Opt-in real hosts, OS trust and low-port smoke on a disposable macOS/Linux host."""
 import argparse
+import errno
 import hashlib
 import http.client
 import json
 import os
 import plistlib
 from pathlib import Path
+import pty
+import select
 import shutil
+import signal
 import socket
 import ssl
 import subprocess
@@ -16,6 +20,89 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from fixture_paths import create_fixture_directory
+
+
+def confirm_foreground_hosts_recovery(binary, project, env, change, approve, start_server=False, agent=False, overlong=False):
+    arguments = ["run", "web"] if start_server else ["proxy", "hosts", "recover"]
+    pid, master = pty.fork()
+    if pid == 0:
+        os.chdir(project)
+        child_env = dict(env, TERM="dumb")
+        for name in ("AI_AGENT", "CODEX_THREAD_ID", "CODEX_CI", "CLAUDECODE", "CLAUDE_CODE",
+                     "CURSOR_AGENT", "GEMINI_CLI", "OPENCODE", "OPENCODE_CLIENT"):
+            child_env.pop(name, None)
+        if agent:
+            child_env["AI_AGENT"] = "1"
+        os.execve(str(binary), [str(binary), "--format=text", *arguments], child_env)
+
+    transcript = bytearray()
+    status = None
+
+    def read_until(token):
+        deadline = time.monotonic() + 25
+        while token not in transcript:
+            remaining = deadline - time.monotonic()
+            assert remaining > 0 and select.select([master], [], [], remaining)[0], (token, transcript)
+            try:
+                chunk = os.read(master, 4096)
+            except OSError as error:
+                if error.errno != errno.EIO:
+                    raise
+                chunk = b""
+            assert chunk, (token, transcript)
+            transcript.extend(chunk)
+
+    try:
+        if agent:
+            read_until(b"OS helper did not complete")
+            assert b"[y/N]" not in transcript and b"Password:" not in transcript, transcript
+        else:
+            read_until(b"[y/N]")
+            assert change.encode() in transcript, transcript
+            assert b"--apply" not in transcript and b"--request-id" not in transcript, transcript
+            answer = b"yes" + b" " * 150 + b"no\n" if overlong else b"y\n" if approve else b"\n"
+            os.write(master, answer)
+        if agent:
+            expected_exit = 3
+        elif overlong:
+            read_until(b"The terminal response is too long.")
+            assert b"Updating the OS hosts file" not in transcript and b"Password:" not in transcript, transcript
+            expected_exit = 2
+        elif approve and start_server:
+            read_until(b"PLATFORM_NETWORK_SERVER_READY")
+            assert transcript.count(b"[y/N]") == 1 and b"Updating the OS hosts file" in transcript, transcript
+            os.write(master, b"\x03")
+            expected_exit = 130
+        elif approve:
+            read_until(b"The OS hosts file was updated.")
+            assert transcript.count(b"[y/N]") == 1, transcript
+            expected_exit = 0
+        else:
+            read_until(b"Hosts recovery declined")
+            expected_exit = 130
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            finished, result = os.waitpid(pid, os.WNOHANG)
+            if finished:
+                status = os.waitstatus_to_exitcode(result)
+                break
+            time.sleep(.02)
+        assert status == expected_exit, (status, transcript)
+    finally:
+        if status is None:
+            try:
+                foreground = os.tcgetpgrp(master)
+                if foreground > 0 and foreground != os.getpgrp():
+                    os.killpg(foreground, signal.SIGKILL)
+            except OSError:
+                pass
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            os.waitpid(pid, 0)
+        os.close(master)
+
 
 def verify_linux_in_place(binary, root, sudo_path):
     fixture=root/"bind-mounted-hosts"
@@ -70,7 +157,9 @@ class Backend(http.server.HTTPServer):
  def server_bind(self):
   socketserver.TCPServer.server_bind(self)
   self.server_name,self.server_port=self.server_address[:2]
-Backend(('127.0.0.1',int(os.environ['PORT'])),http.server.SimpleHTTPRequestHandler).serve_forever()
+with Backend(('127.0.0.1',int(os.environ['PORT'])),http.server.SimpleHTTPRequestHandler) as server:
+ print('PLATFORM_NETWORK_SERVER_READY',flush=True)
+ server.serve_forever()
 ''')
         (project/"devtools.toml").write_text(f'''profile='platform-network'
 [ports.web]
@@ -173,19 +262,27 @@ timeout='10s'
                 assert not api("proxy","status")["item"]["running"]
                 mutate("proxy","configure","--http-address","0.0.0.0:80","--https-address","0.0.0.0:443")
                 report["specific_low_port_permission_checked"]=True
-            # An unavailable authorization must fail before launching a backend.
+            # An agent with a foreground terminal must still use noninteractive sudo.
             denied=root/"denied";denied.mkdir()
             sudo=denied/"sudo"
             sudo.write_text("#!/bin/sh\nprintf '%s' \"$1\" > \"$0.first-arg\"\nexit 1\n");sudo.chmod(0o700)
             previous_path=env["PATH"];env["PATH"]=str(denied)+os.pathsep+previous_path
             try:
-                mutate("project","up","web",error="permission_required")
+                confirm_foreground_hosts_recovery(binary,project,env,"",approve=False,start_server=True,agent=True)
                 assert sudo.with_name("sudo.first-arg").read_text()=="-n"
                 assert not api("process","list","--profile","platform-network","--view","history")["items"]
             finally:env["PATH"]=previous_path
             status=api("proxy","hosts","status")
             assert status["item"]["state"]=="before",status
-            assert recover(status)["item"]["os_write"]=="performed"
+            assert api("run","web",error="recovery_required")["details"]["reason"]=="pending_hosts_operation"
+            change=f"Add {hostname} -> 127.0.0.1"
+            confirm_foreground_hosts_recovery(binary,project,env,change,approve=False,start_server=True,overlong=True)
+            assert api("proxy","hosts","status")["item"]["state"]=="before"
+            confirm_foreground_hosts_recovery(binary,project,env,change,approve=False,start_server=True)
+            assert api("proxy","hosts","status")["item"]["state"]=="before"
+            confirm_foreground_hosts_recovery(binary,project,env,change,approve=True,start_server=True)
+            assert api("proxy","hosts","status")["item"]["state"]=="none"
+            report["foreground_hosts_recovery"]={"decline_left_pending":True,"single_confirmation_started_server":True}
             mutate("project","up","web")
             assert "127.0.0.1" in socket.gethostbyname_ex(hostname)[2]
             c=http.client.HTTPConnection(hostname,80,timeout=5)
@@ -254,8 +351,14 @@ exec "$DEVTOOLS_FIXTURE_REAL_SUDO" "$@"
                     assert status["item"]["recovery_action"]==method,status
                     assert api("diagnostics")["network"]["hosts"]["recovery"]["state"]==state
                     for host in (peer_host,global_host):verify_https(host)
-                    result=recover(status)
-                    assert result["item"]["method"]==method and result["item"]["os_write"]==write,result
+                    if state=="before":
+                        confirm_foreground_hosts_recovery(binary,project,env,f"Remove {hostname} -> 127.0.0.1",approve=True)
+                        assert api("proxy","hosts","status")["item"]["state"]=="none"
+                    else:
+                        if state=="after":
+                            assert "--finalize-only" in status["next_actions"][0]["argv"],status
+                        result=recover(status)
+                        assert result["item"]["method"]==method and result["item"]["os_write"]==write,result
                     if state=="diverged":assert comment in Path("/etc/hosts").read_bytes()
                     api("proxy","down","web","--request-id",stop_id)
                     assert hostname.encode() not in Path("/etc/hosts").read_bytes()

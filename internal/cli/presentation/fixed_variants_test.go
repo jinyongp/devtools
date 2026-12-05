@@ -188,6 +188,35 @@ func TestSuccessfulTerminalTaskActionsDoNotWarnAboutRevokedContext(t *testing.T)
 	}
 }
 
+func TestHostsStatusExplainsFinalizationAfterRemoval(t *testing.T) {
+	result := map[string]any{"item": map[string]any{
+		"state": "after", "pending": true, "recovery_action": "finalize",
+		"changes": []any{map[string]any{"action": "remove", "host": "web.example.test", "address": "127.0.0.1"}},
+	}}
+	rendered := renderFixed(t, "proxy hosts status", result)
+	if !strings.Contains(rendered, "The hosts file already reflects the planned change.") || !strings.Contains(rendered, "web.example.test") {
+		t.Fatal(rendered)
+	}
+}
+
+func TestReplayedHostsResultsDescribeTheSavedEffect(t *testing.T) {
+	results := map[string]map[string]any{
+		"proxy hosts recover": {"item": map[string]any{"state": "resolved", "os_write": "performed"}},
+		"proxy hosts apply":   {"route_ref": map[string]any{"scope": "project", "profile": "app", "proxy": "web"}, "os_write": "performed"},
+		"proxy hosts remove":  {"route_ref": map[string]any{"scope": "project", "profile": "app", "proxy": "web"}, "os_write": "performed"},
+	}
+	for command, result := range results {
+		t.Run(command, func(t *testing.T) {
+			result["changed"], result["replayed"] = true, true
+			text := renderFixed(t, command, result)
+			if !strings.Contains(text, "Saved result replayed.") || !strings.Contains(text, "The saved request updated the OS hosts file.") ||
+				strings.Contains(text, "The OS hosts file was updated.") {
+				t.Fatal(text)
+			}
+		})
+	}
+}
+
 func TestPreviewVariantsRetainMembersMappingsAndRestoreTargets(t *testing.T) {
 	b, _ := json.Marshal(map[string]any{"schema_version": 1, "ok": true, "data": map[string]any{"profile": "app", "dry_run": true, "changed": false, "bundle": "web"}})
 	doc, err := BuildWithContext("bundle set", b, nil, DisplayContext{Target: "web", MembersKnown: true, MemberNames: []string{"API_URL", "TOKEN"}})

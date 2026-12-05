@@ -36,15 +36,17 @@ type pending struct {
 	Approval *recoveryApproval `json:"approval,omitempty"`
 }
 type Manager struct {
-	Data     string
-	Isolated bool
-	Terminal bool
-	System   System
-	Run      privilege.Runner
-	Preview  func([]Mapping)
-	intent   intent
-	guard    *Publication
-	origin   *string
+	Data            string
+	Isolated        bool
+	Terminal        bool
+	System          System
+	Run             privilege.Runner
+	Preview         func([]FileMappingChange)
+	ReportProgress  bool
+	ConfirmRecovery func(context.Context, RecoveryStatus) *protocol.Error
+	intent          intent
+	guard           *Publication
+	origin          *string
 }
 
 type intent struct {
@@ -299,7 +301,11 @@ func (m Manager) PreviewChange(owner string, desired []Mapping) (map[string]any,
 	if desired == nil {
 		desired = []Mapping{}
 	}
-	return map[string]any{"digest": m.previewToken(st, before, owner, desired), "changed": osChanged, "mappings": desired, "effect": effect}, nil
+	result := map[string]any{"digest": m.previewToken(st, before, owner, desired), "changed": osChanged, "mappings": desired, "effect": effect}
+	if osChanged {
+		result["file_changes"] = fileMappingChanges(before, after)
+	}
+	return result, nil
 }
 
 func (m Manager) previewToken(st state, before []byte, owner string, desired []Mapping) string {
@@ -413,7 +419,9 @@ func (m Manager) changeLocked(ctx context.Context, step stepInput, j *netops.Jou
 		return nil, e
 	}
 	if busy {
-		return nil, recoveryFailure("outcome_unconfirmed", st.Pending)
+		problem := recoveryFailure("outcome_unconfirmed", st.Pending)
+		problem.Message = "The OS hosts file is locked. Check hosts status after the lock is released."
+		return nil, problem
 	}
 	owners := replaceOwner(st.Owners, step.Owner, step.Desired)
 	if p := st.Pending; p != nil {
@@ -593,7 +601,7 @@ func (m Manager) finishPending(ctx context.Context, root string, st state, befor
 		if e := privilege.CheckRequest("hosts", p.Request); e != nil {
 			return nil, e
 		}
-		if e := m.applyPending(ctx, p); e != nil {
+		if e := m.applyPending(ctx, p, before, after); e != nil {
 			return nil, e
 		}
 	default:
@@ -623,23 +631,48 @@ func publishState(root string, st state, j *netops.Journal, result map[string]an
 	return j.Set("published", stamp)
 }
 
-func (m Manager) applyPending(ctx context.Context, p *pending) *protocol.Error {
+func (m Manager) applyPending(ctx context.Context, p *pending, before, after []byte) *protocol.Error {
 	if m.Preview != nil {
-		m.Preview(p.Request.Mappings)
+		m.Preview(fileMappingChanges(before, after))
 	}
-	problem := m.apply(ctx, p.Request)
+	request := p.Request
+	request.ReportProgress = m.ReportProgress
+	if request.ReportProgress && privilege.CheckRequest("hosts", request) != nil {
+		request.ReportProgress = false
+	}
+	problem := m.apply(ctx, request)
 	current, busy, e := m.System.observe()
-	if ctx.Err() != nil {
-		canceled := failure("canceled")
-		observed := recoveryFailure("outcome_unconfirmed", p)
-		canceled.Details = observed.Details
-		if e == nil && !busy && digest(current) == p.Request.Expected {
-			canceled.Details["effects"] = "none"
+	interrupted := protocol.ContextError(ctx.Err())
+	if interrupted == nil && problem != nil && (problem.Code == "canceled" || problem.Code == "deadline_exceeded") {
+		interrupted = problem
+	}
+	if interrupted != nil {
+		unsettled := problem != nil && problem.Details["effects"] == "unknown"
+		interrupted.Details = recoveryFailure("outcome_unconfirmed", p).Details
+		if interrupted.Code == "canceled" {
+			interrupted.Message = "The hosts operation was canceled."
 		}
-		return canceled
+		if e == nil && !busy {
+			switch digest(current) {
+			case p.Request.Expected:
+				if !unsettled {
+					interrupted.Details["effects"] = "none"
+					interrupted.Message += " The hosts file is unchanged."
+				}
+			case p.After:
+				interrupted.Details["effects"] = "partial"
+				interrupted.Message += " The hosts file contains the planned changes. The recovery record is still pending."
+			}
+		}
+		return interrupted
 	}
 	if e != nil || busy {
-		return recoveryFailure("outcome_unconfirmed", p)
+		observed := recoveryFailure("outcome_unconfirmed", p)
+		if problem != nil && problem.Code == "hosts_busy" {
+			problem.Details = observed.Details
+			return problem
+		}
+		return observed
 	}
 	currentDigest := digest(current)
 	if problem != nil && currentDigest == p.Request.Expected {

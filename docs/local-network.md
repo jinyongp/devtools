@@ -146,7 +146,9 @@ setup 의도와 실제 bind 권한은 별도로 검사한다. standalone 업데�
 wildcard listener의 로컬 hosts mapping은 IPv4의 `127.0.0.1`, IPv6의 `::1`을 사용하며
 `0.0.0.0`이나 `::`를 hosts에 기록하지 않는다.
 변경이 필요하면 initiating CLI가 내용을 보여 주고 필요한 OS 인증을 요청한다.
-Unix 비대화형 실행은 사전 승인된 sudo 권한으로 `sudo -n`을 사용한다.
+승인 화면에는 hosts 파일에 실제로 추가하거나 삭제할 관리 매핑이 나온다.
+Unix 비대화형 hosts 실행은 사전 승인된 sudo 권한으로 `sudo -n`을 사용한다.
+에이전트가 터미널을 열어 실행해도 hosts 권한 확인은 비대화형으로 처리한다.
 Windows hosts는 같은 SID의 UAC helper를 사용하며 비대화형이면 이미 승격된 token이 필요하다.
 Windows trust/untrust는 대화형 터미널과 OS 인증서 확인이 필요하다. 권한 부족은
 암호 입력 없이 `permission_required`다. daemon과 조회 명령은 OS를 수정하지 않는다.
@@ -159,6 +161,17 @@ Windows trust/untrust는 대화형 터미널과 OS 인증서 확인이 필요하
 
 ### 미완료 hosts 변경 복구
 
+터미널에서 `dvt run <명령>`을 다시 실행하면 해당 명령이 요청하는 라우트, 리스너,
+매핑과 일치하는 미완료 변경을 보여 준다. 한 번 승인하면 필요한 OS 인증을 거쳐
+복구하고 서버 시작을 이어간다. 이미 파일에 반영된 변경은 복구 기록만 확정한다.
+승인하지 않으면 보류 상태로 남는다.
+
+다른 작업의 hosts 변경을 처리하려면 터미널에서 `dvt proxy hosts recover`를 실행한다.
+보류된 변경을 보여 준 뒤 확인을 받고, 보류 작업이 없으면 그 상태를 알려 준다.
+쓰기 없이 기록만 마무리하려면 `--finalize-only`를 붙인다.
+
+상태만 보거나 대화형 확인을 쓸 수 없으면 다음 명령을 쓴다.
+
 ```sh
 devtools proxy hosts status
 ```
@@ -168,8 +181,9 @@ devtools proxy hosts status
 미완료 매핑에 영향을 받는 라우트는 `proxy list`, `proxy env`, Dashboard에서 원인을
 확인할 수 있다. 공용 파일에 소유권과 매핑이 확인되는 다른 라우트는 계속 서비스한다.
 
-상태가 보여 주는 `devtools proxy hosts recover --apply DIGEST --request-id UUID`를
-같은 데이터 저장소에서 실행한다. 외부 편집이 있으면 명령이 표시한 관리 매핑의 추가와
+자동화에서는 `devtools --format json proxy hosts status`가 제공하는 `next_actions.argv`를 같은
+데이터 저장소에서 실행한다. 이 명령에는 확인 토큰과 복구 요청 UUID가 들어간다.
+외부 편집이 있으면 상태 명령이 표시한 관리 매핑의 추가와
 삭제를 검토한다. 적용 전에는 저장된 변경을 실행하고, 적용 후에는 장부만 확정한다.
 이전 매핑만 입증되는 외부 편집은 승인을 갱신해 보존할 수 있다. 안전한 다음 쓰기를
 판정할 수 없는 경우에는 명령이 필요한 비교를 안내한다.

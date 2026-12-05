@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"syscall"
+
+	"github.com/jinyongp/devtools/internal/terminal"
 )
 
 type ttySession struct {
@@ -37,7 +39,7 @@ func detectTTY(in io.Reader) *ttySession {
 		return nil
 	}
 	fd := int(input.Fd())
-	foreground, err := ttyForegroundPgrp(fd)
+	foreground, err := terminal.ForegroundProcessGroup(fd)
 	if err != nil {
 		return nil
 	}
@@ -85,7 +87,7 @@ func (t *ttySession) restoreIfOwned(childPgrp int) error {
 	if !t.clientAvailable() {
 		return nil
 	}
-	foreground, err := ttyForegroundPgrp(t.fd)
+	foreground, err := terminal.ForegroundProcessGroup(t.fd)
 	if err != nil {
 		return err
 	}
@@ -99,7 +101,7 @@ func (t *ttySession) restoreAfterStartFailure() error {
 	if !t.clientAvailable() {
 		return nil
 	}
-	foreground, err := ttyForegroundPgrp(t.fd)
+	foreground, err := terminal.ForegroundProcessGroup(t.fd)
 	if err != nil {
 		return err
 	}

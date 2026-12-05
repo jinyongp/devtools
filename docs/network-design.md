@@ -224,8 +224,10 @@ backup/transfer excludes host-local live resources.
 
 ## Hosts recovery and route availability
 
-CLI protocol 26 exposes route-specific `dns_issue`, `proxy hosts status` and
-`proxy hosts recover --apply DIGEST`. Runtime route resolution reads one hosts
+CLI protocol 26 exposes route-specific `dns_issue` and `proxy hosts status`.
+`proxy hosts recover` reviews one pending change in a foreground terminal.
+Automation uses `proxy hosts recover --apply DIGEST` with the request ID from
+status. Runtime route resolution reads one hosts
 image and checks that the reference journal agrees before and after the read.
 Each route needs matching committed ownership and an unambiguous live mapping.
 The mapping must also be unchanged by any pending transition. The affected routes
@@ -237,6 +239,8 @@ data root and planned effect. An exact before image allows the saved write. An
 exact after image allows a journal-only finalization. An external edit can be
 preserved when exactly one of the committed and planned projections is proved.
 Neither matching projection or both matching leaves the pending record in place.
+Finalization-only approval is rechecked under the lock. A file restored to its
+before image needs a new review before any OS write.
 
 The permission helper locks the actual file across compare and publish. Unix
 checks the pathname against the locked inode, including the in-place bind-mount

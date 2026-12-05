@@ -16,15 +16,40 @@ import (
 )
 
 const profileRules = "Use 1–128 ASCII letters, digits, dots, underscores, or hyphens; start with a letter or digit.\n"
+const maxTerminalResponseLength = 129
 
-func initTerminals(streams IO) bool {
-	for _, stream := range []any{streams.In, streams.Out, streams.Err} {
+func terminalResponseTooLong() *protocol.Error {
+	return protocol.NewError("invalid_argument", "The terminal response is too long.", 2, nil)
+}
+
+func hasTerminalStreams(streams IO) bool {
+	if !interactive(streams) {
+		return false
+	}
+	for _, stream := range []any{streams.Out, streams.Err} {
 		file, ok := stream.(*os.File)
 		if !ok || !term.IsTerminal(int(file.Fd())) {
 			return false
 		}
 	}
 	return true
+}
+
+func readProfileLine(ctx context.Context, streams IO, prompt string) (string, *protocol.Error) {
+	value, e := readTerminalLine(ctx, streams, prompt)
+	if e != nil {
+		switch e.Code {
+		case "input_required":
+			e = initInputError(e.Code, "Profile input is unavailable; provide --profile explicitly.", 3)
+		case "io_error":
+			e = initInputError(e.Code, "Cannot write profile prompt.", 1)
+		case "canceled":
+			if ctx.Err() == nil {
+				e = initInputError(e.Code, "Project initialization canceled.", 130)
+			}
+		}
+	}
+	return value, e
 }
 
 func initInputError(code, message string, exit int) *protocol.Error {
@@ -52,7 +77,7 @@ func (a *App) initDirectory(ctx context.Context, streams IO, r Request, director
 	if hasInteractive && hasNoninteractive {
 		return nil, argumentError("Choose either --interactive or --no-interactive.", "interactive")
 	}
-	terminal := initTerminals(streams) && r.OutputFormat == presentation.FormatText
+	terminal := hasTerminalStreams(streams) && r.OutputFormat == presentation.FormatText
 	if forced && !terminal {
 		return nil, argumentError("Interactive init requires terminal input, output, error, and text format.", "interactive")
 	}

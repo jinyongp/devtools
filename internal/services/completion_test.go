@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jinyongp/devtools/internal/completion"
 	"github.com/jinyongp/devtools/internal/tasks"
 )
 
@@ -122,5 +123,43 @@ func TestActiveCompletionSkipsIndexedHistoryAndObservesNewControllers(t *testing
 	items, e := store.CompletionRecords(ctx, CompletionSelection{Action: "stop"})
 	if e != nil || len(items) != 1 || items[0].ID != live.ID {
 		t.Fatal(items, e)
+	}
+}
+
+func TestStopCompletionIncludesTheOnlyControllerWhenStatusTakesLongerThanOneProbe(t *testing.T) {
+	store := Store{Data: privateTempDir(t)}
+	live := Record{
+		ID: tasks.ID(), Profile: "app", Directory: store.Data,
+		Command: "web", Mode: "foreground", State: "running", CreatedAt: time.Now().UTC(),
+	}
+	token := strings.Repeat("f", 64)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/status" || r.Header.Get("Authorization") != "Bearer "+token {
+			t.Error("expected an authenticated status query")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		timer := time.NewTimer(55 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-r.Context().Done():
+			return
+		case <-timer.C:
+		}
+		_ = json.NewEncoder(w).Encode(live)
+	}))
+	defer server.Close()
+	if e := store.RestoreRecord(live); e != nil {
+		t.Fatal(e)
+	}
+	if err := writePrivate(store.path(live.ID, "control.json"), control{ID: live.ID, Address: server.URL, Token: token}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), completion.Budget)
+	defer cancel()
+	items, e := store.CompletionRecords(ctx, CompletionSelection{Action: "stop"})
+	if e != nil || len(items) != 1 || items[0].ID != live.ID {
+		t.Fatalf("expected the running execution as a stop candidate, got %v (%v)", items, e)
 	}
 }

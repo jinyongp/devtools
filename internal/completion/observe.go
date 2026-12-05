@@ -14,6 +14,13 @@ const Budget = 200 * time.Millisecond
 func Observe[T any](ctx context.Context, input []T, observe func(context.Context, T) (T, bool)) []T {
 	ctx, cancel := context.WithTimeout(ctx, 140*time.Millisecond)
 	defer cancel()
+	if len(input) == 1 && ctx.Err() == nil {
+		// A sole observation can use the full window without delaying siblings.
+		if value, ok := observe(ctx, input[0]); ok {
+			return []T{value}
+		}
+		return []T{}
+	}
 	jobs, results := make(chan T, len(input)), make(chan T, len(input))
 	for _, item := range input {
 		jobs <- item

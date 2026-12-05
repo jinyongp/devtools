@@ -1,4 +1,7 @@
 #compdef devtools dvt
+_devtools_query() {
+  command "$1" __complete --describe 2>/dev/null
+}
 _devtools() {
   local -a candidates
   local line value description
@@ -9,7 +12,7 @@ _devtools() {
     value=${value//\\/\\\\}
     value=${value//:/\\:}
     candidates+=("$value:$description")
-  done < <(printf '%s\0' "${(@)words[2,CURRENT]}" | command "${words[1]}" __complete --describe 2>/dev/null)
+  done < <(printf '%s\0' "${(@)words[2,CURRENT]}" | _devtools_query "${words[1]}")
   (( ${#candidates} )) || return 0
   _describe 'devtools' candidates
 }

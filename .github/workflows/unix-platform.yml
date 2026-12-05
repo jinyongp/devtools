@@ -24,6 +24,10 @@ on:
         description: Also collect descriptive historical performance samples
         type: boolean
         default: false
+      completion_only:
+        description: Run the macOS Intel completion timing investigation
+        type: boolean
+        default: false
   pull_request:
     paths:
       - .github/workflows/unix-platform.yml
@@ -47,6 +51,7 @@ permissions:
 
 jobs:
   sandbox-query:
+    if: ${{ !inputs.completion_only }}
     name: ${{ matrix.os }} / read-only query locks
     strategy:
       fail-fast: false
@@ -104,6 +109,7 @@ jobs:
           retention-days: 30
 
   source:
+    if: ${{ !inputs.completion_only }}
     name: ${{ matrix.os }} / ${{ matrix.lane }}
     strategy:
       fail-fast: false
@@ -176,6 +182,7 @@ jobs:
           retention-days: 30
 
   handoff:
+    if: ${{ !inputs.completion_only }}
     name: ${{ matrix.os }} / installed local handoff
     strategy:
       fail-fast: false
@@ -252,11 +259,32 @@ jobs:
           fi
           python3 -B scripts/check-profile-live-rename.py --legacy "$fixture/legacy" --legacy-commit "$baseline" --candidate "$fixture/candidate" --candidate-commit "$candidate" "${upgrade[@]}"
 
+  completion-diagnostics:
+    name: macOS Intel / completion diagnostics
+    if: inputs.completion_only
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Measure installed zsh completion and CLI queries
+        env:
+          DEVTOOLS_TEST_COMPLETION_DIAGNOSTICS: "1"
+        run: |
+          git rev-parse HEAD
+          test "$(go env GOHOSTARCH)" = amd64
+          go version
+          zsh --version
+          df -h "$RUNNER_TEMP"
+          python3 -B verify/run.py completion_context
+
   automation-performance:
     name: Protected automation measurements
     # Descriptive comparisons have no regression threshold. Keep them in
     # Release and explicit measurements, outside the default PR feedback path.
-    if: inputs.measure_automation
+    if: inputs.measure_automation && !inputs.completion_only
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -288,6 +316,7 @@ jobs:
           retention-days: 30
 
   proxy-compat:
+    if: ${{ !inputs.completion_only }}
     name: Proxy compatibility
     permissions:
       contents: read
@@ -299,7 +328,7 @@ jobs:
 
   validation:
     name: Unix validation
-    if: always()
+    if: always() && !inputs.completion_only
     needs: [sandbox-query, source, handoff, automation-performance, proxy-compat]
     runs-on: ubuntu-24.04
     timeout-minutes: 5

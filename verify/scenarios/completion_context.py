@@ -5,6 +5,8 @@ import json
 import math
 import os
 from pathlib import Path
+import re
+import resource
 import select
 import shutil
 import subprocess
@@ -101,13 +103,15 @@ def seed_ended_history(template_id, count):
         }, separators=(",", ":")))
 
 
-def measure_zsh_completion(execution_id):
+def measure_zsh_completion(execution_id, seeded_ended_records, batches=1):
     shell = shutil.which("zsh")
     assert shell, "installed Unix completion verification requires zsh"
+    queries = root / "zsh-completion-queries"
     master, slave = os.openpty()
     try:
         process = subprocess.Popen(
-            [shell, "-dfi"], cwd=root, env=dict(environment, TERM="xterm", ZDOTDIR=str(root)),
+            [shell, "-dfi"], cwd=root,
+            env=dict(environment, TERM="xterm", ZDOTDIR=str(root), DVT_TEST_QUERY_TIMINGS=str(queries)),
             stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
         )
     except BaseException:
@@ -116,13 +120,18 @@ def measure_zsh_completion(execution_id):
     finally:
         os.close(slave)
 
-    def read_until(marker):
-        output = b""
+    def read_until(pattern):
+        output = bytearray()
         deadline = time.monotonic() + 5
-        while marker not in output and time.monotonic() < deadline:
+        while time.monotonic() < deadline:
             if select.select([master], [], [], .1)[0]:
-                output += os.read(master, 8192)
-        assert marker in output, (marker, output[-3000:])
+                data = os.read(master, 8192)
+                if not data:
+                    break
+                output.extend(data)
+                if match := pattern.search(output):
+                    return match
+        raise AssertionError((pattern.pattern, output[-3000:]))
 
     try:
         setup = r"""
@@ -131,6 +140,16 @@ autoload -Uz compinit
 compinit -D -i
 source <(command dvt completion zsh)
 [[ "${_comps[dvt]-}" == _devtools ]] || { print -u2 'dvt completion was not registered'; exit 1; }
+zmodload zsh/datetime || exit 1
+functions -c _devtools_query _dvt_original_query || exit 1
+exec 9>"$DVT_TEST_QUERY_TIMINGS"
+_devtools_query() {
+  local -F started=$EPOCHREALTIME
+  _dvt_original_query "$@"
+  local code=$?
+  printf '%.3f\n' "$(( (EPOCHREALTIME - started) * 1000 ))" >&9
+  return "$code"
+}
 bindkey '^I' complete-word
 report-buffer() {
   print -r -- $'\nDVT_BUFFER:'"${BUFFER%% }"
@@ -143,24 +162,68 @@ bindkey '^G' report-buffer
 print -r -- $'\nDVT_READY'
 """
         os.write(master, setup.encode())
-        read_until(b"\r\nDVT_READY\r\n")
-        samples = []
-        for index in range(20):
-            prefix = "" if index % 2 == 0 else execution_id[:4]
-            started = time.monotonic()
-            # Ctrl-G is a single ZLE binding. Ctrl-X would include zsh's key
-            # sequence timeout in the measurement after completion had finished.
-            os.write(master, ("dvt process stop " + prefix + "\t\x07").encode())
-            read_until(("DVT_BUFFER:dvt process stop " + execution_id + "\r\n").encode())
-            samples.append((time.monotonic() - started) * 1000)
-        p95 = sorted(samples)[math.ceil(.95 * len(samples)) - 1]
-        print(f"10,000 ended records, real zsh Tab: p95={p95:.1f}ms; samples={','.join(f'{value:.1f}' for value in samples)}", flush=True)
-        assert p95 <= 150, f"installed zsh Tab p95 {p95:.1f}ms exceeds 150ms"
+        read_until(re.compile(rb"\r\nDVT_READY\r\n"))
+        rendered_buffer = re.compile(rb"\r\nDVT_BUFFER:([^\r\n]*)\r\n")
+        expected_buffer = ("dvt process stop " + execution_id).encode()
+        percentiles = []
+        all_matched = True
+        with queries.open() as recorded:
+            for batch in range(1, batches + 1):
+                samples = []
+                for index in range(20):
+                    prefix = "" if index % 2 == 0 else execution_id[:4]
+                    started = time.monotonic()
+                    # Ctrl-G reports the buffer without a multi-key timeout.
+                    os.write(master, ("dvt process stop " + prefix + "\t\x07").encode())
+                    buffer = read_until(rendered_buffer).group(1)
+                    elapsed = (time.monotonic() - started) * 1000
+                    observed = [float(line) for line in recorded.read().splitlines()]
+                    assert observed and all(value >= 0 for value in observed), observed
+                    matched = buffer == expected_buffer
+                    all_matched = all_matched and matched
+                    samples.append({
+                        "prefix": "four_characters" if prefix else "empty",
+                        "matched_execution": matched,
+                        "tab_ms": elapsed,
+                        "queries_ms": observed,
+                        "outside_queries_ms": round(max(0, elapsed - sum(observed)), 3),
+                    })
+                values = sorted(sample["tab_ms"] for sample in samples)
+                p95 = values[math.ceil(.95 * len(values)) - 1]
+                percentiles.append(p95)
+                print("zsh completion timing " + json.dumps({
+                    "seeded_ended_records": seeded_ended_records, "batch": batch, "p95_ms": p95, "samples": samples,
+                }), flush=True)
+        return percentiles, all_matched
     finally:
         os.close(master)
         if process.poll() is None:
             process.kill()
             process.wait(timeout=5)
+
+
+def measure_direct_completion(execution_id, seeded_ended_records):
+    samples = []
+    for index in range(20):
+        prefix = "" if index % 2 == 0 else execution_id[:4]
+        before = resource.getrusage(resource.RUSAGE_CHILDREN)
+        started = time.monotonic()
+        candidates = complete("process", "stop", prefix, described=True)
+        elapsed = (time.monotonic() - started) * 1000
+        after = resource.getrusage(resource.RUSAGE_CHILDREN)
+        samples.append({
+            "prefix": "four_characters" if prefix else "empty",
+            "candidate_count": len(candidates),
+            "matched_execution": candidates == [execution_id],
+            "wall_ms": round(elapsed, 3),
+            "cpu_ms": round((after.ru_utime - before.ru_utime + after.ru_stime - before.ru_stime) * 1000, 3),
+            "involuntary_switches": after.ru_nivcsw - before.ru_nivcsw,
+            "major_faults": after.ru_majflt - before.ru_majflt,
+        })
+    print("direct completion timing " + json.dumps({
+        "seeded_ended_records": seeded_ended_records, "samples": samples,
+    }), flush=True)
+    return all(sample["matched_execution"] for sample in samples)
 
 
 foreground = subprocess.Popen([binary, "run", "live"], cwd=root, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -247,10 +310,22 @@ try:
     assert api("process", "status", second)["item"]["control"]["stop"]
     api("process", "stop", second)
 
+    diagnostics = os.environ.get("DEVTOOLS_TEST_COMPLETION_DIAGNOSTICS") == "1"
+    baseline_tab_matched = True
+    if diagnostics:
+        _, baseline_tab_matched = measure_zsh_completion(live_id, seeded_ended_records=0)
+        baseline_matched = measure_direct_completion(live_id, seeded_ended_records=0)
     seed_ended_history(ended_id, 10_000)
     api("doctor", "--storage", "--fix", "--timeout", "90s", timeout=100)
     assert complete("process", "stop", "") == [live_id]
-    measure_zsh_completion(live_id)
+    percentiles, history_tab_matched = measure_zsh_completion(
+        live_id, seeded_ended_records=10_000, batches=5 if diagnostics else 1
+    )
+    if diagnostics:
+        history_matched = measure_direct_completion(live_id, seeded_ended_records=10_000)
+        assert baseline_matched and history_matched, "direct completion missed the active execution"
+    assert baseline_tab_matched and history_tab_matched, "zsh Tab missed the active execution"
+    assert max(percentiles) <= 150, f"installed zsh Tab p95 {max(percentiles):.1f}ms exceeds 150ms"
 finally:
     for execution_id in owned:
         api("process", "stop", execution_id)

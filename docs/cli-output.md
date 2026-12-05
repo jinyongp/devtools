@@ -157,8 +157,10 @@ parser offset·target 구조·`effects:none`·`retry:after_input_change` 같은 
 검사하지 못한 도구는 하나의 Unverified checks 문장으로 묶습니다.
 
 proxy 목록은 라우트의 Host / Route, Port, Listener, State를 비교합니다.
-전역 라우트는 Profile 열에 Global로 표시하며 프로젝트 디렉터리가 없으면 Directory 열에 —를 표시합니다.
-정렬 방향은 호스트 열 제목 옆에 ↑ 또는 ↓로 표시합니다.
+`--all-profiles`의 기본 표는 현재 페이지에서 프로젝트 라우트를 프로필별로 모으고 전역 라우트를 별도 표에 표시합니다.
+각 프로필과 전역 표 안에서는 호스트 이름순으로 표시합니다. 전역 표에는 Profile과 Directory 열이 없습니다.
+`--sort name`이나 `--order`를 명시하면 페이지의 라우트를 호스트 이름순으로 비교할 수 있습니다.
+정렬 방향은 해당 열 제목 옆에 ↑ 또는 ↓로 표시합니다.
 사라진 등록 경로는 Missing locations에서 확인할 수 있습니다. 경로 진단은 라우트 수에서 제외합니다.
 보이는 라우트 수와 상태를 한 줄로 요약합니다. 여러 페이지로 나뉘면 이 수치는 현재 페이지 기준입니다.
 hosts 파일에 매핑이 빠진 라우트는 State에 원인을 표시하고 해당 매핑을 검토할 명령을 안내합니다.

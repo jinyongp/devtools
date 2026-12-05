@@ -34,13 +34,13 @@ def text_api(*args, cwd=main):
 def mutate(action, *args, **kwargs):
     return api("proxy", action, *args, "--request-id", str(uuid.uuid4()), **kwargs)
 
-def config(port):
-    return f'''profile="shop"
+def config(port, *, profile="shop", host="${instance.alias}.${profile}.localhost"):
+    return f'''profile="{profile}"
 [ports.web]
 port={port}
 strict=true
 [proxies.app]
-host="${{instance.alias}}.${{profile}}.localhost"
+host="{host}"
 port="web"
 '''
 
@@ -203,9 +203,14 @@ with socket.socket() as candidate:
     shared_port = candidate.getsockname()[1]
 mutate("add", "shared", str(shared_port), "--global", "--host", "shared.localhost", cwd=home)
 feature.rename(home / "moved-feature")
+catalog = home / "catalog"
+catalog.mkdir()
+(catalog / "devtools.toml").write_text(config(24303, profile="catalog", host="zeta.localhost"))
+api("port", "allocate", "web", cwd=catalog)
 inventory_args = ("proxy", "list", "--all-profiles")
 inventory = api(*inventory_args, cwd=home)
-assert inventory["page"]["count"] == 3, inventory
+assert inventory["page"]["count"] == 4, inventory
+assert [row["host"] for row in inventory["items"]] == [None, "main.shop.localhost", "shared.localhost", "zeta.localhost"], inventory
 # An explicitly registered global route has neither a profile nor a directory.
 shared = next(row for row in inventory["items"] if row["host"] == "shared.localhost")
 assert shared["scope"] == "global" and shared["profile"] == shared["directory"] == "", shared
@@ -214,16 +219,26 @@ assert missing["status"] == "location_missing" and Path(missing["directory"]) ==
 
 rendered = text_api(*inventory_args, cwd=home)
 routes, locations = rendered.split("Missing locations (1)")
-assert rendered.startswith("All proxies\n") and "Host / Route ↑" in routes, rendered
-shared_line = next(line for line in routes.splitlines() if line.startswith("shared.localhost"))
-assert "Global" in shared_line and shared_line.endswith("—") and "Inactive" in shared_line, rendered
+heading, projects = routes.split("Project proxies\n")
+projects, global_section = projects.split("Global proxies\n")
+assert heading.strip() == "All proxies" and "Profile ↑" in projects, rendered
+assert "Host / Route ↑" in projects and "Host / Route ↑" in global_section, rendered
+assert projects.index("zeta.localhost") < projects.index("main.shop.localhost"), rendered
+assert "shared.localhost" not in projects and "shop.localhost" not in global_section, rendered
+assert "Directory" in projects and all(label not in global_section for label in ("Profile", "Directory", "—")), rendered
+shared_line = next(line for line in global_section.splitlines() if line.startswith("shared.localhost"))
+assert shared_line.endswith("Inactive"), rendered
 assert missing["directory"] in locations and missing["directory"] not in routes, rendered
-assert "2 routes (1 ready, 1 inactive)." in routes, rendered
+assert routes.count("3 routes (2 ready, 1 inactive).") == 1, rendered
 assert '""' not in rendered and "route:" not in rendered and "Optional columns omitted." not in rendered, rendered
 assert all(label not in rendered for label in ("Showing ", "Kind ", "Sort ", "Order ")), rendered
 
 descending = text_api(*inventory_args, "--order", "desc", cwd=home)
-assert "Host / Route ↓" in descending and descending.index("shared.localhost") < descending.index("main.shop.localhost"), descending
+assert descending.count("Host / Route ↓") == 1, descending
+assert descending.index("zeta.localhost") < descending.index("shared.localhost") < descending.index("main.shop.localhost"), descending
+ascending = text_api(*inventory_args, "--sort", "name", cwd=home)
+assert ascending.count("Host / Route ↑") == 1, ascending
+assert ascending.index("main.shop.localhost") < ascending.index("shared.localhost") < ascending.index("zeta.localhost"), ascending
 global_routes = text_api("proxy", "list", "--global", cwd=home)
 assert global_routes.startswith("Global proxies\n") and "Host / Route ↑" in global_routes, global_routes
 assert all(label not in global_routes for label in ("Directory", "DNS issue", "Unavailable", "Showing ", "Kind ", "Sort ", "Order ")), global_routes
@@ -233,8 +248,9 @@ custom_columns = text_api("proxy", "list", "--global", "--state", "inactive",
 assert "Global proxies" in custom_columns and "Global  " in custom_columns, custom_columns
 assert "—" in custom_columns and "Inactive" in custom_columns and '""' not in custom_columns, custom_columns
 assert "↑" not in custom_columns and "↓" not in custom_columns, custom_columns
-custom_host_column = text_api(*inventory_args, "--order", "desc", "--columns", "host", cwd=home)
-assert "host ↓" in custom_host_column, custom_host_column
+custom_host_column = text_api(*inventory_args, "--columns", "host", cwd=home)
+assert custom_host_column.count("host ↑") == 1, custom_host_column
+assert custom_host_column.index("main.shop.localhost") < custom_host_column.index("shared.localhost") < custom_host_column.index("zeta.localhost"), custom_host_column
 project_routes = text_api("proxy", "list")
 assert "Proxies for shop" in project_routes and "main.shop.localhost" in project_routes, project_routes
 assert project_routes.count(str(main.resolve())) == 1 and "shared.localhost" not in project_routes, project_routes
@@ -251,6 +267,8 @@ for expected in inventory["items"][1:]:
     assert continued["items"] == [expected], continued
     rendered_page = text_api(*argv[1:], cwd=home)
     assert "1 route on this page" in rendered_page and "Showing " not in rendered_page, rendered_page
+    section = "Global proxies" if expected.get("scope") == "global" else "Project proxies"
+    assert section in rendered_page and expected["host"] in rendered_page, rendered_page
 assert not continued["page"]["has_more"] and "Next" not in rendered_page, rendered_page
 assert text_api("proxy", "hosts", "status", cwd=home).strip() == "No pending hosts operation."
 

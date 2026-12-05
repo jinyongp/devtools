@@ -2,12 +2,13 @@ package presentation
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/jinyongp/devtools/internal/cliui"
 )
 
-func proxyListView(data map[string]any, columns []ViewColumn, continuedPage bool) cliui.Document {
+func proxyListView(data map[string]any, columns []ViewColumn, continuedPage, sortExplicit bool) cliui.Document {
 	items, _ := data["items"].([]any)
 	selection, _ := data["selection"].(map[string]any)
 	scope, _ := selection["scope"].(map[string]any)
@@ -75,14 +76,20 @@ func proxyListView(data map[string]any, columns []ViewColumn, continuedPage bool
 	}
 	if len(routes) > 0 {
 		columns := []ViewColumn{{"host", "Host / Route" + indicator, "route"}, {"target_port", "Port", ""}, {"listener", "Listener", "listener"}, {"status", "State", "proxy_state"}}
-		if profile == "" && scope["global"] != true {
-			columns = append(columns, ViewColumn{"profile", "Profile", "proxy_profile"})
+		showProfile := profile == "" && scope["global"] != true
+		showDirectory := directory == "" && hasDirectory
+		if scope["all_profiles"] == true && !sortExplicit {
+			blocks = append(blocks, groupedProxyRouteTables(columns, routes, showProfile, showDirectory)...)
+		} else {
+			if showProfile {
+				columns = append(columns, ViewColumn{"profile", "Profile", "proxy_profile"})
+			}
+			if showDirectory {
+				columns = append(columns, ViewColumn{"directory", "Directory", "optional"})
+			}
+			blocks = append(blocks, inventoryTable(inventoryLayout{columns: columns}, routes))
 		}
-		if directory == "" && hasDirectory {
-			columns = append(columns, ViewColumn{"directory", "Directory", "optional"})
-		}
-		blocks = append(blocks, inventoryTable(inventoryLayout{columns: columns}, routes),
-			cliui.Paragraph(cliui.Styled(proxyRouteSummary(len(routes), counts, paginated), cliui.Muted)))
+		blocks = append(blocks, cliui.Paragraph(cliui.Styled(proxyRouteSummary(len(routes), counts, paginated), cliui.Muted)))
 	} else if paginated {
 		blocks = append(blocks, cliui.Paragraph(cliui.Literal("No proxy routes on this page.")))
 	} else {
@@ -99,6 +106,36 @@ func proxyListView(data map[string]any, columns []ViewColumn, continuedPage bool
 	}
 	blocks = append(blocks, inventorySelectionNotes(data, true)...)
 	return cliui.NewDocument(append(blocks, inventoryActionNotes(data)...)...)
+}
+
+func groupedProxyRouteTables(columns []ViewColumn, routes []any, showProfile, showDirectory bool) []cliui.Block {
+	var projects, globals []any
+	for _, route := range routes {
+		if route.(map[string]any)["scope"] == "global" {
+			globals = append(globals, route)
+		} else {
+			projects = append(projects, route)
+		}
+	}
+	var blocks []cliui.Block
+	if len(projects) > 0 {
+		// The query already ordered the page by host. Keep that order within each profile.
+		sort.SliceStable(projects, func(i, j int) bool {
+			return text(projects[i].(map[string]any)["profile"]) < text(projects[j].(map[string]any)["profile"])
+		})
+		projectColumns := columns
+		if showProfile {
+			projectColumns = append([]ViewColumn{{"profile", "Profile ↑", "proxy_profile"}}, columns...)
+		}
+		if showDirectory {
+			projectColumns = append(projectColumns, ViewColumn{"directory", "Directory", "optional"})
+		}
+		blocks = append(blocks, cliui.Section(cliui.Literal("Project proxies"), inventoryTable(inventoryLayout{columns: projectColumns}, projects)))
+	}
+	if len(globals) > 0 {
+		blocks = append(blocks, cliui.Section(cliui.Literal("Global proxies"), inventoryTable(inventoryLayout{columns: columns}, globals)))
+	}
+	return blocks
 }
 
 func proxyHostSortIndicator(selection map[string]any) string {

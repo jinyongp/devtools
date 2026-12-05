@@ -32,7 +32,7 @@ func TestProxyInventoryRetainsEveryRouteWithoutRecordExpansion(t *testing.T) {
 		"items": items,
 		"selection": map[string]any{
 			"scope":   map[string]any{"kind": "project", "all_profiles": true},
-			"filters": map[string]any{"sort": "name", "order": "desc"},
+			"filters": map[string]any{"sort": "name", "order": "asc"},
 		},
 		"page":        map[string]any{"count": len(items), "has_more": true},
 		"next_cursor": "test-cursor",
@@ -59,7 +59,7 @@ func TestProxyInventoryRetainsEveryRouteWithoutRecordExpansion(t *testing.T) {
 		if !strings.Contains(s, "Needs activation") || !strings.Contains(s, "Alias missing") || strings.Count(s, "Missing locations") != 1 {
 			t.Fatal(s)
 		}
-		for _, want := range []string{"Host / Route ↓", "Global", "—", "Location issues", "Invalid configuration", "/work/bad-config", "Hosts mapping missing", "22 routes on this page (14 ready, 7 need activation, 1 alias missing).", "test-cursor"} {
+		for _, want := range []string{"Project proxies", "Global proxies", "Profile ↑", "Host / Route ↑", "Location issues", "Invalid configuration", "/work/bad-config", "Hosts mapping missing", "22 routes on this page (14 ready, 7 need activation, 1 alias missing).", "test-cursor"} {
 			if !strings.Contains(s, want) {
 				t.Errorf("width %d: missing %q in\n%s", width, want, s)
 			}
@@ -69,8 +69,21 @@ func TestProxyInventoryRetainsEveryRouteWithoutRecordExpansion(t *testing.T) {
 				t.Errorf("width %d: unexpected %q in\n%s", width, unwanted, s)
 			}
 		}
-		if !(strings.Index(s, "shared.localhost") < strings.Index(s, "service-00.localhost") && strings.Index(s, "web.example.test") < strings.Index(s, "/missing/worktree-0")) {
-			t.Error("route and location order", s)
+		projects, global, found := strings.Cut(s, "Global proxies\n")
+		if !found {
+			t.Fatal("missing global section", s)
+		}
+		global, _, _ = strings.Cut(global, "Missing locations")
+		if strings.Contains(projects, "shared.localhost") || !strings.Contains(global, "shared.localhost") || strings.Contains(global, "Directory") || strings.Contains(global, "Profile") {
+			t.Error("project and global scopes were mixed", s)
+		}
+		if !(strings.Index(projects, "service-00.localhost") < strings.Index(projects, "service-03.localhost") &&
+			strings.Index(projects, "web.example.test") < strings.Index(projects, "service-01.localhost") &&
+			strings.Index(projects, "service-01.localhost") < strings.Index(projects, "service-02.localhost")) {
+			t.Error("profile and host order", s)
+		}
+		if strings.Count(s, "22 routes on this page") != 1 || strings.Index(s, "shared.localhost") > strings.Index(s, "/missing/worktree-0") {
+			t.Error("route summary and location order", s)
 		}
 	}
 }

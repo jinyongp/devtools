@@ -24,6 +24,7 @@ type Definition struct {
 	KnownOmitted        []Omission
 	Columns             []ViewColumn
 	continuedPage       bool
+	sortExplicit        bool
 }
 type Requirement struct{ Path, Type string }
 type Omission struct{ Path, Rule string }

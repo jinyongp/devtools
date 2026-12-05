@@ -11,6 +11,9 @@ func commandDisplayContext(command string, r Request) presentation.DisplayContex
 	switch command {
 	case "proxy list":
 		c.ContinuedPage = r.Options["cursor"] != ""
+		_, sortExplicit := r.OptionOffsets["sort"]
+		_, orderExplicit := r.OptionOffsets["order"]
+		c.SortExplicit = sortExplicit || orderExplicit
 	case "variable set", "variable unset", "secret set", "secret unset", "secret generate":
 		c.EnvironmentKnown, c.Environment = true, r.Options["env"]
 		fallthrough

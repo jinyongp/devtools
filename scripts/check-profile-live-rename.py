@@ -94,15 +94,15 @@ def verify_proxy_upgrade(root, legacy, broken, candidate):
         backend = free_port()
     config = root / "devtools.toml"
     initial = f'''profile = "upgrade"
-[ports.storefront]
+[ports.web]
 port = {backend}
-[proxies.storefront]
-host = "storefront.localhost"
-port = "storefront"
-[commands."dev:storefront"]
-exec = {json.dumps([sys.executable, "-c", "print('storefront-started')"])}
+[proxies.web]
+host = "upgrade-web.localhost"
+port = "web"
+[commands."dev:web"]
+exec = {json.dumps([sys.executable, "-c", "print('web-started')"])}
 inject = false
-serve = ["storefront"]
+serve = ["web"]
 '''
     config.write_text(initial, encoding="utf-8")
     foreground = None
@@ -118,22 +118,22 @@ serve = ["storefront"]
             return
         assert result.returncode == 0, (args, result.stderr)
         if foreground:
-            assert result.stdout.strip() == "storefront-started", (args, result.stdout, result.stderr)
+            assert result.stdout.strip() == "web-started", (args, result.stdout, result.stderr)
             return
         return json.loads(result.stdout)["data"]
 
     try:
         call(legacy, "proxy", "configure", "--http-address", f"0.0.0.0:{frontend}", "--disable-https",
              "--request-id", str(uuid.uuid4()))
-        call(legacy, "run", "dev:storefront", "--proxy", foreground=True)
+        call(legacy, "run", "dev:web", "--proxy", foreground=True)
         before = call(legacy, "proxy", "status")["item"]
         for provider in ("lan", "cloudflared"):
-            call(broken, "expose", "start", "storefront", "--provider", provider, "--no-auth", error="invalid_storage")
+            call(broken, "expose", "start", "web", "--provider", provider, "--no-auth", error="invalid_storage")
         current = call(broken, "expose", "list")["items"]
         assert len(current) == 2 and all(x["reason"] == "daemon_unavailable" for x in current)
         call(broken, "expose", "stop", current[0]["id"], error="invalid_storage")
         config.write_text(initial + "\n# unrelated source edit\n", encoding="utf-8")
-        call(broken, "run", "dev:storefront", error="pinned")
+        call(broken, "run", "dev:web", error="pinned")
         sibling = root / "other-project"
         sibling.mkdir()
         (sibling / "devtools.toml").write_text(
@@ -148,7 +148,7 @@ serve = ["storefront"]
         active = call(broken, "process", "list", "--profile", "other-project", "--mode", "foreground")["items"]
         assert len(active) == 1 and active[0]["state"] == "running"
         sibling_id = active[0]["execution_id"]
-        call(candidate, "run", "dev:storefront", foreground=True)
+        call(candidate, "run", "dev:web", foreground=True)
         observed = call(candidate, "process", "status", sibling_id)["item"]
         assert observed["id"] == sibling_id and observed["state"] == "running" and foreground.poll() is None
         after = call(candidate, "proxy", "status")["item"]
@@ -157,7 +157,7 @@ serve = ["storefront"]
         registry = json.loads((state / "data" / "ports" / "registry.json").read_text(encoding="utf-8"))
         assert registry["network"]["pins"] == []
         assert not any(x["name"].startswith("origin.") for x in registry["reservations"])
-        call(candidate, "run", "dev:storefront", foreground=True)
+        call(candidate, "run", "dev:web", foreground=True)
         call(candidate, "update", "--resume")
         assert call(candidate, "proxy", "status")["item"]["generation"] == after["generation"]
     finally:

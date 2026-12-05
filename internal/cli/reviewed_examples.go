@@ -109,8 +109,8 @@ var reviewedExamples = map[string][]helpExample{
 		{Purpose: "Remove reviewed command", Command: "devtools command remove dev:web --revision REVISION"},
 	},
 	"command rename": {
-		{Purpose: "Preview distinct names", Command: "devtools command rename dev:web dev:storefront --revision REVISION --dry-run"},
-		{Purpose: "Apply rename", Command: "devtools command rename dev:web dev:storefront --revision REVISION"},
+		{Purpose: "Preview distinct names", Command: "devtools command rename dev:web dev:frontend --revision REVISION --dry-run"},
+		{Purpose: "Apply rename", Command: "devtools command rename dev:web dev:frontend --revision REVISION"},
 	},
 	"command explain": {
 		{Purpose: "Declaration provenance", Command: "devtools command explain dev:web"},
@@ -261,8 +261,8 @@ var reviewedExamples = map[string][]helpExample{
 		{Purpose: "Explicit empty membership", Command: "devtools bundle set frontend --revision REVISION"},
 	},
 	"bundle rename": {
-		{Purpose: "Preview distinct names", Command: "devtools bundle rename frontend storefront --dry-run --revision REVISION"},
-		{Purpose: "Apply reviewed rename", Command: "devtools bundle rename frontend storefront --revision REVISION"},
+		{Purpose: "Preview distinct names", Command: "devtools bundle rename frontend web --dry-run --revision REVISION"},
+		{Purpose: "Apply reviewed rename", Command: "devtools bundle rename frontend web --revision REVISION"},
 	},
 	"bundle remove": {
 		{Purpose: "Preview removal", Command: "devtools bundle remove frontend --dry-run --revision REVISION"},

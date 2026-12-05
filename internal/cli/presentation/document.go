@@ -90,6 +90,7 @@ type DisplayContext struct {
 	MembersKnown                     bool
 	MemberNames                      []string
 	BundleExplicit                   bool
+	ContinuedPage                    bool
 }
 
 func BuildWithContext(command string, public []byte, inputs []InputHint, context DisplayContext) (cliui.Document, error) {
@@ -108,6 +109,9 @@ func BuildWithContext(command string, public []byte, inputs []InputHint, context
 	if len(context.Columns) > 0 && e.ok {
 		if data, ok := e.value.(map[string]any); ok {
 			if items, ok := data["items"].([]any); ok {
+				if command == "proxy list" {
+					return proxyListView(data, context.Columns, context.ContinuedPage), nil
+				}
 				blocks := []cliui.Block{cliui.Heading(cliui.Literal(definition.Title), 1)}
 				blocks = append(blocks, inventoryTable(inventoryLayout{columns: context.Columns}, items))
 				blocks = append(blocks, inventoryNotes(data)...)
@@ -117,6 +121,7 @@ func BuildWithContext(command string, public []byte, inputs []InputHint, context
 	}
 	definition.Target, definition.Destination = context.Target, context.Destination
 	definition.MembersKnown, definition.MemberNames = context.MembersKnown, append([]string(nil), context.MemberNames...)
+	definition.continuedPage = context.ContinuedPage
 	if data, ok := e.value.(map[string]any); ok && context.EnvironmentKnown {
 		if _, exists := data["env"]; !exists {
 			data["env"] = context.Environment

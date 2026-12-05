@@ -10,6 +10,13 @@ import (
 
 func TestProxyInventoryRetainsEveryRouteWithoutRecordExpansion(t *testing.T) {
 	var items []any
+	for i := 0; i < 3; i++ {
+		items = append(items, map[string]any{"kind": "instance", "profile": "app-0", "directory": fmt.Sprintf("/missing/worktree-%d", i), "status": "location_missing"})
+	}
+	items = append(items,
+		map[string]any{"kind": "instance", "profile": "app-1", "directory": "/work/bad-config", "status": "config_invalid"},
+		map[string]any{"kind": "route", "scope": "global", "host": "shared.localhost", "target_port": 3030, "status": "ready", "profile": "", "directory": ""},
+	)
 	for i := 0; i < 20; i++ {
 		state := "ready"
 		if i >= 13 && i < 19 {
@@ -20,10 +27,16 @@ func TestProxyInventoryRetainsEveryRouteWithoutRecordExpansion(t *testing.T) {
 		}
 		items = append(items, map[string]any{"kind": "route", "host": fmt.Sprintf("service-%02d.localhost", i), "profile": fmt.Sprintf("app-%d", i%3), "directory": fmt.Sprintf("/work/app-%d", i%3), "target_port": 3000 + i, "listener": "local-https", "status": state, "proxy": fmt.Sprintf("service-%02d", i), "alias": nil, "host_policy": map[string]any{"mode": "rewrite"}})
 	}
-	for i := 0; i < 3; i++ {
-		items = append(items, map[string]any{"kind": "instance", "profile": "app-0", "directory": fmt.Sprintf("/missing/worktree-%d", i), "status": "location_missing"})
-	}
-	doc := publicDocument(t, "proxy list", map[string]any{"items": items})
+	items = append(items, map[string]any{"kind": "route", "host": "web.example.test", "target_port": 3031, "profile": "app-0", "directory": "/work/app-0", "status": "activation_required", "dns_issue": "hosts_mapping_missing"})
+	doc := publicDocument(t, "proxy list", map[string]any{
+		"items": items,
+		"selection": map[string]any{
+			"scope":   map[string]any{"kind": "project", "all_profiles": true},
+			"filters": map[string]any{"sort": "name", "order": "desc"},
+		},
+		"page":        map[string]any{"count": len(items), "has_more": true},
+		"next_cursor": "test-cursor",
+	})
 	for _, width := range []int{40, 80, 120} {
 		out, err := cliui.Render(doc, cliui.Options{Width: width})
 		if err != nil {
@@ -45,6 +58,19 @@ func TestProxyInventoryRetainsEveryRouteWithoutRecordExpansion(t *testing.T) {
 		}
 		if !strings.Contains(s, "Needs activation") || !strings.Contains(s, "Alias missing") || strings.Count(s, "Missing locations") != 1 {
 			t.Fatal(s)
+		}
+		for _, want := range []string{"Host / Route ↓", "Global", "—", "Location issues", "Invalid configuration", "/work/bad-config", "Hosts mapping missing", "22 routes on this page (14 ready, 7 need activation, 1 alias missing).", "test-cursor"} {
+			if !strings.Contains(s, want) {
+				t.Errorf("width %d: missing %q in\n%s", width, want, s)
+			}
+		}
+		for _, unwanted := range []string{`""`, "route:", "Optional columns omitted.", "Showing ", "Kind ", "Sort ", "Order ", "More results are available."} {
+			if strings.Contains(s, unwanted) {
+				t.Errorf("width %d: unexpected %q in\n%s", width, unwanted, s)
+			}
+		}
+		if !(strings.Index(s, "shared.localhost") < strings.Index(s, "service-00.localhost") && strings.Index(s, "web.example.test") < strings.Index(s, "/missing/worktree-0")) {
+			t.Error("route and location order", s)
 		}
 	}
 }

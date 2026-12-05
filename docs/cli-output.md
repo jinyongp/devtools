@@ -156,8 +156,13 @@ parser offset·target 구조·`effects:none`·`retry:after_input_change` 같은 
 도구가 정상이면 성공 row와 선언 위치를 실패 화면에 반복하지 않습니다. 선행 조건 때문에
 검사하지 못한 도구는 하나의 Unverified checks 문장으로 묶습니다.
 
-proxy 목록은 Host / Route, Port, Listener, State를 Global과 profile/directory별로 비교합니다.
-누락된 디렉터리는 Missing locations 표에 한 번씩 표시합니다. task 목록과 mutation은
+proxy 목록은 라우트의 Host / Route, Port, Listener, State를 비교합니다.
+전역 라우트는 Profile 열에 Global로 표시하며 프로젝트 디렉터리가 없으면 Directory 열에 —를 표시합니다.
+정렬 방향은 호스트 열 제목 옆에 ↑ 또는 ↓로 표시합니다.
+사라진 등록 경로는 Missing locations에서 확인할 수 있습니다. 경로 진단은 라우트 수에서 제외합니다.
+보이는 라우트 수와 상태를 한 줄로 요약합니다. 여러 페이지로 나뉘면 이 수치는 현재 페이지 기준입니다.
+hosts 파일에 매핑이 빠진 라우트는 State에 원인을 표시하고 해당 매핑을 검토할 명령을 안내합니다.
+task 목록과 mutation은
 전체 spec/plan/history를 자동 첨부하지 않으며, 명시한 document/context 조회만 본문을 표시합니다.
 미리보기 여부는 changed와 독립적인 dry_run으로 판정합니다. restore/import/teardown은
 apply digest를 생략한 기본 호출도 Preview입니다.

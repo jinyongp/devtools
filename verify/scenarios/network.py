@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import select
+import shlex
 import signal
 import socket
 import ssl
@@ -259,6 +260,7 @@ try:
     assert hosts_state=={"item":{"state":"none","pending":False,"changes":[],"recovery_action":"none"},"next_actions":[]},hosts_state
     preview=api("proxy","hosts","preview","custom","--global",cwd=home)
     assert preview["changed"] and not preview["next_actions"],preview
+    assert preview["file_changes"] == [{"action": "add", "host": "custom.network.test", "address": "127.0.0.1"}], preview
     mutate("proxy","hosts","apply","custom","--global","--apply",preview["digest"],cwd=home,error="isolated_operation_not_allowed")
     rejected=mutate("proxy","hosts","recover","--apply","0"*64,cwd=home,error="stale_preview")
     [status_action]=rejected["details"]["remedies"]
@@ -267,6 +269,29 @@ try:
     action=subprocess.run([str(binary),*argv[1:]],cwd=home,env=env,text=True,capture_output=True,timeout=15,check=True)
     assert json.loads(action.stdout)["data"]==hosts_state and not action.stderr
     api("proxy", "up", "custom", "--global", "--request-id", str(uuid.uuid4()), cwd=home, error="isolated_operation_not_allowed")
+
+    # An active route can need hosts after its DNS setting changes.
+    config_file = project / "devtools.toml"
+    base_config = config_file.read_text()
+    custom_host = f"project-{uuid.uuid4().hex[:12]}.test"
+    route_config = f"\n[proxies.custom]\nhost='{custom_host}'\nport='web'\nlistener='preview'\n"
+    config_file.write_text(base_config + route_config + "dns='external'\n")
+    mutate("proxy", "up", "custom")
+    config_file.write_text(base_config + route_config)
+    args = ("proxy", "list", "--profile", "network-fixture")
+    items = api(*args, cwd=home)["items"]
+    custom = next(row for row in items if row["host"] == custom_host)
+    assert custom["dns_issue"] == "hosts_mapping_missing", custom
+    rendered = subprocess.run([str(binary), "--isolated-root", str(isolated), "--format", "text", *args],
+                              cwd=home, env=env, text=True, capture_output=True, check=True, timeout=15).stdout
+    assert "Hosts mapping missing" in rendered, rendered
+    command = next(line.strip() for line in rendered.splitlines() if line.strip().startswith("devtools "))
+    argv = shlex.split(command)
+    assert argv[1:] == ["--isolated-root", str(isolated), "proxy", "hosts", "preview", "custom", "--dir", custom["directory"]], command
+    reviewed = subprocess.run([str(binary), *argv[1:]], cwd=home, env=env, text=True,
+                              capture_output=True, check=True, timeout=15)
+    assert json.loads(reviewed.stdout)["data"]["mappings"] == [{"host": custom_host, "address": "127.0.0.1"}]
+
     assert Path("/etc/hosts").read_bytes()==hosts_before
     assert tree_digest(normal) == normal_before, "explicit root changed normal user data"
     for group in (("schema","proxy","configure"),("schema","proxy","teardown"),("schema","expose","start"),("schema","command","env")):

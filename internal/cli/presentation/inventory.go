@@ -39,10 +39,6 @@ func inventoryLayoutFor(d Definition) inventoryLayout {
 	case "port list":
 		l.columns = []ViewColumn{{"name", "Name", ""}, {"port", "Port", ""}}
 		l.group = "project"
-	case "proxy list":
-		l.columns = []ViewColumn{{"host", "Host / Route", "route"}, {"target_port", "Port", ""}, {"listener", "Listener", "listener"}, {"status", "State", "state"}, {"dns_issue", "DNS issue", ""}}
-		l.optional = []int{4}
-		l.group = "proxy"
 	case "proxy logs":
 		l.columns = append(l.columns, ViewColumn{"reason", "Reason", "reason"})
 		l.optional = []int{3}
@@ -105,21 +101,12 @@ func inventoryView(d Definition, data map[string]any) cliui.Document {
 		rows []any
 	}
 	groups := map[string]*group{}
-	var missing, issues []any
 	for _, value := range items {
 		row, _ := value.(map[string]any)
-		if layout.group == "proxy" && row["kind"] != "route" {
-			if row["status"] == "location_missing" {
-				missing = append(missing, value)
-			} else {
-				issues = append(issues, value)
-			}
-			continue
-		}
 		name := ""
 		profile, directory := text(row["profile"]), text(row["directory"])
 		switch layout.group {
-		case "project", "proxy":
+		case "project":
 			name = profile
 			if directory != "" {
 				if name != "" {
@@ -152,11 +139,6 @@ func inventoryView(d Definition, data map[string]any) cliui.Document {
 	})
 	for _, name := range names {
 		g := groups[name]
-		if layout.group == "proxy" {
-			sort.SliceStable(g.rows, func(i, j int) bool {
-				return plainCell(inventoryCell(g.rows[i], layout.columns[0])) < plainCell(inventoryCell(g.rows[j], layout.columns[0]))
-			})
-		}
 		table := inventoryTable(layout, g.rows)
 		if name != "" {
 			blocks = append(blocks, cliui.Section(cliui.Literal(name), table))
@@ -167,14 +149,6 @@ func inventoryView(d Definition, data map[string]any) cliui.Document {
 	if len(items) == 0 {
 		blocks = append(blocks, cliui.Paragraph(cliui.Words("No "+strings.ToLower(d.Title)+".")))
 	}
-	if len(missing) > 0 {
-		table := inventoryTable(inventoryLayout{columns: []ViewColumn{{"profile", "Profile", ""}, {"directory", "Directory", ""}}}, missing)
-		blocks = append(blocks, cliui.Section(cliui.Literal("Missing locations"), table))
-	}
-	if len(issues) > 0 {
-		table := inventoryTable(inventoryLayout{columns: []ViewColumn{{"profile", "Profile", ""}, {"directory", "Directory", ""}, {"status", "State", "state"}}}, issues)
-		blocks = append(blocks, cliui.Section(cliui.Literal("Location issues"), table))
-	}
 	if len(items) > 0 {
 		count := fmt.Sprintf("%d results", len(items))
 		if len(items) == 1 {
@@ -184,37 +158,6 @@ func inventoryView(d Definition, data map[string]any) cliui.Document {
 			count = fmt.Sprintf("%d assignments", len(items))
 			if len(items) == 1 {
 				count = "1 assignment"
-			}
-		}
-		if d.Command == "proxy list" {
-			counts := map[string]int{}
-			routes := 0
-			for _, item := range items {
-				row, _ := item.(map[string]any)
-				if row["kind"] == "route" {
-					routes++
-					counts[text(row["status"])]++
-				}
-			}
-			count = fmt.Sprintf("%d routes", routes)
-			var states []string
-			for _, status := range []string{"ready", "activation_required", "alias_missing"} {
-				if counts[status] > 0 {
-					label, _ := inventoryState(status)
-					states = append(states, fmt.Sprintf("%d %s", counts[status], strings.ToLower(label)))
-					delete(counts, status)
-				}
-			}
-			for _, status := range keysInt(counts) {
-				label, _ := inventoryState(status)
-				states = append(states, fmt.Sprintf("%d %s", counts[status], strings.ToLower(label)))
-			}
-			if len(states) > 0 {
-				count += ": " + strings.Join(states, ", ")
-			}
-			count += "."
-			if len(missing) > 0 {
-				count += fmt.Sprintf("\n%d missing locations.", len(missing))
 			}
 		}
 		blocks = append(blocks, cliui.Paragraph(cliui.Styled(count, cliui.Muted)))
@@ -308,6 +251,11 @@ func inventoryCell(item any, column ViewColumn) cliui.Text {
 		return cliui.Literal("Absent")
 	}
 	switch column.Display {
+	case "proxy_profile":
+		if row["scope"] == "global" {
+			return cliui.Literal("Global")
+		}
+		fallthrough
 	case "optional":
 		if s == "" {
 			return cliui.Literal("—")
@@ -384,16 +332,29 @@ func inventoryCell(item any, column ViewColumn) cliui.Text {
 		}
 		return cliui.Literal(s)
 	case "route":
-		if s == "" {
-			s = "route:" + text(row["proxy"])
-			if s == "route:" {
-				s = "route:" + text(row["route_id"])
-			}
+		if s != "" {
+			return cliui.Literal(s)
 		}
-		return cliui.Literal(s)
+		if name := text(row["proxy"]); name != "" {
+			return cliui.Literal("route:" + name)
+		}
+		if id := text(row["route_id"]); id != "" {
+			return cliui.Literal("route:" + id)
+		}
+		return cliui.Styled("Unavailable", cliui.Warning)
+	case "proxy_state":
+		if issue := text(row["dns_issue"]); issue != "" {
+			return cliui.Styled(proxyDNSIssue(issue), cliui.Warning)
+		}
+		fallthrough
 	case "state":
 		label, role := inventoryState(s)
 		return cliui.Styled(label, role)
+	case "proxy_dns_issue":
+		if s != "" {
+			return cliui.Styled(proxyDNSIssue(s), cliui.Warning)
+		}
+		return cliui.Literal("—")
 	case "location":
 		label, ok := map[string]string{"available": "Available", "present": "Available", "missing": "Missing", "unknown": "Unverified"}[s]
 		if !ok {
@@ -464,6 +425,12 @@ func domainState(value any) cliui.Text {
 
 func inventoryState(state string) (string, cliui.Role) {
 	switch state {
+	case "inactive":
+		return "Inactive", cliui.Primary
+	case "config_invalid":
+		return "Invalid configuration", cliui.Warning
+	case "listener_not_found":
+		return "Listener missing", cliui.Warning
 	case "preparing":
 		return "Preparing", cliui.Info
 	case "active":
@@ -497,6 +464,22 @@ func inventoryNotes(data map[string]any) []cliui.Block {
 }
 
 func inventoryNotesWithScope(data map[string]any, compact bool) []cliui.Block {
+	blocks := inventorySelectionNotes(data, compact)
+	if page, ok := data["page"].(map[string]any); ok {
+		message := fmt.Sprintf("Showing %v results on this page.", page["count"])
+		if compact && page["has_more"] == true {
+			message = "More results are available."
+		} else if page["has_more"] == true {
+			message += " More results are available."
+		}
+		if !compact || page["has_more"] == true {
+			blocks = append(blocks, cliui.Paragraph(cliui.Styled(message, cliui.Muted)))
+		}
+	}
+	return append(blocks, inventoryActionNotes(data)...)
+}
+
+func inventorySelectionNotes(data map[string]any, compact bool) []cliui.Block {
 	var blocks []cliui.Block
 	if selection, ok := data["selection"].(map[string]any); ok {
 		fields := []cliui.Field{}
@@ -536,17 +519,11 @@ func inventoryNotesWithScope(data map[string]any, compact bool) []cliui.Block {
 			blocks = append(blocks, cliui.Fields(fields...))
 		}
 	}
-	if page, ok := data["page"].(map[string]any); ok {
-		message := fmt.Sprintf("Showing %v results on this page.", page["count"])
-		if compact && page["has_more"] == true {
-			message = "More results are available."
-		} else if page["has_more"] == true {
-			message += " More results are available."
-		}
-		if !compact || page["has_more"] == true {
-			blocks = append(blocks, cliui.Paragraph(cliui.Styled(message, cliui.Muted)))
-		}
-	}
+	return blocks
+}
+
+func inventoryActionNotes(data map[string]any) []cliui.Block {
+	var blocks []cliui.Block
 	for _, key := range []string{"issues", "warnings", "unresolved", "pending"} {
 		if rows, ok := data[key].([]any); ok {
 			blocks = append(blocks, conciseDiagnostics(rows, false)...)

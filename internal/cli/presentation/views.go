@@ -23,6 +23,7 @@ type Definition struct {
 	Optional            []string
 	KnownOmitted        []Omission
 	Columns             []ViewColumn
+	continuedPage       bool
 }
 type Requirement struct{ Path, Type string }
 type Omission struct{ Path, Rule string }

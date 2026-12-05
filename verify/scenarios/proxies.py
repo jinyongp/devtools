@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import socket
 import ssl
 import subprocess
@@ -25,6 +26,10 @@ def execute(*args, cwd=main, expected=0):
 def api(*args, **kwargs):
     expected = kwargs.get("expected", 0)
     return execute("devtools", *args, **kwargs)["data" if expected == 0 else "error"]
+
+def text_api(*args, cwd=main):
+    return subprocess.run(["devtools", "--format", "text", *args], cwd=cwd, env=env,
+                          text=True, capture_output=True, timeout=20, check=True).stdout
 
 def mutate(action, *args, **kwargs):
     return api("proxy", action, *args, "--request-id", str(uuid.uuid4()), **kwargs)
@@ -78,6 +83,8 @@ try:
     assert started["changed"] and not started["replayed"] and started["item"]["running"] and started["item"]["port"] == 24400
     assert read(24400, "main.shop.localhost") == "main"
     assert read(24400, "feature.shop.localhost") == "feature"
+    healthy = text_api("proxy", "list", "--profile", "shop")
+    assert healthy.count("2 routes (all ready).") == 1 and "Showing " not in healthy, healthy
     with socket.create_connection(("127.0.0.1", 24400), timeout=2) as connection:
         connection.sendall(b"GET /socket HTTP/1.1\r\nHost: main.shop.localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
         assert b"101 Switching Protocols" in connection.recv(4096)
@@ -191,4 +198,61 @@ finally:
             process.terminate()
         process.wait(timeout=5)
 
+with socket.socket() as candidate:
+    candidate.bind(("127.0.0.1", 0))
+    shared_port = candidate.getsockname()[1]
+mutate("add", "shared", str(shared_port), "--global", "--host", "shared.localhost", cwd=home)
+feature.rename(home / "moved-feature")
+inventory_args = ("proxy", "list", "--all-profiles")
+inventory = api(*inventory_args, cwd=home)
+assert inventory["page"]["count"] == 3, inventory
+# An explicitly registered global route has neither a profile nor a directory.
+shared = next(row for row in inventory["items"] if row["host"] == "shared.localhost")
+assert shared["scope"] == "global" and shared["profile"] == shared["directory"] == "", shared
+missing = next(row for row in inventory["items"] if row["kind"] == "instance")
+assert missing["status"] == "location_missing" and Path(missing["directory"]) == feature.resolve(), missing
+
+rendered = text_api(*inventory_args, cwd=home)
+routes, locations = rendered.split("Missing locations (1)")
+assert rendered.startswith("All proxies\n") and "Host / Route ↑" in routes, rendered
+shared_line = next(line for line in routes.splitlines() if line.startswith("shared.localhost"))
+assert "Global" in shared_line and shared_line.endswith("—") and "Inactive" in shared_line, rendered
+assert missing["directory"] in locations and missing["directory"] not in routes, rendered
+assert "2 routes (1 ready, 1 inactive)." in routes, rendered
+assert '""' not in rendered and "route:" not in rendered and "Optional columns omitted." not in rendered, rendered
+assert all(label not in rendered for label in ("Showing ", "Kind ", "Sort ", "Order ")), rendered
+
+descending = text_api(*inventory_args, "--order", "desc", cwd=home)
+assert "Host / Route ↓" in descending and descending.index("shared.localhost") < descending.index("main.shop.localhost"), descending
+global_routes = text_api("proxy", "list", "--global", cwd=home)
+assert global_routes.startswith("Global proxies\n") and "Host / Route ↑" in global_routes, global_routes
+assert all(label not in global_routes for label in ("Directory", "DNS issue", "Unavailable", "Showing ", "Kind ", "Sort ", "Order ")), global_routes
+
+custom_columns = text_api("proxy", "list", "--global", "--state", "inactive",
+                          "--columns", "profile", "--columns", "directory", "--columns", "status", cwd=home)
+assert "Global proxies" in custom_columns and "Global  " in custom_columns, custom_columns
+assert "—" in custom_columns and "Inactive" in custom_columns and '""' not in custom_columns, custom_columns
+assert "↑" not in custom_columns and "↓" not in custom_columns, custom_columns
+custom_host_column = text_api(*inventory_args, "--order", "desc", "--columns", "host", cwd=home)
+assert "host ↓" in custom_host_column, custom_host_column
+project_routes = text_api("proxy", "list")
+assert "Proxies for shop" in project_routes and "main.shop.localhost" in project_routes, project_routes
+assert project_routes.count(str(main.resolve())) == 1 and "shared.localhost" not in project_routes, project_routes
+
+page = api(*inventory_args, "--limit", "1", cwd=home)
+rendered_page = text_api(*inventory_args, "--limit", "1", cwd=home)
+assert page["page"]["has_more"] and page["next_cursor"], page
+assert "No proxy routes on this page." in rendered_page and "More results are available." not in rendered_page, rendered_page
+for expected in inventory["items"][1:]:
+    next_page = next(line.strip() for line in rendered_page.splitlines() if line.strip().startswith("devtools "))
+    argv = shlex.split(next_page)
+    assert "--cursor" in argv and "--all-profiles=true" in argv, rendered_page
+    continued = execute(*argv, cwd=home)["data"]
+    assert continued["items"] == [expected], continued
+    rendered_page = text_api(*argv[1:], cwd=home)
+    assert "1 route on this page" in rendered_page and "Showing " not in rendered_page, rendered_page
+assert not continued["page"]["has_more"] and "Next" not in rendered_page, rendered_page
+assert text_api("proxy", "hosts", "status", cwd=home).strip() == "No pending hosts operation."
+
 print("Installed proxy routes, conflict and backend failures, WebSocket, dynamic assignments, restart and persistent reservation verified")
+print("Packaged proxy inventory labels, missing locations, scoping, pagination and empty hosts status verified")

@@ -9,6 +9,8 @@ func commandDisplayContext(command string, r Request) presentation.DisplayContex
 		c.MembersKnown, c.MemberNames = true, append([]string(nil), r.ListOptions["key"]...)
 	}
 	switch command {
+	case "proxy list":
+		c.ContinuedPage = r.Options["cursor"] != ""
 	case "variable set", "variable unset", "secret set", "secret unset", "secret generate":
 		c.EnvironmentKnown, c.Environment = true, r.Options["env"]
 		fallthrough

@@ -1,6 +1,169 @@
 package presentation
 
-import "github.com/jinyongp/devtools/internal/cliui"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/jinyongp/devtools/internal/cliui"
+)
+
+func proxyListView(data map[string]any, columns []ViewColumn, continuedPage bool) cliui.Document {
+	items, _ := data["items"].([]any)
+	selection, _ := data["selection"].(map[string]any)
+	scope, _ := selection["scope"].(map[string]any)
+	page, _ := data["page"].(map[string]any)
+	paginated := continuedPage || page["has_more"] == true
+	indicator := proxyHostSortIndicator(selection)
+	profile, directory := text(scope["profile"]), text(scope["directory"])
+	heading := "Proxies"
+	switch {
+	case scope["global"] == true:
+		heading = "Global proxies"
+	case scope["all_profiles"] == true:
+		heading = "All proxies"
+	case profile != "":
+		heading += " for " + profile
+	}
+	blocks := []cliui.Block{cliui.Heading(cliui.Literal(heading), 1)}
+	var fields []cliui.Field
+	if directory != "" {
+		fields = append(fields, cliui.Field{Label: cliui.Literal("Directory"), Value: cliui.Literal(directory)})
+	}
+	if scope["kind"] == "instance" && text(scope["instance_id"]) != "" {
+		fields = append(fields, cliui.Field{Label: cliui.Literal("Instance"), Value: cliui.Literal(text(scope["instance_id"]))})
+	}
+	if len(fields) > 0 {
+		blocks = append(blocks, cliui.Fields(fields...))
+	}
+	if len(columns) > 0 {
+		// Explicit selections keep the requested columns and the page's row order.
+		columns = append([]ViewColumn(nil), columns...)
+		for i := range columns {
+			switch columns[i].Path {
+			case "host":
+				columns[i].Label += indicator
+			case "profile":
+				columns[i].Display = "proxy_profile"
+			case "directory":
+				columns[i].Display = "optional"
+			case "status":
+				columns[i].Display = "state"
+			case "dns_issue":
+				columns[i].Display = "proxy_dns_issue"
+			}
+		}
+		blocks = append(blocks, inventoryTable(inventoryLayout{columns: columns}, items))
+		blocks = append(blocks, inventorySelectionNotes(data, true)...)
+		return cliui.NewDocument(append(blocks, inventoryActionNotes(data)...)...)
+	}
+
+	var routes, missing, issues []any
+	counts := map[string]int{}
+	hasDirectory := false
+	for _, item := range items {
+		row, _ := item.(map[string]any)
+		switch {
+		case row["kind"] == "route":
+			routes = append(routes, item)
+			counts[text(row["status"])]++
+			hasDirectory = hasDirectory || text(row["directory"]) != ""
+		case row["status"] == "location_missing":
+			missing = append(missing, item)
+		default:
+			issues = append(issues, item)
+		}
+	}
+	if len(routes) > 0 {
+		columns := []ViewColumn{{"host", "Host / Route" + indicator, "route"}, {"target_port", "Port", ""}, {"listener", "Listener", "listener"}, {"status", "State", "proxy_state"}}
+		if profile == "" && scope["global"] != true {
+			columns = append(columns, ViewColumn{"profile", "Profile", "proxy_profile"})
+		}
+		if directory == "" && hasDirectory {
+			columns = append(columns, ViewColumn{"directory", "Directory", "optional"})
+		}
+		blocks = append(blocks, inventoryTable(inventoryLayout{columns: columns}, routes),
+			cliui.Paragraph(cliui.Styled(proxyRouteSummary(len(routes), counts, paginated), cliui.Muted)))
+	} else if paginated {
+		blocks = append(blocks, cliui.Paragraph(cliui.Literal("No proxy routes on this page.")))
+	} else {
+		blocks = append(blocks, cliui.Paragraph(cliui.Literal("No proxy routes found.")))
+	}
+	locations := []ViewColumn{{"profile", "Profile", ""}, {"directory", "Directory", ""}}
+	if len(missing) > 0 {
+		blocks = append(blocks, cliui.Section(cliui.Literal(fmt.Sprintf("Missing locations (%d)", len(missing))),
+			inventoryTable(inventoryLayout{columns: locations}, missing)))
+	}
+	if len(issues) > 0 {
+		blocks = append(blocks, cliui.Section(cliui.Literal("Location issues"),
+			inventoryTable(inventoryLayout{columns: append(locations, ViewColumn{"status", "State", "state"})}, issues)))
+	}
+	blocks = append(blocks, inventorySelectionNotes(data, true)...)
+	return cliui.NewDocument(append(blocks, inventoryActionNotes(data)...)...)
+}
+
+func proxyHostSortIndicator(selection map[string]any) string {
+	filters, _ := selection["filters"].(map[string]any)
+	// The proxy list query calls its host sort field "name".
+	if filters["sort"] == "name" {
+		switch filters["order"] {
+		case "asc":
+			return " ↑"
+		case "desc":
+			return " ↓"
+		}
+	}
+	return ""
+}
+
+func proxyRouteSummary(total int, counts map[string]int, paginated bool) string {
+	summary := fmt.Sprintf("%d routes", total)
+	if total == 1 {
+		summary = "1 route"
+	}
+	if paginated {
+		summary += " on this page"
+	}
+	var states []string
+	for _, status := range append([]string{"ready", "activation_required", "alias_missing"}, keysInt(counts)...) {
+		count := counts[status]
+		if count == 0 {
+			continue
+		}
+		label, _ := inventoryState(status)
+		if status == "activation_required" && count > 1 {
+			label = "Need activation"
+		}
+		label = strings.ToLower(label)
+		if count == total {
+			if status == "ready" && total > 1 {
+				label = "all ready"
+			}
+			return fmt.Sprintf("%s (%s).", summary, label)
+		}
+		states = append(states, fmt.Sprintf("%d %s", count, label))
+		delete(counts, status)
+	}
+	return fmt.Sprintf("%s (%s).", summary, strings.Join(states, ", "))
+}
+
+func proxyDNSIssue(issue string) string {
+	switch issue {
+	case "hosts_mapping_missing":
+		return "Hosts mapping missing"
+	case "hosts_recovery_required":
+		return "Hosts recovery pending"
+	case "hosts_conflict":
+		return "Conflicting hosts entries"
+	case "hosts_unavailable":
+		return "Hosts file unavailable"
+	case "hosts_ownership_unknown":
+		return "Hosts ownership unknown"
+	case "dns_address_required":
+		return "Loopback DNS address required"
+	default:
+		return "DNS issue (" + issue + ")"
+	}
+}
 
 func hostsWriteMessage(effect any, replayed bool) string {
 	if replayed {

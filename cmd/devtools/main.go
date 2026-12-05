@@ -229,6 +229,11 @@ func main() {
 	}()
 	releaseVersion, releaseCommit := buildVersion()
 	code := cli.New(releaseVersion, releaseCommit).RunNative(ctx, os.Args[1:], cli.IO{In: os.Stdin, Out: os.Stdout, Err: os.Stderr})
+	if len(os.Args) > 1 && os.Args[1] == "__complete" {
+		// The shell is waiting for this one-shot process to exit.
+		// The completion handler has canceled its bounded observations.
+		os.Exit(code)
+	}
 	signal.Stop(signals)
 	cancel(nil)
 	os.Exit(code)

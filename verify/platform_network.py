@@ -15,6 +15,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import termios
 import time
 import uuid
 
@@ -26,8 +27,13 @@ def confirm_foreground_hosts_recovery(binary, project, env, change, approve, sta
     arguments = ["run", "web"] if start_server else ["proxy", "hosts", "recover"]
     pid, master = pty.fork()
     if pid == 0:
+        # Establish the keyboard interrupt a user terminal supplies.
+        attrs = termios.tcgetattr(0)
+        attrs[3] |= termios.ISIG
+        attrs[6][termios.VINTR] = b"\x03"
+        termios.tcsetattr(0, termios.TCSANOW, attrs)
         os.chdir(project)
-        child_env = dict(env, TERM="dumb")
+        child_env = dict(env, TERM="dumb", DEVTOOLS_FIXTURE_NETWORK_TERMINAL="1")
         for name in ("AI_AGENT", "CODEX_THREAD_ID", "CODEX_CI", "CLAUDECODE", "CLAUDE_CODE",
                      "CURSOR_AGENT", "GEMINI_CLI", "OPENCODE", "OPENCODE_CLIENT"):
             child_env.pop(name, None)
@@ -37,20 +43,25 @@ def confirm_foreground_hosts_recovery(binary, project, env, change, approve, sta
 
     transcript = bytearray()
     status = None
+    interrupt_state = None
+
+    def read_output(timeout):
+        if not select.select([master], [], [], timeout)[0]:
+            return True
+        try:
+            chunk = os.read(master, 4096)
+        except OSError as error:
+            if error.errno != errno.EIO:
+                raise
+            return False
+        transcript.extend(chunk)
+        return bool(chunk)
 
     def read_until(token):
         deadline = time.monotonic() + 25
         while token not in transcript:
             remaining = deadline - time.monotonic()
-            assert remaining > 0 and select.select([master], [], [], remaining)[0], (token, transcript)
-            try:
-                chunk = os.read(master, 4096)
-            except OSError as error:
-                if error.errno != errno.EIO:
-                    raise
-                chunk = b""
-            assert chunk, (token, transcript)
-            transcript.extend(chunk)
+            assert remaining > 0 and read_output(remaining), (token, transcript)
 
     try:
         if agent:
@@ -71,6 +82,8 @@ def confirm_foreground_hosts_recovery(binary, project, env, change, approve, sta
         elif approve and start_server:
             read_until(b"PLATFORM_NETWORK_SERVER_READY")
             assert transcript.count(b"[y/N]") == 1 and b"Updating the OS hosts file" in transcript, transcript
+            attrs = termios.tcgetattr(master)
+            interrupt_state = (os.tcgetpgrp(master), bool(attrs[3] & termios.ISIG), attrs[6][termios.VINTR])
             os.write(master, b"\x03")
             expected_exit = 130
         elif approve:
@@ -81,13 +94,17 @@ def confirm_foreground_hosts_recovery(binary, project, env, change, approve, sta
             read_until(b"Hosts recovery declined")
             expected_exit = 130
         deadline = time.monotonic() + 10
+        reading = True
         while time.monotonic() < deadline:
             finished, result = os.waitpid(pid, os.WNOHANG)
             if finished:
                 status = os.waitstatus_to_exitcode(result)
                 break
-            time.sleep(.02)
-        assert status == expected_exit, (status, transcript)
+            if reading:
+                reading = read_output(.02)
+            else:
+                time.sleep(.02)
+        assert status == expected_exit, (status, interrupt_state, transcript)
     finally:
         if status is None:
             try:
@@ -98,8 +115,13 @@ def confirm_foreground_hosts_recovery(binary, project, env, change, approve, sta
                 pass
             try:
                 os.killpg(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            except (PermissionError, ProcessLookupError):
+                # The PTY parent can still reap or kill the exact CLI child.
+                # A failed group signal should preserve the original failure.
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
             os.waitpid(pid, 0)
         os.close(master)
 
@@ -152,12 +174,15 @@ def main():
         original_hosts=Path("/etc/hosts").read_bytes()
         hostname="network-"+uuid.uuid4().hex[:12]+".test"
         with socket.socket() as s:s.bind(("127.0.0.1",0));backend=s.getsockname()[1]
-        (project/"server.py").write_text('''import http.server,os,socketserver
+        (project/"server.py").write_text('''import http.server,os,signal,socketserver
 class Backend(http.server.HTTPServer):
  def server_bind(self):
   socketserver.TCPServer.server_bind(self)
   self.server_name,self.server_port=self.server_address[:2]
 with Backend(('127.0.0.1',int(os.environ['PORT'])),http.server.SimpleHTTPRequestHandler) as server:
+ if os.environ.get('DEVTOOLS_FIXTURE_NETWORK_TERMINAL')=='1':
+  foreground=os.tcgetpgrp(0) if os.isatty(0) else None
+  print(f'Network server terminal: pid={os.getpid()} pgid={os.getpgrp()} foreground={foreground} sigint={signal.getsignal(signal.SIGINT)!r}',flush=True)
  print('PLATFORM_NETWORK_SERVER_READY',flush=True)
  server.serve_forever()
 ''')

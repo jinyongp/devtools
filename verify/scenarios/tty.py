@@ -170,7 +170,8 @@ try:
                 break
             raise
     pending.clear()
-    send("PS1='__DT_TTY_PROMPT__> '\n")
+    # The fixture uses $! to wait for background jobs, including on Bash 3.
+    send("set +H; PS1='__DT_TTY_PROMPT__> '\n")
     read_until(prompt)
     shell_pgrp = os.tcgetpgrp(master)
     assert shell_pgrp > 0

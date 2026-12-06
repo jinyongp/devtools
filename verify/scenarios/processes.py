@@ -615,11 +615,6 @@ with socket.socket() as listener:
 ''')
     probe_release = root / 'lost-probe.release'
     probe_file = probe_release.with_suffix('.probe')
-    if sys.platform == 'darwin':
-        repository = Path(__file__).resolve().parents[2]
-        diagnostic = root / 'recovery-diagnostic'
-        subprocess.run(['go', 'test', '-c', '-o', diagnostic, './internal/services'],
-                       cwd=repository, env=env, capture_output=True, text=True, timeout=60, check=True)
     with socket.socket() as reservation:
         reservation.bind(('127.0.0.1', 0))
         probe_port = reservation.getsockname()[1]
@@ -666,12 +661,6 @@ with socket.socket() as listener:
         try:
             result = mutate('stop', execution_id)
         except AssertionError as error:
-            if sys.platform == 'darwin':
-                details = subprocess.run([diagnostic, '-test.run', '^TestDiagnoseInstalledRecovery$', '-test.v'],
-                                         cwd=root, env=dict(env, DEVTOOLS_TEST_RECOVERY_EXECUTION=execution_id,
-                                                            DEVTOOLS_TEST_RECOVERY_DATA=str(data_root)),
-                                         capture_output=True, text=True, timeout=8)
-                print(details.stdout, details.stderr, flush=True)
             raise AssertionError(('published process groups', images, 'remaining records', recovery_images(),
                                   'execution control', lost['control'], 'cleanup', lost['cleanup'])) from error
         assert result['item']['cleanup']['state'] == 'complete' and result['item']['exit_code'] is None, result

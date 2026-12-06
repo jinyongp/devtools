@@ -3,7 +3,6 @@ package process
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"time"
 )
@@ -50,7 +49,9 @@ func (scope RecoveryScope) includes(member recoveryMember) bool {
 }
 
 func (member recoveryMember) sameProcess(other recoveryMember) bool {
-	return member.PID == other.PID && member.Identity == other.Identity && member.Version == other.Version
+	// Darwin preserves the process identity across exec while changing the
+	// audit token's PID version. Signals use the version from the live sample.
+	return member.PID == other.PID && member.Identity == other.Identity
 }
 
 // CaptureRecoveryScope records the direct child's identity while the launching
@@ -131,7 +132,7 @@ func allowedRecoveryMember(member recoveryMember, group int) bool {
 
 func (scope RecoveryScope) Recheck(ctx context.Context) (RecoveryScope, error) {
 	if scope.Session <= 0 || scope.ExclusiveSession && scope.Session == 1 || scope.Boot == "" || scope.Group <= 1 && !(scope.Group == 0 && scope.ExclusiveSession) {
-		return RecoveryScope{}, fmt.Errorf("invalid group record: %w", ErrRecoveryUnverified)
+		return RecoveryScope{}, ErrRecoveryUnverified
 	}
 	boot, err := recoveryBoot()
 	if err != nil {
@@ -147,28 +148,25 @@ func (scope RecoveryScope) Recheck(ctx context.Context) (RecoveryScope, error) {
 		return RecoveryScope{}, err
 	}
 	if namespace != scope.Namespace {
-		return RecoveryScope{}, fmt.Errorf("PID namespace changed: %w", ErrRecoveryUnverified)
+		return RecoveryScope{}, ErrRecoveryUnverified
 	}
 	queryGroup := scope.Group
 	if scope.ExclusiveSession {
 		queryGroup = 0
 	}
 	members, err := recoveryMembers(ctx, scope.Session, queryGroup)
-	if err != nil {
-		return current, fmt.Errorf("inspect session %d group %d: %w", scope.Session, queryGroup, err)
-	}
-	if len(members) == 0 {
-		return current, nil
+	if err != nil || len(members) == 0 {
+		return current, err
 	}
 	witness := false
 	for _, member := range members {
 		if !allowedRecoveryMember(member, scope.Group) || scope.ExclusiveSession && member.PID == scope.Session {
-			return RecoveryScope{}, fmt.Errorf("unexpected group or owner for PID %d: %w", member.PID, ErrRecoveryUnverified)
+			return RecoveryScope{}, ErrRecoveryUnverified
 		}
 		witness = witness || scope.includes(member)
 	}
 	if !witness {
-		return RecoveryScope{}, fmt.Errorf("no saved process remains in the group: %w", ErrRecoveryUnverified)
+		return RecoveryScope{}, ErrRecoveryUnverified
 	}
 	current.Members = members
 	return current, nil

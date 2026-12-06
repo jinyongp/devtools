@@ -567,7 +567,8 @@ if sys.platform in ("linux", "darwin"):
                 assert api('process', 'status', lost_id)['item']['state'] == 'interrupted'
                 with socket.create_connection(('127.0.0.1', tree_port), timeout=1):
                     pass
-                assert foreign.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN) == 1
+                with socket.create_connection(('127.0.0.1', foreign_port), timeout=1):
+                    pass
         finally:
             (root / 'devtools.toml').write_text(config)
 

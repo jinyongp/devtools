@@ -26,7 +26,7 @@ func TestCanceledBeforeSupervisorStartIsAReplayableTerminalResult(t *testing.T) 
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, condition := store.finishUnspawned(ctx, lease, r, "launch_canceled"); condition != nil {
+	if _, condition := store.finishUnspawned(ctx, lease, r, "canceled_before_supervisor_start"); condition != nil {
 		t.Fatal(condition)
 	}
 	retry, condition := store.start(t.Context(), Request{Action: "start", RequestID: r.ID}, "")
@@ -36,6 +36,13 @@ func TestCanceledBeforeSupervisorStartIsAReplayableTerminalResult(t *testing.T) 
 	}
 	if canceled := launchResultFailure("start", retry); canceled == nil || canceled.Code != "canceled" || canceled.ExitCode != 130 {
 		t.Fatalf("retry did not replay the cancellation: %v", canceled)
+	}
+	// An existing launcher can report cancellation after admitting input.
+	// Replaying that durable result still uses the established failure code.
+	retry.Item.Reason = "launch_canceled"
+	retry.Item.LaunchPhase = "admitted"
+	if failed := launchResultFailure("restart", retry); failed == nil || failed.Code != "execution_failed" || failed.ExitCode != 126 {
+		t.Fatalf("launcher failure changed on replay: %v", failed)
 	}
 }
 

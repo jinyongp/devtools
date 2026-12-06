@@ -1012,9 +1012,9 @@ func launchResultFailure(action string, result Result) *protocol.Error {
 	code := ""
 	if r.Reason == "launch_outcome_unknown" || r.State == "unknown" || r.State == "interrupted" {
 		code = "launch_outcome_unknown"
-	} else if r.Reason == "launch_canceled" && r.EndedAt != nil {
+	} else if r.Reason == "canceled_before_supervisor_start" && r.EndedAt != nil {
 		code = "canceled"
-	} else if r.Reason == "launch_deadline_exceeded" && r.EndedAt != nil {
+	} else if r.Reason == "deadline_exceeded_before_supervisor_start" && r.EndedAt != nil {
 		code = "deadline_exceeded"
 	} else if r.State == "failed" && r.EndedAt != nil {
 		code = "execution_failed"
@@ -1233,7 +1233,7 @@ func (s Store) start(ctx context.Context, q Request, previous string) (result Re
 		channel, err = newLauncherInputChannel(ctx, cmd)
 		if err != nil {
 			if condition := protocol.ContextError(ctx.Err()); condition != nil {
-				return s.finishUnspawned(ctx, lease, r, "launch_"+condition.Code)
+				return s.finishUnspawned(ctx, lease, r, condition.Code+"_before_supervisor_start")
 			}
 			lease.unlockClose()
 			return out, storageErrorAt("create_launcher_channel", err)
@@ -1247,7 +1247,7 @@ func (s Store) start(ctx context.Context, q Request, previous string) (result Re
 	cmd.Dir = p.Root
 
 	if condition := protocol.ContextError(ctx.Err()); condition != nil {
-		return s.finishUnspawned(ctx, lease, r, "launch_"+condition.Code)
+		return s.finishUnspawned(ctx, lease, r, condition.Code+"_before_supervisor_start")
 	}
 	if err = startSupervisor(cmd, lease.file); err != nil {
 		return s.finishUnspawned(ctx, lease, r, "supervisor_start_failed")

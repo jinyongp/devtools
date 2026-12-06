@@ -104,6 +104,23 @@ func TestAggregateDiagnosticKeepsSubsystemRecovery(t *testing.T) {
 	}
 }
 
+func TestDiagnosticActionsFollowTheIssuesAndKeepOneCopy(t *testing.T) {
+	remedy := map[string]any{"argv": []string{"devtools", "vault", "status"}, "state": "ready", "message": "Inspect vault protection.", "required_inputs": []string{}, "effect": "read"}
+	data := map[string]any{
+		"ready": false, "vault": map[string]any{"status": "unknown"}, "platform": map[string]any{"os": "linux"},
+		"issues": []any{map[string]any{
+			"section": "vault", "message": "Protection could not be verified.", "details": map[string]any{"remedies": []any{remedy}},
+		}},
+		"next_actions": []any{remedy},
+	}
+	output, err := cliui.Render(publicDocument(t, "diagnostics", data), cliui.Options{CommandShells: []cliui.Shell{cliui.POSIX}})
+	shown := string(output)
+	issue, summary, next := strings.Index(shown, "Protection could not be verified."), strings.Index(shown, "Subsystem"), strings.Index(shown, "Next:")
+	if err != nil || issue < 0 || summary <= issue || next <= summary || strings.Count(shown, "Next:") != 1 || strings.Count(shown, "  devtools vault status\n") != 1 {
+		t.Fatal(shown, err)
+	}
+}
+
 func TestConfigDiagnosticKeepsActionableSourceLocation(t *testing.T) {
 	// Older causes without a message still identify the input to correct.
 	const public = `{"schema_version":1,"ok":false,"error":{"code":"invalid_config","message":"Project configuration is invalid.","details":{"reason":"unknown_field","target":{"config_path":"/demo/devtools.toml"},"effects":"none","retry":"after_input_change","causes":[{"code":"invalid_config","reason":"unknown_field","sources":[{"kind":"config","path":["commands","test","typo"],"line":5,"column":3}]}]}}}`

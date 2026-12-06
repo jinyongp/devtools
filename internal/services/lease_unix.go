@@ -69,6 +69,13 @@ func (s Store) prepareLaunchUnlocked(record Record, snapshots ...*network.Execut
 	if err := writePrivate(filepath.Join(staging, "record.json"), record); err != nil {
 		return nil, storageError()
 	}
+	if record.StartedAt == nil && recoverableExecution(record) {
+		// Publish the empty scope with the launch record. The native runner
+		// replaces it with an unverified intent before starting the app.
+		if err := tasks.WritePrivate(filepath.Join(staging, applicationRecovery), recoveryRecord{Execution: record.ID, Complete: true}); err != nil {
+			return nil, storageErrorAt("stage_execution_ownership", err)
+		}
+	}
 	if record.ProxyMode {
 		if len(snapshots) == 0 || snapshots[0] == nil || snapshots[0].ID != record.NetworkSnapshotID {
 			return nil, failure("network_snapshot_required")

@@ -28,8 +28,8 @@ type Omission struct{ Path, Rule string }
 type ViewColumn struct{ Path, Label, Display string }
 
 var readViews = map[string]Definition{
-	"process request show": {Family: "detail", Title: "Saved process request", Required: []Requirement{{"item", "object"}}},
-	"project request show": {Family: "detail", Title: "Saved project request", Required: []Requirement{{"item", "object"}}},
+	"process request show": {Family: "detail", Title: "Saved process request", Required: []Requirement{{"item", "object"}, {"item.state", "string"}, {"item.request_id", "string"}}},
+	"project request show": {Family: "detail", Title: "Saved project request", Required: []Requirement{{"item", "object"}, {"item.state", "string"}, {"item.request_id", "string"}}},
 	"version":              {Family: "detail", Title: "Version", Required: []Requirement{{"version", "string"}, {"commit", "string"}, {"protocol_version", "number"}}},
 	"command list": {
 		Family: "list", Title: "Commands",
@@ -44,7 +44,8 @@ var readViews = map[string]Definition{
 		Optional:     []string{"values", "item.selection", "item.serve", "item.bind", "item.requirements", "item.ready", "item.output", "item.values_update"},
 		KnownOmitted: []Omission{{"item.serve", "empty-array"}, {"item.bind", "empty-object"}, {"item.ready", "null"}, {"item.requirements", "empty-requirements"}, {"item.values_update", "notify"}, {"item.output", "default-output"}},
 	},
-	"command explain":         {Family: "detail", Title: "Command execution", Required: []Requirement{{"", "object"}}},
+	"command explain": {Family: "detail", Title: "Command execution", Required: []Requirement{{"", "object"}},
+		KnownOmitted: []Omission{{"item.requirements", "empty-requirements"}, {"item.output", "default-output"}, {"item.values_update", "notify"}}},
 	"command env":             {Family: "detail", Title: "Command bindings", Required: []Requirement{{"env", "object"}, {"env_keys", "strings"}, {"pending", "array"}}},
 	"config inspect":          {Family: "detail", Title: "Configuration", Required: []Requirement{{"", "object"}}},
 	"project inspect":         {Family: "detail", Title: "Project", Required: []Requirement{{"item", "object"}, {"paths", "object"}}},
@@ -55,7 +56,7 @@ var readViews = map[string]Definition{
 	"variable get":            {Family: "value", Title: "Variable", Required: []Requirement{{"profile", "string"}, {"value", "string"}, {"metadata", "object"}, {"integrity_verified", "boolean"}}},
 	"env list":                {Family: "list", Title: "Environments", Required: []Requirement{{"profile", "string"}, {"items", "strings"}}, Columns: []ViewColumn{{"", "Environment", ""}}},
 	"bundle list":             {Family: "list", Title: "Bundles", Required: []Requirement{{"profile", "string"}, {"revision", "string"}, {"items", "array"}, {"items.*.name", "string"}, {"items.*.bundle_id", "string"}}, Columns: []ViewColumn{{"name", "Bundle", ""}, {"bundle_id", "Bundle ID", ""}}},
-	"values inspect":          {Family: "detail", Title: "Value inputs", Required: []Requirement{{"profile", "string"}, {"env", "string"}, {"selection", "string"}, {"values", "object"}}},
+	"values inspect":          {Family: "detail", Title: "Value inputs", Required: []Requirement{{"profile", "string"}, {"env", "string"}, {"selection", "string"}, {"values", "object"}, {"values.state", "string"}}},
 	"values revision":         {Family: "detail", Title: "Value revision", Required: []Requirement{{"profile", "string"}, {"env", "string"}, {"revision", "string"}, {"integrity_verified", "boolean"}}},
 	"values uses":             {Family: "list", Title: "Value uses", Required: []Requirement{{"profile", "string"}, {"items", "array"}, {"items.*.kind", "string"}, {"items.*.command", "string"}, {"items.*.env", "string"}}, Columns: []ViewColumn{{"command", "Command", ""}, {"kind", "Kind", ""}, {"env", "Environment", ""}}},
 	"values request show":     {Family: "detail", Title: "Saved value request", Required: []Requirement{{"profile", "string"}, {"item", "object"}}},
@@ -65,7 +66,7 @@ var readViews = map[string]Definition{
 	"vault status":            {Family: "detail", Title: "Vault", Required: []Requirement{{"item", "object"}}},
 	"profile list":            {Family: "list", Title: "Profiles", Required: []Requirement{{"items", "array"}, {"items.*.profile", "string"}, {"items.*.values", "boolean"}, {"items.*.tasks", "boolean"}}, Columns: []ViewColumn{{"profile", "Profile", ""}, {"values", "Values", "onoff"}, {"tasks", "Tasks", "onoff"}}},
 	"profile inspect":         {Family: "detail", Title: "Profile", Required: []Requirement{{"item", "object"}}},
-	"profile rename":          {Title: "Profile name", Required: []Requirement{{"profile", "string"}, {"previous_profile", "string"}, {"changed", "boolean"}}},
+	"profile rename":          {Family: "mutation", Title: "Profile name", Required: []Requirement{{"profile", "string"}, {"previous_profile", "string"}, {"changed", "boolean"}}},
 	"instance list":           {Family: "list", Title: "Instances", Required: []Requirement{{"items", "array"}, {"items.*.instance_id", "string"}, {"items.*.profile", "string"}, {"items.*.directory", "string"}, {"items.*.location_status", "string"}}, Columns: []ViewColumn{{"profile", "Profile", ""}, {"location_status", "Location", ""}, {"directory", "Directory", ""}, {"instance_id", "Instance ID", ""}}},
 	"instance show":           {Family: "detail", Title: "Instance", Required: []Requirement{{"item", "object"}}},
 	"port list":               {Family: "list", Title: "Port assignments", Required: []Requirement{{"items", "array"}, {"items.*.name", "string"}, {"items.*.port", "number"}, {"items.*.profile", "string"}, {"items.*.instance_id", "string"}}, Columns: []ViewColumn{{"name", "Name", ""}, {"port", "Port", ""}}},
@@ -82,7 +83,7 @@ var readViews = map[string]Definition{
 	"backup status":           {Family: "detail", Title: "Backup status", Required: []Requirement{{"item", "object"}}},
 	"backup inspect":          {Family: "detail", Title: "Backup", Required: []Requirement{{"item", "object"}}},
 	"process list":            {Family: "list", Title: "Processes", Required: []Requirement{{"items", "array"}, {"items.*.command", "string"}, {"items.*.state", "string"}, {"items.*.id", "string"}}, Columns: []ViewColumn{{"command", "Command", ""}, {"state", "State", ""}, {"id", "Execution ID", ""}}},
-	"process status":          {Family: "detail", Title: "Process", Required: []Requirement{{"item", "object"}, {"values", "object"}}},
+	"process status":          {Family: "detail", Title: "Process", Required: []Requirement{{"item", "object"}, {"item.command", "string"}, {"item.state", "string"}, {"item.id", "string"}, {"values", "object"}}},
 	"process logs":            {Family: "log", Title: "Process logs", Required: []Requirement{{"id", "string"}, {"content", "string"}}},
 	"cleanup archives":        {Family: "list", Title: "Cleanup archives", Required: []Requirement{{"items", "array"}}, Columns: []ViewColumn{{"id", "Archive ID", ""}, {"kind", "Kind", ""}, {"source", "Target", ""}, {"archive_state", "State", "archive_state"}, {"expires", "Expires", ""}}},
 	"task list":               taskInventory("Tasks", ViewColumn{"title", "Title", ""}, ViewColumn{"state", "Lifecycle", ""}, ViewColumn{"completion_status", "Completion", ""}, ViewColumn{"execution_status", "Execution", ""}, ViewColumn{"id", "ID", ""}),
@@ -172,6 +173,9 @@ func buildView(definition Definition, value any, context DisplayContext) (cliui.
 	if !ok {
 		return cliui.Document{}, false
 	}
+	if definition.Family == "maintenance" {
+		return maintenanceView(definition, data), true
+	}
 	for _, key := range []string{"changed", "replayed", "dry_run"} {
 		if value, exists := data[key]; exists {
 			if _, valid := value.(bool); !valid {
@@ -223,6 +227,8 @@ func buildView(definition Definition, value any, context DisplayContext) (cliui.
 		consumed["integrity_verified"] = true
 		if verified {
 			integrity = append(integrity, cliui.Fields(cliui.Field{Label: cliui.Literal("Integrity"), Value: cliui.Literal("Verified")}))
+		} else if definition.Family == "value" {
+			integrity = append(integrity, cliui.Paragraph(cliui.Literal("Value integrity was not checked.")))
 		} else {
 			integrity = append(integrity, cliui.Paragraph(cliui.Literal("Metadata only; value integrity was not checked.")))
 		}
@@ -242,11 +248,12 @@ func buildView(definition Definition, value any, context DisplayContext) (cliui.
 		blocks = append(blocks, integrity...)
 		integrity = nil
 		consumed[key] = true
-		text := data[key].(string)
-		if text == "" {
-			text = `""`
+		content := data[key].(string)
+		if definition.Family == "log" && content == "" {
+			blocks = append(blocks, cliui.Paragraph(cliui.Literal("No captured output.")))
+		} else {
+			blocks = append(blocks, cliui.Section(cliui.Literal(title(key)), cliui.Paragraph(display(content))))
 		}
-		blocks = append(blocks, cliui.Section(cliui.Literal(title(key)), cliui.Paragraph(cliui.Literal(text))))
 	}
 	blocks = append(blocks, integrity...)
 	blocks = append(blocks, remaining(data, consumed, "", definition)...)
@@ -323,7 +330,7 @@ func omit(path string, value any, definition Definition) bool {
 			return value == "notify"
 		case "default-output":
 			v, ok := value.(map[string]any)
-			return ok && len(v) == 1 && v["mode"] == "auto"
+			return ok && v["mode"] == "auto" && (len(v) == 1 || len(v) == 3 && v["stdout"] == "" && v["stderr"] == "")
 		case "empty-requirements":
 			v, ok := value.(map[string]any)
 			if !ok || len(v) != 3 {
@@ -487,24 +494,8 @@ func commandInspectView(definition Definition, data map[string]any) (cliui.Docum
 			// Static configuration does not prove delivery to an execution.
 			// Internal revisions/empty identities add no configuration detail.
 			consumed["values"] = true
-		} else if observation["state"] == "verification_pending" || observation["state"] == "failed" {
-			reason, _ := observation["reason"].(string)
-			message := map[string]string{
-				"vault_locked": "The vault is locked.", "lock_pending": "The vault lock is still pending.",
-				"key_missing": "The local protection key is missing.", "key_backend_unavailable": "The key backend is unavailable.",
-				"key_access_denied": "Access to the protection key was denied.", "key_interaction_required": "The key backend needs user interaction.",
-				"key_backend_locked": "The key backend is locked.", "key_session_protocol_mismatch": "The key session needs a compatible version.",
-				"vault_recovery_required": "The vault needs recovery.",
-			}[reason]
-			if message == "" {
-				message = strings.ReplaceAll(reason, "_", " ")
-			}
-			prefix, role := "Value inspection failed. ", cliui.Failure
-			if observation["state"] == "verification_pending" {
-				prefix, role = "Value verification pending. ", cliui.Warning
-			}
-			blocks = append(blocks, cliui.Paragraph(cliui.Text{Spans: []cliui.Span{{Text: prefix, Role: role}, {Text: message}}, Flow: cliui.Prose}))
-			blocks = append(blocks, observationDiagnosticBlocks(observation["diagnostic"])...)
+		} else if problem := valueObservationProblem(observation); len(problem) != 0 {
+			blocks = append(blocks, problem...)
 			consumed["values"] = true
 		}
 	}

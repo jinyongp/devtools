@@ -13,6 +13,9 @@ import (
 // parser offsets, machine retry codes and the complete diagnostic record.
 func conciseError(e map[string]any, inputs []InputHint) cliui.Document {
 	details, _ := e["details"].(map[string]any)
+	if document, handled := processCleanupErrorView(e, details); handled {
+		return document
+	}
 	if document, handled := causalErrorView(e); handled {
 		return document
 	}
@@ -138,24 +141,23 @@ func conciseError(e map[string]any, inputs []InputHint) cliui.Document {
 			}
 		}
 	}
+	result := diagnosticOutput{blocks: blocks}
+	if !correction {
+		result.addActions(details["remedies"])
+	}
 	for _, key := range []string{"checks", "causes", "warnings", "issues", "items"} {
 		if rows, ok := details[key].([]any); ok && len(rows) > 0 {
-			blocks = append(blocks, conciseDiagnostics(rows, false)...)
+			result.add(rows, false)
 		}
 	}
 	if report, ok := details["report"].(map[string]any); ok {
 		for _, key := range []string{"checks", "issues", "commands"} {
 			if rows, ok := report[key].([]any); ok {
-				blocks = append(blocks, conciseDiagnostics(rows, false)...)
+				result.add(rows, false)
 			}
 		}
 	}
-	if !correction {
-		if actions, valid := actionBlocks(details["remedies"]); valid {
-			blocks = append(blocks, actions...)
-		}
-	}
-	return cliui.NewDocument(blocks...)
+	return cliui.NewDocument(result.finish()...)
 }
 
 func mentionsTarget(message, name string) bool {
@@ -236,15 +238,37 @@ func launchRecoveryNotes(e, details, facts map[string]any) []cliui.Block {
 	return out
 }
 
-// Diagnostic records are sentences and actionable checks, not recursive dumps.
-// Unknown fields remain available through the unchanged public JSON response.
+type diagnosticOutput struct {
+	blocks  []cliui.Block
+	actions []any
+}
+
+func (d *diagnosticOutput) addActions(value any) {
+	if actions, ok := value.([]any); ok {
+		d.actions = append(d.actions, actions...)
+	}
+}
+
+func (d diagnosticOutput) finish() []cliui.Block {
+	if next, ok := actionBlocks(d.actions); ok {
+		return append(d.blocks, next...)
+	}
+	return d.blocks
+}
+
 func conciseDiagnostics(rows []any, showPassed bool) []cliui.Block {
-	var result []cliui.Block
+	var result diagnosticOutput
+	result.add(rows, showPassed)
+	return result.finish()
+}
+
+// Diagnostic records contribute their explanation before any recovery actions.
+func (d *diagnosticOutput) add(rows []any, showPassed bool) {
 	for _, value := range rows {
 		row, ok := value.(map[string]any)
 		if !ok {
 			if message, ok := value.(string); ok && message != "" {
-				result = append(result, cliui.Paragraph(cliui.Words(message)))
+				d.blocks = append(d.blocks, cliui.Paragraph(cliui.Words(message)))
 			}
 			continue
 		}
@@ -289,38 +313,33 @@ func conciseDiagnostics(rows []any, showPassed bool) []cliui.Block {
 				text.Spans = append(text.Spans, cliui.Span{Text: label + "  ", Role: role})
 			}
 			text.Spans = append(text.Spans, cliui.Span{Text: message})
-			result = append(result, cliui.Paragraph(text))
+			d.blocks = append(d.blocks, cliui.Paragraph(text))
 		}
-		result = append(result, diagnosticLocations(row)...)
-		result = append(result, observationDiagnosticBlocks(row["diagnostic"])...)
+		d.blocks = append(d.blocks, diagnosticLocations(row)...)
+		d.blocks = append(d.blocks, observationDiagnosticBlocks(row["diagnostic"])...)
 		facts, _ := row["facts"].(map[string]any)
-		result = append(result, diagnosticFacts(facts)...)
+		d.blocks = append(d.blocks, diagnosticFacts(facts)...)
 		for _, key := range []string{"checks", "causes", "issues", "warnings"} {
 			if nested, ok := row[key].([]any); ok {
-				result = append(result, conciseDiagnostics(nested, showPassed)...)
+				d.add(nested, showPassed)
 			}
 		}
 		// Aggregate diagnostics wrap public error details in each subsystem issue.
 		// Keep their recovery guidance without exposing the wrapper's metadata.
 		if details, ok := row["details"].(map[string]any); ok {
 			facts, _ := details["facts"].(map[string]any)
-			result = append(result, diagnosticLocations(details)...)
-			result = append(result, diagnosticFacts(facts)...)
-			result = append(result, recoveryNotes(details)...)
+			d.blocks = append(d.blocks, diagnosticLocations(details)...)
+			d.blocks = append(d.blocks, diagnosticFacts(facts)...)
+			d.blocks = append(d.blocks, recoveryNotes(details)...)
 			for _, key := range []string{"checks", "causes", "issues", "warnings"} {
 				if nested, ok := details[key].([]any); ok {
-					result = append(result, conciseDiagnostics(nested, showPassed)...)
+					d.add(nested, showPassed)
 				}
 			}
-			if actions, valid := actionBlocks(details["remedies"]); valid {
-				result = append(result, actions...)
-			}
+			d.addActions(details["remedies"])
 		}
-		if actions, valid := actionBlocks(row["remedies"]); valid {
-			result = append(result, actions...)
-		}
+		d.addActions(row["remedies"])
 	}
-	return result
 }
 
 func diagnosticLocations(record map[string]any) []cliui.Block {

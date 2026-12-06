@@ -47,10 +47,10 @@ dvt run --replace dev:web
 실행 하나를 Devtools가 제어할 수 있으면, 이번 호출의 설정과 값을 준비한 뒤 이전 실행을 정리한다.
 새 실행은 현재 터미널에 연결되며 실행 기록의 `previous_id`로 이전 실행을 확인할 수 있다.
 활성 후보가 하나면 제어기가 끊긴 과거 기록이 남아 있어도 그 후보의 제어권과 서비스 점유를
-확인해 교체한다. `project status`에는 끊긴 실행의 정리 상태가 불명으로 남는다. 활성
-후보 없이 종료 시각이 없는 중단 기록만 있으면 정리 불명 상태를 안내한다. 교체할 실행이
-없으면 새 실행을 시작한다. 활성 후보가 여럿이거나 다른 실행이 서비스를 점유 중이면 충돌
-원인과 상태 조회 방법을 표시한다.
+확인해 교체한다. 활성 후보 없이 중단 기록이 하나면 해당 실행의 복구 가능성을 확인한다.
+macOS와 Linux에서 소유 그룹을 확인할 수 있으면 `--replace`가 그룹을 정리하고 같은 호출에서
+새 실행을 시작한다. 정리 여부가 불명확하거나 실행 후보가 여러 개면 실행 ID와 확인 방법을
+표시한다. 다른 실행이 필요한 서비스를 점유하고 있으면 교체 전에 충돌을 표시한다.
 
 환경, 값 번들, 프록시 설정과 자식 인자는 이번 `run` 호출을 따른다. 설정이나 hosts 준비 단계에서
 실패하면 이전 실행은 계속 동작한다. 이전 실행을 정리한 뒤 시작에 실패하면 그 상태와 새 실행을
@@ -90,8 +90,8 @@ global backend는 해당 global route의 `proxy env`로 포트를 확인한다.
 종료 요청 수락과 정리 완료는 구분한다. stop은 소유 프로세스·readiness probe 종료와
 서비스 claim 해제 뒤 terminal 기록 및 lease 해제를 확인한다. 아직 진행 중이면
 `process_pending`, 제어기 손실 등으로 정리를 확인할 수 없으면
-`process_cleanup_unknown`과 `effects: unknown`을 반환한다. 후자는 상태를 먼저 조회한다.
-과거 terminal 기록의 stop no-op은 소급 정리 검증을 뜻하지 않으며 `cleanup: unknown`을 보존한다.
+`process_cleanup_unknown`과 `effects: unknown`을 반환한다. 후자는 상태와 포트 점유를 먼저 조회한다.
+복구에 필요한 증거가 부족하면 과거 terminal 기록의 stop도 `cleanup: unknown`을 보존한다.
 저장된 요청의 replay는 원래 결과다. 현재 상태는 execution ID로 따로 조회한다.
 
 Unix에서는 그룹 리더를 정리 완료까지 reap하지 않아 PID/그룹 식별자의 재사용을 막는다.
@@ -105,7 +105,15 @@ native spawn 뒤 시작 관측 콜백이 실패한 경로도 소유 범위를 �
 Unix 새 세션/다른 프로세스 그룹, Docker daemon이나 원격 서비스 등 외부 제어기는
 이 소유 범위 밖이다. Unix 제어기에 SIGKILL이 가면 자식이 남을 수 있어 정리를 `unknown`으로
 보고한다. Windows Job의 handle 종료 보장은 기존 native Job 경계를 따른다.
-원래 터미널에 접근할 수 있다고 가정하거나 저장 PID를 무조건 kill하지 않는다.
+
+macOS와 Linux의 새 실행은 앱 그룹과 readiness 검사 그룹의 OS 식별자를 로컬 실행 기록에
+보존한다. `run --replace`, `process stop ID`, `process restart ID`는 제어기가 유실됐을 때
+실행 잠금을 획득한 뒤 이 식별자를 검증한다. 관리형 서비스의 이전 기록은 해당 실행이 남긴
+서비스 claim과 전용 세션, 시작 시점의 그룹 리더를 대조해 복구할 수 있다. 신호는 검증한
+프로세스의 OS 식별자에 보내며 정리를 확인한 뒤 저장한다. 프로세스가 이미 사라진 범위는
+신호 없이 정리를 확인한다. 증거가 부족하면 정리를 `unknown`으로 유지한다. 복구를 동반한
+교체에서 외부 리스너가 필요한 포트를 점유하면 기존 실행을 정리하기 전에 중단한다.
+`control.stop`은 조회 당시 살아 있는 제어기를 통한 제어 가능 여부다.
 
 서비스를 선언한 foreground 명령은 시작 전에 등록과 제어 채널이 준비되어야 한다.
 포트 없는 일회성 이름 명령은 등록 단계의 읽기 전용/접근 거부에 한해 추적 없이 실행한다.
@@ -135,13 +143,16 @@ start는 `item`에 실행 ID, profile, instance ID, 디렉터리, 명령, env, �
 
 list는 `data.items`에 현재 서비스 요약을 반환한다. 실행별 이력은 `--view history`로 선택하고, status는 `data.item`에 단일 실행 정보를 반환한다. start·stop·restart는 `data.item`과 최상위 `data.changed`·`data.replayed`를 반환하며 false도 생략하지 않는다. check·wait의 readiness 보고서와 logs의 `data.content`는 별도 보고서로 유지한다. 공통 형식과 이전 버전의 경로 변경은 [CLI 출력 계약](cli-output.md)을 따른다.
 
+`process status`의 텍스트는 실행 상태, 가능한 제어, 소유 범위 정리, 마지막 readiness 결과부터
+보여준다. 값 입력의 전달 기록과 현재 선택을 자세히 보려면 `devtools --format json process status EXECUTION_ID`를 사용한다.
+
 같은 `profile + instance + 명령`이 실행 중이면 같은 실행을 반환한다. env, 값 주입 여부, 로그 설정이 다르면 `process_conflict`다. 실행 정보의 `inject`는 해당 실행을 시작할 때 적용한 값 주입 여부이며, 이전 버전에서 시작한 실행에는 없을 수 있다. 주입 여부를 확인할 수 없는 이전 실행은 env의 명시 선택 여부가 바뀌면 restart가 필요하다. restart는 이전 실행을 종료하고 최신 프로젝트 설정과 값을 적용한 새 실행 ID를 반환하며 `previous_id`로 이전 실행을 연결한다. env를 지정했던 실행은 그 선택을 유지하고, 명령의 기본 env를 따랐던 실행은 현재 기본값을 적용한다. 이전 실행 ID에 대한 stop은 새 실행에 영향을 주지 않는다.
 
 변경 요청 ID는 생략할 수 있고, 재시도에는 `--request-id ID`로 원래 ID를 지정한다. 같은 UUID와 입력은 기존 결과를 반환하며 다른 입력은 `request_conflict`다. 응답이 불확실하면 같은 요청을 재전송하고 실행 ID로 현재 상태를 확인한다. 작업 준비가 10초를 넘으면 `process_pending`과 함께 같은 요청으로 확인하도록 한다. 시작 기록은 남았지만 supervisor가 실제로 사라진 실행은 같은 start 요청의 재시도에서 `interrupted` / `supervisor_lost`로 종결된다. 이 경우 같은 요청 ID로 새 프로세스를 자동 재실행하지 않으며, 새 실행이 필요하면 새 request ID로 start 또는 restart를 실행한다.
 
 일반 종료는 `exited`, 명시적 종료는 `stopped`, 시작 준비 실패는 `failed`다. 종료 코드와 원인 코드를 메타데이터에 기록한다. 재부팅이나 supervisor 손실은 `interrupted`, 살아 있는 supervisor에 접근할 수 없는 상황은 `unknown`으로 조회한다. 다시 시작하려면 명시적으로 start 또는 restart를 실행한다.
 
-종료는 살아 있는 supervisor의 인증 채널을 통해 요청한다.
+supervisor가 살아 있으면 인증 채널을 통해 종료를 요청한다.
 Unix에서는 소유한 프로세스 그룹에 TERM을 보내고 3초의 유예 후 남은 자식을 정리한다.
 같은 그룹의 자식은 직접 자식이 먼저 종료돼도 정리하지만 새 OS 세션으로 빠져나간 명령에는
 별도 수명 관리가 필요하다. Windows에서는 생성 시점에 Job으로 묶은 소유 프로세스에

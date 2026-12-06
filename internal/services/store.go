@@ -60,6 +60,7 @@ func writePrivate(path string, v any) error {
 type Record struct {
 	controlObserved   bool
 	controlBuild      string
+	recovery          []recoveryTarget
 	Control           ControlStatus        `json:"control"`
 	Cleanup           CleanupStatus        `json:"cleanup"`
 	Mode              string               `json:"mode,omitempty"`
@@ -593,6 +594,17 @@ func (s Store) statusRecord(ctx context.Context, r Record) (result Record, condi
 		return r, err
 	}
 	if lost {
+		// Cleanup can be published after the original read and before the
+		// controller closes its endpoint and releases the lease.
+		current, err := s.readContext(ctx, r.ID)
+		if err != nil {
+			return r, err
+		}
+		r = current
+		s.finishInputPhase(&r)
+		if r.EndedAt != nil {
+			return s.withValueApply(r), nil
+		}
 		r.State = "interrupted"
 		r.Reason = "supervisor_lost"
 		return s.withValueApply(r), nil
@@ -1335,9 +1347,17 @@ func (s Store) stoppedResult(ctx context.Context, r Record, changed bool) (Resul
 func (s Store) stop(ctx context.Context, r Record) (Result, *protocol.Error) {
 	defer progress.Begin(ctx, "Stopping execution and verifying cleanup")()
 	if r.EndedAt != nil {
+		if unverifiedOwnedCleanup(r) {
+			if result, failure, handled := s.recoverLostExecution(ctx, r, nil); handled {
+				return result, failure
+			}
+		}
 		return s.stoppedResult(ctx, r, false)
 	}
 	if _, e := s.rpc(ctx, r.ID, "stop"); e != nil {
+		if result, failure, handled := s.recoverLostExecution(ctx, r, nil); handled {
+			return result, failure
+		}
 		current, changed, reconcileErr := s.terminalizeLost(ctx, r, false)
 		if reconcileErr != nil {
 			return Result{}, reconcileErr

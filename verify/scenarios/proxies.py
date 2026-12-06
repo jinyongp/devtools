@@ -226,7 +226,7 @@ assert "Host / Route ↑" in projects and "Host / Route ↑" in global_section, 
 assert projects.index("zeta.localhost") < projects.index("main.shop.localhost"), rendered
 assert "shared.localhost" not in projects and "shop.localhost" not in global_section, rendered
 assert "Directory" in projects and all(label not in global_section for label in ("Profile", "Directory", "—")), rendered
-shared_line = next(line for line in global_section.splitlines() if line.startswith("shared.localhost"))
+shared_line = next(line for line in global_section.splitlines() if line.lstrip().startswith("shared.localhost"))
 assert shared_line.endswith("Inactive"), rendered
 assert missing["directory"] in locations and missing["directory"] not in routes, rendered
 assert routes.count("3 routes (2 ready, 1 inactive).") == 1, rendered

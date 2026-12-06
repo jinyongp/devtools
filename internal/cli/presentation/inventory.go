@@ -12,6 +12,7 @@ import (
 type inventoryLayout struct {
 	columns  []ViewColumn
 	optional []int
+	adaptive bool
 }
 
 func inventoryLayoutFor(d Definition, view string) inventoryLayout {
@@ -98,6 +99,10 @@ func inventoryTable(layout inventoryLayout, items []any) cliui.Block {
 		if showCurrent {
 			rows[i].Details = processConflictDetails(item)
 		}
+	}
+	if layout.adaptive {
+		table, _ := cliui.Table(columns, rows)
+		return table
 	}
 	table, _ := cliui.CompactTable(columns, rows, layout.optional...)
 	return table
@@ -291,10 +296,14 @@ func inventoryCell(item any, column ViewColumn) cliui.Text {
 }
 
 func domainState(value any) cliui.Text {
+	label, role := domainStateLabel(value)
+	return cliui.Styled(label, role)
+}
+
+func domainStateLabel(value any) (string, cliui.Role) {
 	state := text(value)
 	if state == "preparing" || state == "auth_required" || state == "stopping" {
-		label, role := inventoryState(state)
-		return cliui.Styled(label, role)
+		return inventoryState(state)
 	}
 	protection := map[string]string{"uninitialized": "Uninitialized", "locked": "Locked", "unlocked": "Unlocked", "locking": "Locking", "locked_manual": "Manually locked", "recovery_required": "Recovery required", "released": "Released", "revoked": "Revoked", "taken_over": "Taken over", "interrupted": "Interrupted"}
 	if label, ok := protection[state]; ok {
@@ -305,15 +314,15 @@ func domainState(value any) cliui.Text {
 		if state == "recovery_required" {
 			role = cliui.Warning
 		}
-		return cliui.Styled(label, role)
+		return label, role
 	}
 	labels := map[string]string{"open": "Open", "done": "Done", "canceled": "Canceled", "active": "Active", "inactive": "Inactive", "draft": "Draft", "none": "None", "current": "Current", "stale": "Stale", "idle": "Idle", "blocked": "Blocked", "ready": "Ready", "running": "Running", "starting": "Starting", "stopped": "Stopped", "failed": "Failed", "unknown": "Unknown", "prepared": "Prepared", "approved": "Approved", "delivering": "Delivering", "delivered": "Delivered", "expired": "Expired", "not_started": "Not started", "unreported": "Unreported", "reported_started": "Reported started", "reported_finished": "Reported finished", "reported_failed": "Reported failed", "reported_unknown": "Reported unknown", "finished": "Finished", "completed": "Completed", "needs_work": "Needs work"}
 	label, ok := labels[state]
 	if !ok {
 		if value == nil {
-			return cliui.Styled("Unavailable", cliui.Warning)
+			return "Unavailable", cliui.Warning
 		}
-		return cliui.Styled("Unrecognized: "+state, cliui.Warning)
+		return "Unrecognized: " + state, cliui.Warning
 	}
 	role := cliui.Primary
 	switch state {
@@ -324,7 +333,7 @@ func domainState(value any) cliui.Text {
 	case "running", "starting", "delivering":
 		role = cliui.Info
 	}
-	return cliui.Styled(label, role)
+	return label, role
 }
 
 func inventoryState(state string) (string, cliui.Role) {
@@ -346,7 +355,7 @@ func inventoryState(state string) (string, cliui.Role) {
 	case "recovery_required":
 		return "Recovery required", cliui.Warning
 	}
-	labels := map[string]string{"exited": "Exited", "not_started": "Not started", "conflict": "Conflicting runs", "ready": "Ready", "pass": "Ready", "fail": "Not ready", "not_ready": "Not ready", "running": "Running", "starting": "Starting", "stopped": "Stopped", "failed": "Failed", "interrupted": "Interrupted", "unknown": "Unknown", "activation_required": "Needs activation", "alias_missing": "Alias missing", "location_missing": "Location missing", "assignment_missing": "No assignment", "host_conflict": "Host conflict", "config_unavailable": "Configuration unavailable", "instance_conflict": "Instance conflict", "host_invalid": "Invalid host", "disabled": "Disabled", "pending": "Pending", "expired": "Expired", "canceled": "Canceled"}
+	labels := map[string]string{"exited": "Exited", "not_started": "Not started", "conflict": "Conflicting runs", "ready": "Ready", "pass": "Ready", "fail": "Not ready", "not_ready": "Not ready", "running": "Running", "starting": "Starting", "stopped": "Stopped", "failed": "Failed", "interrupted": "Interrupted", "unknown": "Unknown", "unchanged": "Unchanged", "activation_required": "Needs activation", "alias_missing": "Alias missing", "location_missing": "Location missing", "assignment_missing": "No assignment", "host_conflict": "Host conflict", "config_unavailable": "Configuration unavailable", "instance_conflict": "Instance conflict", "host_invalid": "Invalid host", "disabled": "Disabled", "pending": "Pending", "expired": "Expired", "canceled": "Canceled"}
 	label, ok := labels[state]
 	if !ok {
 		return "Unrecognized: " + state, cliui.Warning
@@ -359,7 +368,7 @@ func inventoryState(state string) (string, cliui.Role) {
 		role = cliui.Failure
 	case "running", "starting":
 		role = cliui.Info
-	case "conflict", "unknown", "activation_required", "alias_missing", "location_missing", "assignment_missing", "host_conflict", "config_unavailable", "instance_conflict", "host_invalid", "pending", "expired":
+	case "conflict", "interrupted", "unknown", "activation_required", "alias_missing", "location_missing", "assignment_missing", "host_conflict", "config_unavailable", "instance_conflict", "host_invalid", "pending", "expired":
 		role = cliui.Warning
 	}
 	return label, role
@@ -429,16 +438,19 @@ func inventorySelectionNotes(data map[string]any, compact bool) []cliui.Block {
 	return blocks
 }
 
-func inventoryActionNotes(data map[string]any) []cliui.Block {
-	var blocks []cliui.Block
+func (output *diagnosticOutput) addReportNotes(data map[string]any) {
+	output.addActions(data["next_actions"])
 	for _, key := range []string{"issues", "warnings", "unresolved", "pending"} {
 		if rows, ok := data[key].([]any); ok {
-			blocks = append(blocks, conciseDiagnostics(rows, false)...)
+			output.add(rows, false)
 		}
 	}
-	if actions, valid := actionBlocks(data["next_actions"]); valid {
-		blocks = append(blocks, actions...)
-	}
+}
+
+func inventoryActionNotes(data map[string]any) []cliui.Block {
+	var output diagnosticOutput
+	output.addReportNotes(data)
+	blocks := output.finish()
 	if cursor, ok := data["next_cursor"].(string); ok && cursor != "" {
 		if actions, _ := data["next_actions"].([]any); len(actions) == 0 {
 			blocks = append(blocks, cliui.Fields(cliui.Field{Label: cliui.Literal("Next cursor"), Value: cliui.Literal(cursor)}))

@@ -13,18 +13,31 @@ func projectInspectionView(data map[string]any) cliui.Document {
 	if data["complete"] == false {
 		blocks = append(blocks, cliui.Paragraph(cliui.Literal("Inspection incomplete. Available observations are shown below.")))
 	}
+	items, _ := data["items"].([]any)
+	seen := map[string]bool{}
+	var interrupted []any
+	for _, value := range items {
+		item, _ := value.(map[string]any)
+		cleanup, _ := item["cleanup"].(map[string]any)
+		if cleanup["state"] == "unknown" && (item["state"] == "interrupted" || item["ended_at"] != nil) {
+			interrupted = append(interrupted, map[string]any{"command": item["command"], "state": item["state"], "cleanup": processCleanupLabel(cleanup), "id": item["id"]})
+			seen[text(item["id"])] = true
+		}
+	}
+	if len(interrupted) != 0 {
+		blocks = append(blocks, cliui.Section(cliui.Literal("Unverified execution cleanup"), inventoryTable(inventoryLayout{columns: []ViewColumn{
+			{"command", "Command", ""}, {"state", "State", "state"}, {"cleanup", "Cleanup", ""}, {"id", "Execution ID", ""},
+		}}, interrupted)))
+	}
 	observations, _ := data["observations"].([]any)
 	rows := []any{}
-	seen := map[string]bool{}
+	showListener, showOwner := false, false
 	for _, value := range observations {
 		observed, _ := value.(map[string]any)
 		owner, _ := observed["owner"].(map[string]any)
 		listener, _ := observed["listener"].(map[string]any)
 		observation, _ := observed["port_observation"].(map[string]any)
 		listenerText := listenerDescription(listener)
-		if listenerText == "" && observation["status"] == "free" {
-			listenerText = "None"
-		}
 		if listenerText == "" && observation["status"] == "in_use" {
 			listenerText = "Unknown"
 		}
@@ -41,20 +54,27 @@ func projectInspectionView(data map[string]any) cliui.Document {
 		} else if observation["reason"] != "assignment_missing" {
 			portText = "Unresolved"
 		}
-		state := map[string]string{"controlled": "Controllable", "untracked": "Unregistered", "unmanaged": "Unmanaged listener", "unavailable": "Unverified", "available": "Not running"}[text(observed["state"])]
+		state := map[string]string{"controlled": "Controllable", "untracked": "Unregistered", "unmanaged": "Unmanaged listener", "unavailable": "Unverified", "available": "No active claim"}[text(observed["state"])]
 		if observed["allocation"] != nil {
 			state = "Port allocated elsewhere"
 		}
+		showListener = showListener || listenerText != ""
+		showOwner = showOwner || ownerText != ""
 		rows = append(rows, map[string]any{"command": observed["command"], "service": observed["service"], "port": portText, "listener": listenerText, "owner": ownerText, "control_label": state})
 		if id := text(observed["execution_id"]); id != "" {
 			seen[id] = true
 		}
 	}
 	if len(rows) > 0 {
-		blocks = append(blocks, inventoryTable(inventoryLayout{columns: []ViewColumn{
-			{"command", "Command", ""}, {"service", "Service", ""}, {"port", "Port", ""},
-			{"listener", "TCP listener", ""}, {"owner", "Execution owner", ""}, {"control_label", "Control", ""},
-		}}, rows))
+		columns := []ViewColumn{{"command", "Command", ""}, {"service", "Service", ""}, {"port", "Port", ""}}
+		if showListener {
+			columns = append(columns, ViewColumn{"listener", "TCP listener", "optional"})
+		}
+		if showOwner {
+			columns = append(columns, ViewColumn{"owner", "Execution owner", "optional"})
+		}
+		columns = append(columns, ViewColumn{"control_label", "Control", ""})
+		blocks = append(blocks, inventoryTable(inventoryLayout{columns: columns, adaptive: true}, rows))
 	}
 	for _, value := range observations {
 		observed, _ := value.(map[string]any)
@@ -93,7 +113,6 @@ func projectInspectionView(data map[string]any) cliui.Document {
 		blocks = append(blocks, cliui.Paragraph(cliui.Literal(text(observed["service"])+": "+reason)))
 	}
 	var other []any
-	items, _ := data["items"].([]any)
 	for _, value := range items {
 		item, _ := value.(map[string]any)
 		if !seen[text(item["id"])] {
@@ -103,7 +122,7 @@ func projectInspectionView(data map[string]any) cliui.Document {
 	if len(other) > 0 {
 		blocks = append(blocks, cliui.Section(cliui.Literal("Tracked executions"), inventoryTable(inventoryLayout{columns: []ViewColumn{{"command", "Command", ""}, {"mode", "Mode", ""}, {"state", "State", "state"}, {"control.state", "Control", ""}, {"id", "Execution ID", ""}}}, other)))
 	}
-	if len(rows) == 0 && len(other) == 0 {
+	if len(rows) == 0 && len(other) == 0 && len(interrupted) == 0 && data["complete"] != false {
 		blocks = append(blocks, cliui.Paragraph(cliui.Literal("No active executions or assigned services.")))
 	}
 	diagnostics, _ := data["diagnostics"].([]any)

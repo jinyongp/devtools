@@ -41,13 +41,6 @@ var detailFieldMembership = map[string]map[string]string{
 		"":     "item",
 		"item": "alias directory instance_id location_status name port profile",
 	},
-	"process request show": {
-		"":     "item",
-		"item": "request_id result state",
-	},
-	"process status": {
-		"": "item values",
-	},
 	"profile inspect": {
 		"":     "item",
 		"item": "active_process_count env_count envs instance_count instances process_count processes profile secrets task_counts tasks values variables",
@@ -55,10 +48,6 @@ var detailFieldMembership = map[string]map[string]string{
 	"project inspect": {
 		"":     "item paths",
 		"item": "config_path profile root source",
-	},
-	"project request show": {
-		"":     "item",
-		"item": "request_id result state",
 	},
 	"proxy ca status": {
 		"":     "item trusted",
@@ -75,9 +64,6 @@ var detailFieldMembership = map[string]map[string]string{
 	"values execution status": {
 		"":     "item profile",
 		"item": "created_at delivery_id delivery_state execution_id execution_state exit_code expires_at external_execution_id external_ref fact_source input_id reason reporter_instance_id revision runner_id runner_instance_id",
-	},
-	"values inspect": {
-		"": "env profile selection values",
 	},
 	"values request show": {
 		"":     "item profile",

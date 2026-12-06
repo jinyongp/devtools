@@ -13,6 +13,7 @@ func projectResourceFacts(out, input map[string]any) {
 		"port_observation": {"status", "tcp_reachable", "reason"},
 		"owner":            {"status", "kind", "pid", "execution_id", "command", "reason"},
 		"observation":      {"status", "reason", "missing"},
+		"cleanup":          {"scope", "state", "reason"},
 	} {
 		if source := diagnosticObject(input[name]); source != nil {
 			value := map[string]any{}

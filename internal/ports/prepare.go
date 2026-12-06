@@ -315,19 +315,40 @@ func (st *State) bind(p project.Context, c project.Command, env string, state *v
 // authenticated predecessor. Only that predecessor's matching claims may be
 // busy. ClaimPrepared still requires the ports to be free after cleanup.
 func (s Store) CheckPrepared(ctx context.Context, assignments []Assignment, predecessor RunOwner) *protocol.Error {
+	return s.checkReplacement(ctx, assignments, predecessor, nil)
+}
+
+// CheckRecoveredPredecessor allows an occupied port only when the caller can
+// match every observed listener to the group it has separately authenticated.
+func (s Store) CheckRecoveredPredecessor(ctx context.Context, assignments []Assignment, owns func(int) bool) *protocol.Error {
+	return s.checkReplacement(ctx, assignments, RunOwner{}, func(port int) bool {
+		observation := ObserveListener(ctx, port)
+		if observation.Status != "observed" || len(observation.Processes) == 0 {
+			return false
+		}
+		for _, listener := range observation.Processes {
+			if !owns(listener.PID) {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+func (s Store) checkReplacement(ctx context.Context, assignments []Assignment, predecessor RunOwner, acceptListener func(int) bool) *protocol.Error {
 	state, err := s.Read()
 	if err != nil {
 		return err
 	}
 	for _, assignment := range assignments {
-		if e := s.checkPrepared(ctx, state, assignment, predecessor); e != nil {
+		if e := s.checkPrepared(ctx, state, assignment, predecessor, acceptListener); e != nil {
 			return s.finishRunFailure(ctx, e)
 		}
 	}
 	return nil
 }
 
-func (s Store) checkPrepared(ctx context.Context, state *State, assignment Assignment, predecessor RunOwner) *protocol.Error {
+func (s Store) checkPrepared(ctx context.Context, state *State, assignment Assignment, predecessor RunOwner, acceptListener func(int) bool) *protocol.Error {
 	if ctx.Err() != nil {
 		return protocol.ContextError(ctx.Err())
 	}
@@ -347,7 +368,7 @@ func (s Store) checkPrepared(ctx context.Context, state *State, assignment Assig
 	if err != nil {
 		return err
 	}
-	if !free {
+	if !free && (acceptListener == nil || !acceptListener(assignment.Port)) {
 		return describeRunFailure(fail("port_in_use"), assignment.Profile, assignment.Directory, assignment.Instance.ID, assignment.Name, assignment.Port)
 	}
 	return nil
@@ -368,7 +389,7 @@ func (s Store) ClaimPrepared(ctx context.Context, assignments []Assignment) (fun
 	}
 	err := s.Update(ctx, func(st *State) (bool, *protocol.Error) {
 		for _, a := range assignments {
-			if err := s.checkPrepared(ctx, st, a, RunOwner{}); err != nil {
+			if err := s.checkPrepared(ctx, st, a, RunOwner{}, nil); err != nil {
 				return false, err
 			}
 			claimed, err := s.Claim(ctx, a.Instance.ID, []string{a.Name})

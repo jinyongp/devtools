@@ -43,7 +43,7 @@ func TestTableAndStyleFallbacks(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		width int
-	}{{"한글", 80}, {"short", 79}, {"short", 40}, {"emoji🙂", 120}, {"e\u0301", 120}, {strings.Repeat("x", 120), 120}} {
+	}{{"한글", 80}, {"short", 79}, {"short", 40}, {"emoji🙂", 120}, {"e\u0301", 120}} {
 		out, err := Render(makeDoc(tc.name), Options{Width: tc.width})
 		if err != nil {
 			t.Fatal(err)
@@ -62,6 +62,26 @@ func TestTableAndStyleFallbacks(t *testing.T) {
 	}
 	if escaped := Escape("safe\x1b[31m\r\x00\u202eevil"); strings.ContainsAny(escaped, "\x1b\r\x00\u202e") || !strings.Contains(escaped, `\u001b`) {
 		t.Fatal(escaped)
+	}
+}
+
+func TestNarrowReportsKeepLabelsAndValuesReadable(t *testing.T) {
+	id := strings.Repeat("0123456789", 8)
+	columns := []Column{{Literal("Execution ID")}, {Literal("State")}}
+	rows := []Row{{Cells: []Text{Literal(id), Styled("Ready", Success)}}}
+	table, err := Table(columns, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := Render(NewDocument(Section(Literal("Service"), table,
+		Section(Literal("Control"), Fields(Field{Literal("Very long scope name"), Literal("local")}, Field{Literal("PID"), Literal("42")})))), Options{Width: 32})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Service\n  Execution ID\n    " + id + "\n", "\n  State         Ready\n", "\n  Control\n    Very long scope name\n      local\n    PID  42\n"} {
+		if !strings.Contains(string(output), want) {
+			t.Fatalf("missing %q in %q", want, output)
+		}
 	}
 }
 

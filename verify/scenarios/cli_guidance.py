@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import uuid
@@ -59,6 +60,30 @@ assert failure["details"]["target"]["profile"] == "guidance"
 assert checks(failure)["command_executable"]["reason"] == "not_found"
 assert all(not r["argv"] for r in failure["details"]["remedies"])
 assert "--isolated-root" in json.dumps(api("command", "explain", "missing", "--env", "", "--isolated-root", str(root_b)))
+
+explain_project = home / "configuration details"
+explain_project.mkdir()
+(explain_project / "devtools.toml").write_text('''profile="explain-fixture"
+[ports.web]
+port=24900
+[commands.web]
+exec=["sh", "-c", "printf ready"]
+serve=["web"]
+[commands.web.bind]
+PORT={port="web"}
+''')
+arguments = ("command", "explain", "web", "--dir", str(explain_project), "--env", "",
+             "--isolated-root", str(root_b))
+explanation = api(*arguments, cwd=home)
+assert {item["facts"]["field"] for item in explanation["unresolved"]} == {"bind", "serve", "values"}, explanation
+shown = execute(("--format", "text", *arguments), cwd=home).stdout
+assert "Resolved during preflight: bindings, served routes, value inputs." in shown, shown
+assert shown.count("Next:") == 1 and shown.index("Next:") < shown.index("Provenance"), shown
+assert "Config commands.web.exec (line 5)" in shown and "CLI --env" in shown, shown
+assert "end_offset" not in shown and "[0]" not in shown and "[]" not in shown, shown
+line = next(line for line in shown.splitlines() if line.startswith("  devtools "))
+diagnosed = api(*shlex.split(line)[1:], cwd=home)
+assert diagnosed["directory"] == str(explain_project) and diagnosed["profile"] == "explain-fixture", diagnosed
 
 # Direct diagnostics identify the actual argv token, without a fictitious config path.
 api("vault", "init", "--isolated-root", str(root_b), "--backend", "passphrase", "--passphrase-stdin", body=passphrase + "\n")

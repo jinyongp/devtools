@@ -91,40 +91,45 @@ func causalErrorView(e map[string]any) (cliui.Document, bool) {
 		blocks = append(blocks, causalLocations(details, target)...)
 		blocks = append(blocks, diagnosticFacts(facts)...)
 	}
+	output := diagnosticOutput{blocks: blocks}
+	output.addActions(details["remedies"])
+	for _, root := range roots {
+		output.addActions(root["remedies"])
+	}
 	if report != nil {
 		switch {
 		case report["scope"] == "storage":
-			blocks = append(blocks, storageReportBlocks(report)...)
+			output.blocks = append(output.blocks, storageReportBlocks(report)...)
 		case details["operation"] == "update" && report["storage"] != nil:
 			storage, _ := report["storage"].(map[string]any)
-			blocks = append(blocks, selectedFields(report, "version"))
-			blocks = append(blocks, environmentUpgradeBlocks(storage)...)
+			output.blocks = append(output.blocks, selectedFields(report, "version"))
+			output.blocks = append(output.blocks, environmentUpgradeBlocks(storage)...)
 		case report["changes"] != nil:
 			if path := text(report["config_path"]); path != "" {
-				blocks = append(blocks, selectedFields(report, "config_path"))
+				output.blocks = append(output.blocks, selectedFields(report, "config_path"))
 			}
 			if rows, ok := report["changes"].([]any); ok && len(rows) > 0 {
-				blocks = append(blocks, changeTable(rows))
+				output.blocks = append(output.blocks, changeTable(rows))
 			}
 			if report["dry_run"] == true {
-				blocks = append(blocks, cliui.Paragraph(cliui.Literal("No files were changed.")))
+				output.blocks = append(output.blocks, cliui.Paragraph(cliui.Literal("No files were changed.")))
 			}
 		case report["commands"] != nil:
-			blocks = append(blocks, doctorReportBlocks(report, false)...)
+			diagnosis := doctorReport(report, false)
+			output.blocks = append(output.blocks, diagnosis.blocks...)
+			output.addActions(diagnosis.actions)
 		default:
 			if rows, ok := report["checks"].([]any); ok {
-				blocks = append(blocks, conciseDiagnostics(rows, false)...)
+				output.add(rows, false)
 			}
-			if rows, ok := report["issues"].([]any); ok {
-				blocks = append(blocks, conciseDiagnostics(rows, false)...)
-			}
+			output.addReportNotes(report)
 		}
 	}
 	if facts["replayed"] == true {
-		blocks = append(blocks, cliui.Paragraph(cliui.Literal("Saved result replayed.")))
+		output.blocks = append(output.blocks, cliui.Paragraph(cliui.Literal("Saved result replayed.")))
 	}
-	blocks = append(blocks, recoveryNotes(details)...)
-	blocks = append(blocks, launchRecoveryNotes(e, details, facts)...)
+	output.blocks = append(output.blocks, recoveryNotes(details)...)
+	output.blocks = append(output.blocks, launchRecoveryNotes(e, details, facts)...)
 	if checks, ok := details["checks"].([]any); ok {
 		covered := map[string]bool{}
 		for _, cause := range roots {
@@ -139,21 +144,9 @@ func causalErrorView(e map[string]any) (cliui.Document, bool) {
 				remaining = append(remaining, value)
 			}
 		}
-		blocks = append(blocks, unverifiedChecks(remaining)...)
+		output.blocks = append(output.blocks, unverifiedChecks(remaining)...)
 	}
-	var actions []any
-	if values, ok := details["remedies"].([]any); ok {
-		actions = append(actions, values...)
-	}
-	for _, root := range roots {
-		if values, ok := root["remedies"].([]any); ok {
-			actions = append(actions, values...)
-		}
-	}
-	if rendered, ok := actionBlocks(actions); ok {
-		blocks = append(blocks, rendered...)
-	}
-	return cliui.NewDocument(blocks...), true
+	return cliui.NewDocument(output.finish()...), true
 }
 
 func errorLine(message string) cliui.Block {
@@ -409,7 +402,7 @@ func diagnosisPurposeView(d Definition, data map[string]any) cliui.Document {
 		if data["scope"] == "storage" {
 			return cliui.NewDocument(storageReportBlocks(data)...)
 		}
-		return cliui.NewDocument(doctorReportBlocks(data, true)...)
+		return cliui.NewDocument(doctorReport(data, true).finish()...)
 	}
 	state := "Unverified"
 	if data["ready"] == true {
@@ -498,7 +491,7 @@ func readinessBlocks(readiness map[string]any) []cliui.Block {
 	return blocks
 }
 
-func doctorReportBlocks(data map[string]any, heading bool) []cliui.Block {
+func doctorReport(data map[string]any, heading bool) diagnosticOutput {
 	var blocks []cliui.Block
 	if heading {
 		state, role := stateLabel(text(data["state"]))
@@ -525,13 +518,6 @@ func doctorReportBlocks(data map[string]any, heading bool) []cliui.Block {
 	}
 	blocks = append(blocks, errorScopeWithMode(target, true)...)
 	blocks = []cliui.Block{cliui.Stack(blocks...)}
-	if len(commands) > 0 {
-		columns := []ViewColumn{{"name", "Command", ""}, {"state", "Status", "check_state"}}
-		if len(commands) > 1 {
-			columns = []ViewColumn{{"name", "Command", ""}, {"env", "Environment", ""}, {"state", "Status", "check_state"}}
-		}
-		blocks = append(blocks, inventoryTable(inventoryLayout{columns: columns}, commands))
-	}
 	var failed, actions []any
 	affected := map[string][]string{}
 	checkIdentity := func(check map[string]any) string {
@@ -590,9 +576,28 @@ func doctorReportBlocks(data map[string]any, heading bool) []cliui.Block {
 	}
 	blocks = append(blocks, unverifiedChecks(failed)...)
 	blocks = append(blocks, recoveryNotes(data)...)
-	blocks = append(blocks, inventoryNotes(data)...)
-	if next, ok := actionBlocks(actions); ok {
-		blocks = append(blocks, next...)
+	var shown []any
+	for _, value := range commands {
+		command, _ := value.(map[string]any)
+		if data["ready"] == true || command["state"] != "ready" {
+			shown = append(shown, value)
+		}
 	}
-	return blocks
+	if len(shown) > 0 {
+		columns := []ViewColumn{{"name", "Command", ""}, {"state", "Status", "check_state"}}
+		if len(commands) > 1 {
+			columns = []ViewColumn{{"name", "Command", ""}, {"env", "Environment", ""}, {"state", "Status", "check_state"}}
+		}
+		blocks = append(blocks, inventoryTable(inventoryLayout{columns: columns}, shown))
+	}
+	if ready := len(commands) - len(shown); ready > 0 {
+		message := "1 other command is ready."
+		if ready > 1 {
+			message = fmt.Sprintf("%d other commands are ready.", ready)
+		}
+		blocks = append(blocks, cliui.Paragraph(cliui.Styled(message, cliui.Muted)))
+	}
+	output := diagnosticOutput{blocks: blocks, actions: actions}
+	output.addReportNotes(data)
+	return output
 }

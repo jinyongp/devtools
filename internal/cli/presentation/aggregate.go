@@ -76,12 +76,13 @@ func aggregateDiagnosisView(data map[string]any) cliui.Document {
 		role = cliui.Warning
 	}
 	blocks := []cliui.Block{stateHeading("Diagnostics", state, role)}
+	output := diagnosticOutput{blocks: blocks}
+	output.addReportNotes(data)
 	if len(rows) > 0 {
 		table, _ := cliui.Table([]cliui.Column{{Label: cliui.Literal("Subsystem")}, {Label: cliui.Literal("State")}}, rows)
-		blocks = append(blocks, table)
+		output.blocks = append(output.blocks, table)
 	}
-	blocks = append(blocks, inventoryNotes(data)...)
-	return cliui.NewDocument(blocks...)
+	return cliui.NewDocument(output.finish()...)
 }
 
 func comparisonSide(value any, kind string) string {

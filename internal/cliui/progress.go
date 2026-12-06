@@ -17,6 +17,12 @@ type ProgressOptions struct {
 
 const progressFrameInterval = 80 * time.Millisecond
 
+const (
+	clearProgressLine = "\r\x1b[2K"
+	hideCursor        = "\x1b[?25l"
+	showCursor        = "\x1b[?25h"
+)
+
 // Sand from cli-spinners. The source and license are in the third-party notices.
 var progressFrames = [...]string{
 	"⠁", "⠂", "⠄", "⡀", "⡈", "⡐", "⡠", "⣀",
@@ -95,16 +101,14 @@ func (p *Progress) Observe(event progress.Event) {
 }
 
 func (p *Progress) write(value string) {
-	if p.failed {
-		return
-	}
 	n, err := io.WriteString(p.writer, value)
-	p.failed = err != nil || n != len(value)
+	p.failed = p.failed || err != nil || n != len(value)
 }
 
 func (p *Progress) clear() {
 	if p.painted {
-		p.write("\r\x1b[2K")
+		// A short frame write may already have hidden the cursor.
+		p.write(clearProgressLine + showCursor)
 		p.painted = false
 	}
 }
@@ -134,7 +138,7 @@ func (p *Progress) render(now time.Time) {
 		prefix = progressFrames[p.frame%len(progressFrames)] + "  "
 		p.frame++
 		if suffix != "" {
-			suffix = "  ·  " + elapsed.String()
+			suffix = " (" + elapsed.String() + ")"
 		}
 	}
 	width := p.options.Width
@@ -171,8 +175,15 @@ func (p *Progress) render(now time.Time) {
 	}
 	if p.options.Animate {
 		style := renderer{options: Options{SGR: true, Color: p.options.Color}}
-		p.write("\r\x1b[2K" + style.styled(prefix, Info, false) + message + style.styled(suffix, Muted, false))
+		start := clearProgressLine
+		if !p.painted {
+			start = hideCursor + start
+		}
 		p.painted = true
+		p.write(start + style.styled(prefix, Info, false) + message + style.styled(suffix, Muted, false))
+		if p.failed {
+			p.clear()
+		}
 	} else {
 		p.write(message + suffix + "\n")
 	}

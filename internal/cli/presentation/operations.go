@@ -51,9 +51,15 @@ func operationDefinition(command string) Definition {
 		base.Family = "diagnostic"
 		base.Required = []Requirement{{"id", "string"}, {"ready_configured", "boolean"}, {"readiness", "object"}, {"readiness.ready", "boolean"}}
 		return base
-	case "config check", "port check":
+	case "config check":
 		base.Family = "diagnostic"
 		return base
+	case "port check":
+		return Definition{Family: "diagnostic", Title: "Port check", Required: []Requirement{{"item.name", "string"}, {"item.port", "number"}, {"item.occupancy", "string"}}}
+	case "cleanup maintain":
+		return Definition{Family: "maintenance", Title: "Retention maintenance", Required: []Requirement{
+			{"items", "array"}, {"examined", "number"}, {"changed", "number"}, {"reclaimed_bodies", "number"}, {"has_more", "boolean"}, {"dry_run", "boolean"}, {"verification_pending", "boolean"},
+		}}
 	case "cleanup preview", "proxy hosts preview":
 		base.Family = "preview"
 		return base

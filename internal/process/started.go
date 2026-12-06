@@ -6,6 +6,18 @@ import (
 )
 
 type startedKey struct{}
+type ownershipObserverKey struct{}
+
+// OwnershipObserver journals an owned Unix group across the spawn boundary.
+type OwnershipObserver struct {
+	Preparing func() *protocol.Error
+	Started   func(int) *protocol.Error
+	Cleaned   func()
+}
+
+func WithOwnershipObserver(ctx context.Context, observer OwnershipObserver) context.Context {
+	return context.WithValue(ctx, ownershipObserverKey{}, observer)
+}
 
 // WithStarted observes the definitive spawn boundary, before waiting for child
 // output or readiness. A launcher uses it to retire a lock admission promptly.

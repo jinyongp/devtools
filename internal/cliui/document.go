@@ -58,6 +58,7 @@ type Block struct {
 	fields   []Field
 	columns  []Column
 	rows     []Row
+	compact  bool
 	optional []int
 	children []Block
 	argv     []string
@@ -101,6 +102,7 @@ func CompactTable(columns []Column, rows []Row, optional ...int) (Block, error) 
 			return Block{}, ErrInvalidDocument
 		}
 	}
+	b.compact = true
 	b.optional = append([]int(nil), optional...)
 	return b, nil
 }

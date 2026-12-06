@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import signal
 import socket
 import subprocess
 import sys
@@ -486,5 +487,163 @@ if sys.platform in ("linux", "darwin"):
             crash.terminate()
             crash.communicate(timeout=10)
     free_tree()
+
+    # A managed controller can disappear while its app still serves TCP. Both
+    # the refusal without launch evidence and recovery from the original lock
+    # must work with the records written by v0.52.3.
+    lost_release = root / 'lost-controller.release'
+    successor_release = root / 'recovered-service.release'
+    env['DEVTOOLS_TEST_TREE_RELEASE'] = str(lost_release)
+    successor = None
+    try:
+        lost_id = mutate('start', 'stubborn', '--no-proxy', '--capture-logs')['item']['id']
+        deadline = time.monotonic() + 8
+        while not lost_release.with_suffix('.ready').exists():
+            assert time.monotonic() < deadline, 'managed fixture did not start'
+            time.sleep(.025)
+        observed = api('project', 'status', 'stubborn')['observations'][0]
+        assert observed['execution_id'] == lost_id and observed['control']['stop'], observed
+        assert observed['owner']['kind'] == 'managed' and observed['owner']['status'] == 'verified', observed
+        os.kill(observed['owner']['pid'], signal.SIGKILL)
+        deadline = time.monotonic() + 8
+        while True:
+            status = api('process', 'status', lost_id)
+            item = status['item']
+            if item['state'] == 'interrupted':
+                break
+            assert time.monotonic() < deadline, status
+            time.sleep(.025)
+        assert item['ended_at'] is None and item['control']['state'] == 'lost', item
+        assert item['cleanup']['state'] == 'unknown' and item['cleanup']['scope'] == 'process_group', item
+        history_args = ('process', 'list', '--command', 'stubborn', '--view', 'history')
+        data_root = Path(api('project', 'inspect')['paths']['data'])
+        # Keep only the files the previous release would have written.
+        (data_root / 'processes' / lost_id / 'recovery.json').unlink()
+        claim = data_root / 'ports' / f"run-{item['instance_id']}-{b'tree'.hex()}.lock"
+        saved_claim = claim.with_suffix('.fixture')
+        claim.rename(saved_claim)
+        try:
+            before = api(*history_args)['items']
+            failed_replace = api('run', '--no-proxy', '--replace', 'stubborn', expected=3)
+            assert failed_replace['code'] == 'process_cleanup_unknown', failed_replace
+            assert failed_replace['details']['effects'] == 'none', failed_replace
+            assert failed_replace['details']['facts']['cleanup'] == item['cleanup'], failed_replace
+            blocked = subprocess.run(['devtools', '--format', 'text', 'run', '--no-proxy', '--replace', 'stubborn'],
+                                     cwd=root, env=env, capture_output=True, text=True, timeout=10)
+            assert blocked.returncode == 3 and not blocked.stdout, blocked
+            assert blocked.stderr.startswith('Error: Could not replace "stubborn".'), blocked.stderr
+            assert 'Unverified (process group)' in blocked.stderr and 'Changes may have been applied' not in blocked.stderr, blocked.stderr
+            command = next(shlex.split(line) for line in blocked.stderr.splitlines() if line.startswith('  devtools '))
+            inspection = subprocess.run(command, cwd=requester, env=dict(env, DEVTOOLS_FORMAT='json'),
+                                        capture_output=True, text=True, check=True, timeout=10)
+            services = json.loads(inspection.stdout)['data']
+            assert services['directory'] == str(root) and services['profile'] == 'services', services
+            assert services['observations'][0]['port_observation']['status'] == 'in_use', services
+            assert any(item['id'] == lost_id and item['cleanup']['state'] == 'unknown' for item in services['items']), services
+            shown = subprocess.run(command, cwd=requester, env=dict(env, DEVTOOLS_FORMAT='text'),
+                                   capture_output=True, text=True, check=True, timeout=10).stdout
+            assert 'Unverified execution cleanup' in shown and 'TCP in use' in shown, shown
+            assert shown.index('Unverified execution cleanup') < shown.index('TCP in use'), shown
+            shown = subprocess.run(['devtools', '--format', 'text', 'process', 'status', lost_id],
+                                   cwd=requester, env=env, capture_output=True, text=True, check=True, timeout=10).stdout
+            assert shown.startswith('stubborn: Interrupted.\n') and 'Controller lost' in shown and lost_id in shown, shown
+            assert 'Unverified (process group)' in shown and 'effective_input_revision' not in shown, shown
+            assert api(*history_args)['items'] == before, 'replacement published a new execution'
+            assert mutate('stop', lost_id, expected=3)['code'] == 'process_cleanup_unknown'
+            assert api('process', 'status', lost_id)['item']['ended_at'] is not None
+        finally:
+            saved_claim.rename(claim)
+
+        other_service = config.replace('exec=["python3","tree.py","hold"]\nserve=["tree"]',
+                                       'exec=["python3","tree.py","hold"]\nserve=["tree","foreign"]')
+        (root / 'devtools.toml').write_text(other_service + '\n[ports.foreign]\nrange=[25000,25099]\n')
+        foreign_port = api('port', 'allocate', 'foreign')['item']['port']
+        try:
+            with socket.socket() as foreign:
+                foreign.bind(('127.0.0.1', foreign_port))
+                foreign.listen()
+                refused = api('run', '--no-proxy', '--replace', 'stubborn', expected=3)
+                assert refused['code'] == 'port_in_use' and refused['details']['target']['name'] == 'foreign', refused
+                assert api('process', 'status', lost_id)['item']['state'] == 'interrupted'
+                with socket.create_connection(('127.0.0.1', tree_port), timeout=1):
+                    pass
+                assert foreign.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN) == 1
+        finally:
+            (root / 'devtools.toml').write_text(config)
+
+        successor = subprocess.Popen(['devtools', 'run', '--no-proxy', '--replace', 'stubborn'], cwd=root,
+                                     env=dict(env, DEVTOOLS_TEST_TREE_RELEASE=str(successor_release)),
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        successor_id = fixture_execution(successor, successor_release)
+        recovered = api('process', 'status', lost_id)['item']
+        replacement = api('process', 'status', successor_id)['item']
+        assert recovered['state'] == 'stopped' and recovered['exit_code'] is None, recovered
+        assert recovered['cleanup']['state'] == 'complete', recovered
+        assert replacement['previous_id'] == lost_id and replacement['mode'] == 'foreground', replacement
+        assert not mutate('stop', lost_id)['changed']
+        assert mutate('stop', successor_id)['item']['cleanup']['state'] == 'complete'
+        assert successor.communicate(timeout=8) == ('', '')
+    finally:
+        lost_release.touch()
+        successor_release.touch()
+        if successor is not None and successor.poll() is None:
+            successor.terminate()
+            successor.communicate(timeout=10)
+        env.pop('DEVTOOLS_TEST_TREE_RELEASE')
+        free_tree()
+
+    # A new controller publishes the exact app and readiness groups. The old
+    # session-only check could not safely recover two simultaneous groups.
+    checked = config + '''
+[commands.stubborn.ready]
+exec=["python3", "recovery-probe.py"]
+timeout="20s"
+'''
+    (root / 'devtools.toml').write_text(checked)
+    (root / 'recovery-probe.py').write_text('''import os, socket, time
+from pathlib import Path
+
+release = Path(os.environ['DEVTOOLS_TEST_TREE_RELEASE'])
+with socket.socket() as listener:
+    listener.bind(('127.0.0.1', int(os.environ['DEVTOOLS_TEST_PROBE_PORT'])))
+    listener.listen()
+    release.with_suffix('.probe').touch()
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline and not release.exists():
+        time.sleep(.05)
+''')
+    probe_release = root / 'lost-probe.release'
+    probe_file = probe_release.with_suffix('.probe')
+    with socket.socket() as reservation:
+        reservation.bind(('127.0.0.1', 0))
+        probe_port = reservation.getsockname()[1]
+    env.update(DEVTOOLS_TEST_TREE_RELEASE=str(probe_release), DEVTOOLS_TEST_PROBE_PORT=str(probe_port))
+    check = None
+    try:
+        execution_id = mutate('start', 'stubborn', '--no-proxy')['item']['id']
+        check = subprocess.Popen(['devtools', 'process', 'check', execution_id], cwd=root, env=env,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        deadline = time.monotonic() + 8
+        while not probe_file.exists() or not probe_release.with_suffix('.ready').exists():
+            assert time.monotonic() < deadline and check.poll() is None, 'app and probe did not reach the fixture'
+            time.sleep(.025)
+        observed = api('project', 'status', 'stubborn')['observations'][0]
+        assert observed['execution_id'] == execution_id and observed['control']['stop'], observed
+        os.kill(observed['owner']['pid'], signal.SIGKILL)
+        check.communicate(timeout=8)
+        result = mutate('stop', execution_id)
+        assert result['item']['cleanup']['state'] == 'complete' and result['item']['exit_code'] is None, result
+        assert mutate('stop', execution_id, '--request-id', result['request_id'])['replayed']
+        with socket.socket() as available:
+            available.bind(('127.0.0.1', probe_port))
+    finally:
+        probe_release.touch()
+        if check is not None and check.poll() is None:
+            check.terminate()
+            check.communicate(timeout=8)
+        env.pop('DEVTOOLS_TEST_TREE_RELEASE')
+        env.pop('DEVTOOLS_TEST_PROBE_PORT')
+        (root / 'devtools.toml').write_text(config)
+        free_tree()
 
 print("Installed process lifetime, idempotency, concurrent starts, env conflict, restart, ports and bounded logs verified")

@@ -56,6 +56,19 @@ func plain(t Text) string {
 	return b.String()
 }
 
+func singleLine(t Text) Text {
+	for i, span := range t.Spans {
+		if strings.ContainsRune(span.Text, '\n') {
+			t = cloneText(t)
+			for j := i; j < len(t.Spans); j++ {
+				t.Spans[j].Text = strings.ReplaceAll(t.Spans[j].Text, "\n", `\n`)
+			}
+			break
+		}
+	}
+	return t
+}
+
 func Render(document Document, options Options) ([]byte, error) {
 	if len(document.blocks) == 0 || !validateBlocks(document.blocks) {
 		return nil, ErrInvalidDocument
@@ -205,16 +218,36 @@ func (r *renderer) continuedLine(t Text, indent int, bold, firstAlreadyStarted b
 }
 
 func (r *renderer) fields(fields []Field, indent int) {
+	labels := make([]Text, len(fields))
+	widths := make([]int, len(fields))
+	labelLimit := min(40, max(0, (r.options.Width-indent-2)/2))
 	labelWidth := 0
-	for _, f := range fields {
-		labelWidth = max(labelWidth, cellWidth(plain(f.Label)))
+	for i, field := range fields {
+		labels[i] = singleLine(field.Label)
+		widths[i] = cellWidth(plain(labels[i]))
+		if widths[i] <= labelLimit {
+			labelWidth = max(labelWidth, widths[i])
+		}
 	}
-	for _, f := range fields {
-		label := plain(f.Label)
-		r.out.WriteString(strings.Repeat(" ", indent) + r.text(f.Label, false) + strings.Repeat(" ", labelWidth-cellWidth(label)+2))
+	for i, field := range fields {
+		valueColumn := indent + labelWidth + 2
+		if widths[i] > labelLimit || field.Value.Flow == Verbatim && longestLine(field.Value) > r.options.Width-valueColumn {
+			r.line(labels[i], indent, false)
+			r.line(field.Value, indent+2, false)
+			continue
+		}
+		r.out.WriteString(strings.Repeat(" ", indent) + r.text(labels[i], false) + strings.Repeat(" ", labelWidth-widths[i]+2))
 		// First line shares the label; later logical lines retain the value column.
-		r.continuedLine(f.Value, indent+labelWidth+2, false, true)
+		r.continuedLine(field.Value, valueColumn, false, true)
 	}
+}
+
+func longestLine(t Text) int {
+	longest := 0
+	for _, line := range strings.Split(plain(t), "\n") {
+		longest = max(longest, cellWidth(line))
+	}
+	return longest
 }
 
 func (r *renderer) block(b Block, indent int) {
@@ -228,7 +261,7 @@ func (r *renderer) block(b Block, indent int) {
 	case SectionBlock:
 		r.line(b.text, indent, true)
 		for _, child := range b.children {
-			r.block(child, indent)
+			r.block(child, indent+2)
 		}
 	case StackBlock:
 		for _, child := range b.children {
@@ -243,17 +276,12 @@ func (r *renderer) block(b Block, indent int) {
 
 func (r *renderer) table(b Block, indent int) {
 	b = cloneBlock(b)
-	singleLine := func(t *Text) {
-		for i := range t.Spans {
-			t.Spans[i].Text = strings.ReplaceAll(t.Spans[i].Text, "\n", `\n`)
-		}
-	}
 	for i := range b.columns {
-		singleLine(&b.columns[i].Label)
+		b.columns[i].Label = singleLine(b.columns[i].Label)
 	}
 	for i := range b.rows {
 		for j := range b.rows[i].Cells {
-			singleLine(&b.rows[i].Cells[j])
+			b.rows[i].Cells[j] = singleLine(b.rows[i].Cells[j])
 		}
 	}
 	widths := make([]int, len(b.columns))
@@ -285,6 +313,22 @@ func (r *renderer) table(b Block, indent int) {
 			selected[b.optional[i]], omitted = false, true
 		}
 	}
+	if !b.compact && len(b.columns) > 1 && needed() > r.options.Width {
+		for i, row := range b.rows {
+			if i != 0 {
+				r.out.WriteByte('\n')
+			}
+			fields := make([]Field, len(row.Cells))
+			for j, cell := range row.Cells {
+				fields[j] = Field{Label: b.columns[j].Label, Value: cell}
+			}
+			r.fields(fields, indent)
+			for _, detail := range row.Details {
+				r.block(detail, indent+2)
+			}
+		}
+		return
+	}
 	writeRow := func(cells []Text, header bool) {
 		r.out.WriteString(strings.Repeat(" ", indent))
 		previous := -1
@@ -308,7 +352,7 @@ func (r *renderer) table(b Block, indent int) {
 	for _, row := range b.rows {
 		writeRow(row.Cells, false)
 		for _, detail := range row.Details {
-			r.block(detail, indent)
+			r.block(detail, indent+2)
 		}
 	}
 	if omitted {

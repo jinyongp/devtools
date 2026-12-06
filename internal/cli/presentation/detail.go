@@ -1,6 +1,7 @@
 package presentation
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -18,11 +19,12 @@ func detailLocationScope(command string) bool {
 
 func detailFieldOrder(d Definition, prefix string) []string {
 	fields := detailFieldMembership[d.Command][prefix]
-	if (d.Command == "process status" || d.Command == "process start" || d.Command == "process stop" || d.Command == "process restart") && prefix == "item" {
-		fields = "command mode state control cleanup ready_configured readiness previous_id id instance_id started_at ended_at exit_code reason capture_logs value_apply value_watch"
-	}
 	priority := "command name key exec mode state control cleanup status completion_status execution_status ready_configured readiness previous_id id instance_id profile directory env selection inject serve bind requirements ready output provenance config_path unresolved source integrity_verified runner_id execution_id input_id approval delivery_state execution_state expires_at exit_code result reason"
 	switch {
+	case d.Command == "command explain" && prefix == "":
+		priority = "unresolved config_path provenance revision"
+	case d.Command == "config inspect" && prefix == "":
+		priority = "config_path format revision document"
 	case strings.HasPrefix(d.Command, "vault "):
 		priority = "state backend idle_expires_at rewrap"
 	case strings.HasPrefix(d.Command, "proxy ") || strings.HasPrefix(d.Command, "expose "):
@@ -86,36 +88,41 @@ func detailRemainder(data map[string]any, consumed map[string]bool, prefix strin
 		}
 		if scalar(value) {
 			displayed := display(value)
-			if key == "state" || key == "delivery_state" || key == "execution_state" {
+			switch key {
+			case "state", "delivery_state", "execution_state":
 				displayed = domainState(value)
+			case "tasks", "values":
+				if present, ok := value.(bool); ok {
+					displayed = cliui.Literal("Absent")
+					if present {
+						displayed = cliui.Literal("Present")
+					}
+				}
 			}
 			fields = append(fields, cliui.Field{Label: cliui.Literal(label), Value: displayed})
 			continue
 		}
-		if array, ok := value.([]any); ok && len(array) == 0 {
-			continue
+		if array, ok := value.([]any); ok && d.Command == "command explain" && prefix == "" {
+			switch key {
+			case "provenance":
+				flush()
+				blocks = append(blocks, commandProvenanceBlocks(array)...)
+				continue
+			case "unresolved":
+				flush()
+				blocks = append(blocks, commandRuntimeInputs(array)...)
+				continue
+			}
 		}
-		if values, ok := stringArray(value); ok && len(values) > 0 {
-			flush()
-			rows := make([]cliui.Row, 0, len(values))
-			for _, value := range values {
-				rows = append(rows, cliui.Row{Cells: []cliui.Text{cliui.Literal(value)}})
-			}
-			table, _ := cliui.Table([]cliui.Column{{Label: cliui.Literal(label)}}, rows)
-			if key == "serve" {
-				table, _ = cliui.Table([]cliui.Column{{Label: cliui.Literal("Service")}}, rows)
-				blocks = append(blocks, cliui.Section(cliui.Literal("Services"), table))
-			} else {
-				blocks = append(blocks, table)
-			}
+		if array, ok := value.([]any); ok && len(array) == 0 {
 			continue
 		}
 		if object, ok := value.(map[string]any); ok {
 			if key == "requirements" || key == "output" || key == "readiness" || key == "control" || key == "cleanup" {
-				allowed := strings.Fields(map[string]string{"requirements": "tools vars secs", "output": "mode", "readiness": "ready reason exit_code", "control": "state reason stop restart check", "cleanup": "scope state reason"}[key])
+				allowed := strings.Fields(map[string]string{"requirements": "tools vars secs", "output": "mode stdout stderr", "readiness": "ready reason exit_code", "control": "state reason stop restart check", "cleanup": "scope state reason"}[key])
 				filtered := map[string]any{}
 				for _, name := range allowed {
-					if value, ok := object[name]; ok {
+					if value, ok := object[name]; ok && (key != "output" || value != "") {
 						filtered[name] = value
 					}
 				}
@@ -127,12 +134,73 @@ func detailRemainder(data map[string]any, consumed map[string]bool, prefix strin
 			}
 		}
 		flush()
-		sectionLabel := map[string]string{"serve": "Services", "bind": "Bindings", "ready": "Readiness", "output": "Output policy", "provenance": "Provenance", "unresolved": "Unresolved"}[key]
+		sectionLabel := map[string]string{"serve": "Services", "bind": "Bindings", "ready": "Readiness", "output": "Output policy", "provenance": "Provenance", "unresolved": "Unresolved", "document": "Declared configuration"}[key]
 		if sectionLabel == "" {
 			sectionLabel = title(key)
 		}
-		blocks = append(blocks, named(sectionLabel, value)...)
+		if key == "result" {
+			blocks = append(blocks, named(sectionLabel, value)...)
+		} else {
+			blocks = append(blocks, cliui.Section(cliui.Literal(sectionLabel), detailTree(value)...))
+		}
 	}
 	flush()
 	return blocks
+}
+
+// Details that are explicitly requested keep their names and values. Group
+// nested records without reintroducing the wire-format tree into common views.
+func detailTree(value any) []cliui.Block {
+	switch node := value.(type) {
+	case map[string]any:
+		var fields []cliui.Field
+		var sections []cliui.Block
+		for _, key := range keys(node) {
+			item := node[key]
+			if argv, valid := stringArray(item); key == "exec" && valid && len(argv) != 0 {
+				fields = append(fields, cliui.Field{Label: cliui.Literal(key), Value: cliui.Literal(argvDisplay(argv))})
+				continue
+			}
+			object, _ := item.(map[string]any)
+			array, _ := item.([]any)
+			if len(object)+len(array) == 0 {
+				fields = append(fields, cliui.Field{Label: cliui.Literal(key), Value: display(item)})
+			} else {
+				sections = append(sections, cliui.Section(cliui.Literal(key), detailTree(item)...))
+			}
+		}
+		return append([]cliui.Block{cliui.Fields(fields...)}, sections...)
+	case []any:
+		blocks := make([]cliui.Block, 0, len(node))
+		for i, item := range node {
+			if scalar(item) {
+				blocks = append(blocks, cliui.Paragraph(display(item)))
+				continue
+			}
+			if row, ok := item.(map[string]any); ok {
+				label, rest := detailRow(row, i+1)
+				blocks = append(blocks, cliui.Section(cliui.Literal(label), detailTree(rest)...))
+				continue
+			}
+			blocks = append(blocks, cliui.Section(cliui.Literal(fmt.Sprintf("Entry %d", i+1)), detailTree(item)...))
+		}
+		return blocks
+	default:
+		return []cliui.Block{cliui.Paragraph(display(value))}
+	}
+}
+
+func detailRow(row map[string]any, position int) (string, map[string]any) {
+	for _, key := range []string{"key", "name", "title", "id", "instance_id", "directory"} {
+		if label := text(row[key]); label != "" {
+			rest := make(map[string]any, len(row)-1)
+			for field, value := range row {
+				if field != key {
+					rest[field] = value
+				}
+			}
+			return label, rest
+		}
+	}
+	return fmt.Sprintf("Entry %d", position), row
 }

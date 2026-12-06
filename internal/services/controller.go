@@ -123,6 +123,7 @@ func (c *executionController) close() {
 }
 
 func (c *executionController) run(ctx context.Context, args []string, dir string, env []string, in io.Reader, out, diagnostic io.Writer) (int, *protocol.Error) {
+	ctx = c.store.observeOwnership(ctx, c.record.ID, applicationRecovery)
 	ctx = process.WithCleanupStarted(ctx, func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -150,7 +151,9 @@ func (c *executionController) run(ctx context.Context, args []string, dir string
 		c.record = next
 		if config != nil {
 			preparedEnv := append([]string{}, env...)
-			c.probe = func(query context.Context) Readiness { return runProbe(query, *config, dir, preparedEnv) }
+			c.probe = func(query context.Context) Readiness {
+				return runProbe(c.store.observeOwnership(query, next.ID, readinessRecovery), *config, dir, preparedEnv)
+			}
 		}
 		c.mu.Unlock()
 		if c.launchRecorded != nil {
@@ -326,15 +329,11 @@ func (s Store) RunForeground(ctx context.Context, prepared execution.Prepared, r
 		// Execute has opened and validated the frozen input, protected the
 		// streams and admitted its value snapshot before calling this runner.
 		networkDeps := execution.Dependencies{Ports: portStore}
-		if previous.ID != "" && previous.EndedAt == nil {
+		if previous.ID != "" && (previous.EndedAt == nil || previous.State == "interrupted") {
 			if condition := execution.ValidateNetwork(command, networkDeps); condition != nil {
 				return 0, condition
 			}
-			owner := ports.RunOwner{Kind: previous.Mode, Command: previous.Command, ExecutionID: previous.ID}
-			if condition := portStore.CheckPrepared(ctx, prepared.Assignments, owner); condition != nil {
-				return 0, condition
-			}
-			stopped, condition := s.stopForegroundPredecessor(ctx, previous)
+			stopped, condition := s.stopForegroundPredecessor(ctx, previous, portStore, prepared.Assignments)
 			if condition != nil {
 				return 0, condition
 			}

@@ -2,12 +2,14 @@ package ports
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/jinyongp/devtools/internal/project"
 	"github.com/jinyongp/devtools/internal/protocol"
@@ -29,9 +31,82 @@ type runMetadata struct {
 	RunOwner
 }
 
+// DetachedOwner is the launch identity left by a managed service claim. It is
+// evidence for a platform recovery check, not permission to signal a PID.
+type DetachedOwner struct {
+	PID      int
+	Identity string
+}
+
+func (s Store) ReadDetachedOwner(ctx context.Context, instance string, expected RunOwner) (DetachedOwner, *protocol.Error) {
+	if decoded, err := hex.DecodeString(instance); err != nil || len(decoded) != 16 {
+		return DetachedOwner{}, nil
+	}
+	entries, err := os.ReadDir(s.Directory)
+	if errors.Is(err, os.ErrNotExist) {
+		return DetachedOwner{}, nil
+	}
+	if err != nil {
+		return DetachedOwner{}, storageError(err)
+	}
+	prefix := "run-" + instance + "-"
+	var owner DetachedOwner
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return DetachedOwner{}, protocol.ContextError(ctx.Err())
+		}
+		name := entry.Name()
+		if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ".lock") {
+			continue
+		}
+		file, failure := s.lock(ctx, name, false, false)
+		if failure != nil {
+			if failure.Code == "port_run_active" {
+				continue
+			}
+			return DetachedOwner{}, failure
+		}
+		if file == nil {
+			continue
+		}
+		var m runMetadata
+		if f, ok := file.(metadataFile); ok {
+			if data, err := readRunOwner(f); err == nil {
+				if json.Unmarshal(data, &m) != nil {
+					m = runMetadata{}
+				}
+			}
+		}
+		_ = file.Close()
+		if m.RunOwner != expected || m.Kind != "managed" || m.Version != 1 || m.PID <= 1 || m.Identity == "" {
+			continue
+		}
+		if generation, err := hex.DecodeString(m.Generation); err != nil || len(generation) != 16 {
+			continue
+		}
+		observed := DetachedOwner{PID: m.PID, Identity: m.Identity}
+		if owner.PID != 0 && owner != observed {
+			return DetachedOwner{}, nil
+		}
+		owner = observed
+	}
+	return owner, nil
+}
+
 type metadataFile interface {
 	io.ReadWriteSeeker
 	Truncate(int64) error
+}
+
+func readRunOwner(f metadataFile) ([]byte, error) {
+	if _, err := f.Seek(1, io.SeekStart); err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 4097))
+	if len(data) > 4096 && err == nil {
+		return nil, errors.New("run owner record exceeds its limit")
+	}
+	return data, err
 }
 
 // Byte zero is reserved for the Windows lock. Metadata starts after that byte
@@ -82,13 +157,7 @@ func activeRunError(lease io.Closer) *protocol.Error {
 	owner := unavailableOwner("metadata_unavailable")
 	f, ok := lease.(metadataFile)
 	if ok {
-		read := func() ([]byte, error) {
-			if _, err := f.Seek(1, io.SeekStart); err != nil {
-				return nil, err
-			}
-			return io.ReadAll(io.LimitReader(f, 4097))
-		}
-		data, err := read()
+		data, err := readRunOwner(f)
 		if err != nil {
 			owner = failedOwnerObservation("metadata_unavailable", err)
 		}
@@ -96,9 +165,9 @@ func activeRunError(lease io.Closer) *protocol.Error {
 			owner = unavailableOwner("legacy_run")
 		}
 		var metadata runMetadata
-		if err == nil && len(data) > 0 && len(data) <= 4096 && json.Unmarshal(data, &metadata) == nil && metadata.Version == 1 && len(metadata.Generation) == 32 && metadata.PID > 0 {
+		if err == nil && len(data) > 0 && json.Unmarshal(data, &metadata) == nil && metadata.Version == 1 && len(metadata.Generation) == 32 && metadata.PID > 0 {
 			identity, identityErr := runProcessIdentity(metadata.PID)
-			again, readErr := read()
+			again, readErr := readRunOwner(f)
 			if identityErr != nil {
 				owner = failedOwnerObservation("process_unavailable", identityErr)
 			} else if readErr != nil {

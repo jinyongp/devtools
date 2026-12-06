@@ -58,7 +58,16 @@ func ExecuteOwned(ctx context.Context, args []string, dir string, env []string, 
 		command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	}
 	command.WaitDelay = stopGrace
+	observer, observed := ctx.Value(ownershipObserverKey{}).(OwnershipObserver)
+	if observed {
+		if failure := observer.Preparing(); failure != nil {
+			return 0, failure
+		}
+	}
 	if err := command.Start(); err != nil {
+		if observed {
+			observer.Cleaned()
+		}
 		if interactive {
 			_ = tty.restoreAfterStartFailure()
 		}
@@ -72,7 +81,13 @@ func ExecuteOwned(ctx context.Context, args []string, dir string, env []string, 
 		}
 		return 0, protocol.NewError("execution_failed", "Cannot start the requested command.", 126, nil)
 	}
-	startErr := NotifyStarted(ctx)
+	var startErr *protocol.Error
+	if observed {
+		startErr = observer.Started(command.Process.Pid)
+	}
+	if startErr == nil {
+		startErr = NotifyStarted(ctx)
+	}
 	if startErr == nil && started != nil {
 		startErr = started()
 	}
@@ -80,6 +95,9 @@ func ExecuteOwned(ctx context.Context, args []string, dir string, env []string, 
 		abort, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
 		cancel(SignalError{Signal: syscall.SIGKILL})
 		cleanupErr := waitOwnedGroup(abort, command.Process.Pid, tty)
+		if cleanupErr == nil && observed {
+			observer.Cleaned()
+		}
 		_ = command.Wait()
 		if interactive {
 			_ = tty.restoreAfterStartFailure()
@@ -87,6 +105,9 @@ func ExecuteOwned(ctx context.Context, args []string, dir string, env []string, 
 		return 0, failedStart(startErr, cleanupErr, "process_group")
 	}
 	cleanupErr := waitOwnedGroup(ctx, command.Process.Pid, tty)
+	if cleanupErr == nil && observed {
+		observer.Cleaned()
+	}
 	err = command.Wait()
 	if interactive {
 		_ = tty.restoreIfOwned(command.Process.Pid)

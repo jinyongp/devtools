@@ -60,8 +60,16 @@ func TestScopeAndVersionOrderAndEquivalentActionsFollowContract(t *testing.T) {
 	}
 	out, _ = cliui.Render(publicDocument(t, "variable get", map[string]any{"profile": "app", "env": "", "directory": "/work/app", "value": "actual-value", "metadata": map[string]any{"key": "MODE", "source": "common"}, "integrity_verified": false}), cliui.Options{})
 	s := string(out)
-	if strings.Index(s, "Profile") > strings.Index(s, "Directory") || strings.Index(s, "Directory") > strings.Index(s, "Environment") || strings.Index(s, "Environment") > strings.Index(s, "Metadata only") {
-		t.Fatal("scope changed with integrity observation", s)
+	last := -1
+	for _, part := range []string{"Profile", "Directory", "Environment", "Value integrity was not checked.", "actual-value"} {
+		if position := strings.Index(s, part); position <= last {
+			t.Fatalf("missing or reordered %q: %s", part, s)
+		} else {
+			last = position
+		}
+	}
+	if strings.Contains(s, "Metadata only") {
+		t.Fatal("a delivered value is described as metadata only", s)
 	}
 	actions := []any{}
 	for _, message := range []string{"Read the page.", "Continue the same query."} {

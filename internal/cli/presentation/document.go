@@ -282,7 +282,7 @@ func actionBlocks(value any) ([]cliui.Block, bool) {
 		if len(argv) == 0 {
 			manualMessage = message
 		}
-		identity, _ := json.Marshal([]any{argv, inputs, manualMessage, action["effect"]})
+		identity, _ := json.Marshal([]any{argv, inputs, manualMessage, action["effect"], state, action["bindings"], action["input_steps"]})
 		if seen[string(identity)] {
 			continue
 		}

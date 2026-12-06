@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"sync"
 
 	"github.com/jinyongp/devtools/internal/execution"
@@ -14,18 +15,23 @@ import (
 // A non-nil selection with no predecessor permits a cold start only.
 type ForegroundReplacement struct {
 	previous string
+	recovery []recoveryTarget
 }
 
 func (s Store) ObserveForegroundReplacement(ctx context.Context, command execution.Command) (*ForegroundReplacement, *protocol.Error) {
 	defer progress.Begin(ctx, "Finding the execution to replace")()
-	previous, failure := s.foregroundPredecessor(ctx, command, "")
+	previous, failure := s.foregroundPredecessor(ctx, command, "", nil)
 	if failure != nil {
+		if failure.Code == "process_cleanup_unknown" {
+			// The initial observation precedes network and port preparation.
+			failure.Details["effects"] = "none"
+		}
 		return nil, failure
 	}
-	return &ForegroundReplacement{previous: previous.ID}, nil
+	return &ForegroundReplacement{previous: previous.ID, recovery: previous.recovery}, nil
 }
 
-func (s Store) foregroundPredecessor(ctx context.Context, command execution.Command, pinned string) (Record, *protocol.Error) {
+func (s Store) foregroundPredecessor(ctx context.Context, command execution.Command, pinned string, recovery []recoveryTarget) (Record, *protocol.Error) {
 	records, err := s.singletonRecords(ctx, command.Project.Profile, command.Project.Root, command.Name)
 	if err != nil {
 		return Record{}, err
@@ -34,13 +40,21 @@ func (s Store) foregroundPredecessor(ctx context.Context, command execution.Comm
 		return Record{}, protocol.ContextError(ctx.Err())
 	}
 	var previous, interrupted Record
+	var multipleInterrupted bool
 	for _, candidate := range records {
-		if candidate.EndedAt != nil {
+		if candidate.State == "interrupted" {
+			if candidate.StartedAt == nil {
+				// An attempt lost before spawning cannot compete with the
+				// execution it was preparing to replace.
+				if targets, err := s.recoveryTargets(ctx, candidate); err == nil && len(targets) == 0 {
+					continue
+				}
+			}
+			multipleInterrupted = multipleInterrupted || interrupted.ID != ""
+			interrupted = candidate
 			continue
 		}
-		if candidate.State == "interrupted" {
-			// A lost controller with a released lease is no longer a live contender.
-			interrupted = candidate
+		if candidate.EndedAt != nil {
 			continue
 		}
 		if previous.ID != "" {
@@ -55,23 +69,46 @@ func (s Store) foregroundPredecessor(ctx context.Context, command execution.Comm
 			if err != nil {
 				return Record{}, err
 			}
-			if ended.EndedAt == nil || ended.Cleanup.State != "complete" || !s.leaseFree(ctx, ended.ID) {
-				return Record{}, cleanupUnknown(ended)
+			if ended.EndedAt != nil && ended.Cleanup.State == "complete" && s.leaseFree(ctx, ended.ID) {
+				return ended, nil
 			}
-			return ended, nil
+			ended.recovery = recovery
+			return s.recoverablePredecessor(ctx, ended)
+		}
+		if multipleInterrupted {
+			return Record{}, foregroundSelectionError(command, "process_conflict", "Multiple interrupted executions match this command. Recover them by execution ID before replacing the command.")
 		}
 		if interrupted.ID != "" {
-			return Record{}, cleanupUnknown(interrupted)
+			return s.recoverablePredecessor(ctx, interrupted)
 		}
 		return previous, nil
 	}
 	if !previous.Control.Stop || previous.Cleanup.Scope != ownedScope() || previous.StartedAt == nil {
-		return Record{}, cleanupUnknown(previous)
+		return Record{}, foregroundCleanupBlocked(previous, "prepare")
 	}
 	if previous.Profile != command.Project.Profile || previous.Directory != command.Project.Root || previous.Command != command.Name || previous.IsolatedRoot != s.IsolatedRoot || previous.Instance == "" {
 		return Record{}, foregroundSelectionError(command, "execution_scope_mismatch", "The running execution could not be verified in this project's scope.")
 	}
 	return previous, nil
+}
+
+func (s Store) recoverablePredecessor(ctx context.Context, r Record) (Record, *protocol.Error) {
+	if r.State == "interrupted" {
+		_, marked, failure := s.readLaunchMarker(r.ID)
+		if failure != nil {
+			return Record{}, failure
+		}
+		if marked {
+			if targets, err := s.recoveryTargets(ctx, r); err == nil {
+				r.recovery = targets
+				return r, nil
+			}
+			if canceled := protocol.ContextError(ctx.Err()); canceled != nil {
+				return Record{}, canceled
+			}
+		}
+	}
+	return Record{}, foregroundCleanupBlocked(r, "prepare")
 }
 
 func foregroundSelectionError(command execution.Command, code, message string) *protocol.Error {
@@ -83,6 +120,38 @@ func foregroundSelectionError(command execution.Command, code, message string) *
 		"target":   map[string]any{"kind": "command", "name": command.Name, "profile": project.Profile, "directory": project.Root},
 		"remedies": []protocol.Remedy{action.Remedy(command.Invocation)},
 	})
+}
+
+func foregroundCleanupBlocked(previous Record, phase string) *protocol.Error {
+	condition := cleanupUnknown(previous)
+	cleanup := previous.publicContract().Cleanup
+	message := "Cleanup of the previous execution could not be verified."
+	if cleanup.State == "complete" {
+		message = "Release of the previous execution's controller lease could not be verified."
+	}
+	if phase == "prepare" {
+		switch {
+		case previous.Control.State == "lost":
+			message = "The previous execution lost its controller."
+		case previous.State == "starting":
+			message = "The previous execution is still starting."
+		case previous.Control.State == "unavailable":
+			message = "The previous execution's controller could not be reached."
+		}
+	} else if cleanup.State == "not_requested" {
+		condition.Details["facts"] = map[string]any{"cleanup": CleanupStatus{Scope: cleanup.Scope, State: "unknown", Reason: "stop_outcome_unknown"}}
+	}
+	condition.Message = fmt.Sprintf("Could not replace %q. %s", previous.Command, message)
+	condition.Details["phase"] = phase
+	if previous.Command != "" && previous.Profile != "" && previous.Directory != "" {
+		action := ports.RunInspectionAction(nil, previous.Profile, previous.Directory, previous.Command, "")
+		action.Message = "Inspect this command's service claims and TCP listeners."
+		if cleanup.State != "complete" {
+			action.Message += " A process from the previous execution may still be running."
+		}
+		condition.Details["remedies"] = []protocol.Remedy{action.Remedy(protocol.InvocationContext{IsolatedRoot: previous.IsolatedRoot})}
+	}
+	return condition
 }
 
 // lockForegroundLaunch joins the same admission order as Apply without a
@@ -106,7 +175,7 @@ func (s Store) lockForegroundLaunch(ctx context.Context, command execution.Comma
 
 func (s Store) recheckForegroundReplacement(ctx context.Context, prepared execution.Prepared, selection *ForegroundReplacement) (Record, *protocol.Error) {
 	command := prepared.Command
-	previous, err := s.foregroundPredecessor(ctx, command, selection.previous)
+	previous, err := s.foregroundPredecessor(ctx, command, selection.previous, selection.recovery)
 	if err != nil {
 		return Record{}, err
 	}
@@ -121,18 +190,40 @@ func (s Store) recheckForegroundReplacement(ctx context.Context, prepared execut
 	return previous, nil
 }
 
-func (s Store) stopForegroundPredecessor(ctx context.Context, previous Record) (bool, *protocol.Error) {
+func (s Store) stopForegroundPredecessor(ctx context.Context, previous Record, portStore ports.Store, assignments []ports.Assignment) (bool, *protocol.Error) {
 	if ctx.Err() != nil {
 		return false, protocol.ContextError(ctx.Err())
+	}
+	if previous.State != "interrupted" {
+		owner := ports.RunOwner{Kind: previous.Mode, Command: previous.Command, ExecutionID: previous.ID}
+		if condition := portStore.CheckPrepared(ctx, assignments, owner); condition != nil {
+			if condition.Code != "port_in_use" {
+				return false, condition
+			}
+			// The selected controller may have lost its port claim during
+			// preflight. Only revisit the execution already selected.
+			current, err := s.Status(ctx, previous.ID)
+			if err != nil || current.State != "interrupted" {
+				return false, condition
+			}
+			previous = current
+		}
+	}
+	if previous.State == "interrupted" {
+		result, failure, handled := s.recoverLostExecution(ctx, previous, func(owns func(int) bool) *protocol.Error {
+			return portStore.CheckRecoveredPredecessor(ctx, assignments, owns)
+		})
+		if !handled {
+			return false, foregroundCleanupBlocked(previous, "stop_previous")
+		}
+		return result.Changed, failure
 	}
 	stopped, err := s.stop(ctx, previous)
 	if err != nil || stopped.Item.Cleanup.State != "complete" {
 		if stopped.Item.ID != "" {
 			previous = stopped.Item
 		}
-		condition := cleanupUnknown(previous)
-		condition.Message = "Could not verify that the previous execution finished cleanup. The replacement did not start."
-		condition.Details["phase"] = "stop_previous"
+		condition := foregroundCleanupBlocked(previous, "stop_previous")
 		if canceled := protocol.ContextError(ctx.Err()); canceled != nil {
 			condition.ExitCode = canceled.ExitCode
 		}

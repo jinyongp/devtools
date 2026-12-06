@@ -16,6 +16,18 @@ func purposeView(d Definition, data map[string]any) (cliui.Document, bool) {
 		return document, true
 	}
 	switch d.Command {
+	case "command env", "proxy env":
+		return bindingsView(d, data)
+	case "port check":
+		return portCheckView(data), true
+	case "backup status", "dashboard status", "proxy ca status", "vault status":
+		return serviceSummaryView(d, data)
+	case "process status":
+		return processStatusView(data["item"].(map[string]any), data["values"].(map[string]any)), true
+	case "process request show", "project request show":
+		return savedExecutionRequestView(d.Title, data["item"].(map[string]any)), true
+	case "values inspect":
+		return valueInspectionView(data), true
 	case "project status":
 		if _, exists := data["observations"].([]any); exists {
 			return projectInspectionView(data), true

@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import select
 import signal
+import socket
 import struct
 import subprocess
 import termios
@@ -40,6 +41,7 @@ inject=false
 exec=["echo","last-command"]
 ''', encoding='utf-8')
 ansi = re.compile(r'\x1b\[[0-9;]*m')
+hide_cursor, show_cursor = '\x1b[?25l', '\x1b[?25h'
 
 
 def call(*args, extra=None, tty_out=False, tty_err=False, width=80, interrupt_after=None):
@@ -154,6 +156,58 @@ assert next_result.stdout.count('1 command on this page.') == 1 and 'Next' not i
 code, output, error = call('version', tty_out=True, extra={'TERM': 'dumb'})
 assert code == 0 and '\x1b[' not in output and '0.0.0-test.1' in output
 
+layout_project = Path.home() / 'layout example with a deliberately long directory name'
+layout_project.mkdir()
+with socket.socket() as reservation:
+    reservation.bind(('127.0.0.1', 0))
+    layout_port = reservation.getsockname()[1]
+(layout_project / 'devtools.toml').write_text(f'''profile="layout-fixture"
+[ports.web]
+port={layout_port}
+strict=true
+[commands.web]
+exec=["sh","-c","printf child-native"]
+serve=["web"]
+[commands.web.bind]
+HTTP_PORT={{port="web"}}
+[commands.missing]
+exec=["__missing_presentation_fixture_executable__"]
+''')
+directory = ('--dir', str(layout_project))
+code, output, error = call('--format', 'text', 'command', 'env', 'web', *directory)
+assert code == 0 and not error and 'Pending bindings' in output and 'HTTP_PORT' in output, (code, output, error)
+assert '[0]' not in output and 'Env keys' not in output, output
+code, output, error = call('--format', 'json', 'port', 'allocate', 'web', *directory)
+assert code == 0 and not error, (code, output, error)
+port = json.loads(output)['data']['item']['port']
+code, output, error = call('--format', 'text', 'port', 'check', 'web', *directory)
+assert code == 0 and not error and output.startswith(f'Port web ({port}): Free.'), (code, output, error)
+with socket.socket() as listener:
+    listener.bind(('127.0.0.1', port))
+    listener.listen()
+    code, output, error = call('--format', 'text', 'port', 'check', 'web', *directory)
+    assert code == 0 and not error and output.startswith(f'Port web ({port}): In use.'), (code, output, error)
+    assert 'TCP reachable  Yes' in output, output
+code, output, error = call('--format', 'text', 'command', 'env', 'web', *directory)
+assert code == 0 and not error and output.count('HTTP_PORT') == 1 and str(port) in output, (code, output, error)
+code, output, error = call('--format', 'text', 'config', 'inspect', *directory, tty_out=True, width=40)
+assert code == 0 and not error, (code, output, error)
+plain = ansi.sub('', output)
+assert '\n  ' + str(layout_project / 'devtools.toml') + '\n' in plain, plain
+assert '\nDeclared configuration\n' in plain and '\n  commands\n    missing\n' in plain, plain
+assert '\n    web\n' in plain and '[0]' not in plain, plain
+code, output, error = call('--format', 'text', 'doctor', *directory)
+assert code == 0 and not error, (code, output, error)
+assert 0 < output.index('__missing_presentation_fixture_executable__') < output.index('1 other command is ready.'), output
+
+code, output, error = call('--format', 'text', 'cleanup', 'maintain', '--dry-run')
+assert code == 0 and not error and output.startswith('Preview: Retention maintenance.'), (code, output, error)
+assert 'Artifacts examined' in output and 'dry_run' not in output, output
+code, output, error = call('--format', 'text', 'profile', 'rename', 'layout-fixture', 'layout-renamed')
+assert code == 0 and not error and output.startswith('Renamed profile "layout-fixture" to "layout-renamed".'), (code, output, error)
+code, output, error = call('--format', 'json', 'profile', 'inspect', 'layout-renamed')
+assert code == 0 and not error and json.loads(output)['data']['item']['profile'] == 'layout-renamed', (code, output, error)
+
 # Hold a real storage lock while the installed CLI runs through its normal
 # terminal observer. Progress must stop before the final diagnostic, including
 # on SIGINT; machine output must remain exactly one JSON envelope.
@@ -165,17 +219,23 @@ code, output, error = call('--format', 'json', *progress_args)
 assert code == 0 and not error and json.loads(output)['data']['ready']
 with (progress_root / 'data/.maintenance/lock').open('r+b') as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
-    for extra, tty, expected_feedback in [({}, True, True), ({'TERM': 'dumb'}, True, True),
+    for extra, tty, expected_feedback in [({}, True, True), ({'NO_COLOR': '1'}, True, True), ({'TERM': 'dumb'}, True, True),
                                             ({}, False, True), ({'AI_AGENT': '1'}, True, False)]:
-        code, output, error = call('--format', 'text', *progress_args, '--timeout', '700ms',
+        code, output, error = call('--format', 'text', *progress_args, '--timeout', '1250ms',
                                    extra=extra, tty_out=tty, tty_err=tty, width=110)
         assert code != 0 and not output, (code, output, error)
         assert ('Waiting for storage access' in error) == expected_feedback, error
-        if tty and not extra:
+        assert '\u00b7' not in error, error
+        if tty and 'TERM' not in extra and 'AI_AGENT' not in extra:
             assert '\r\x1b[2K' in error and 'Error:' in error.rsplit('\r\x1b[2K', 1)[1], error
-            assert re.findall(r'\r\x1b\[2K\x1b\[36m([\u2800-\u28ff])', error)[:1] == ['⠁'], error
+            assert re.findall(r'\r\x1b\[2K([\u2800-\u28ff])', ansi.sub('', error))[:1] == ['⠁'], error
+            assert error.count(hide_cursor) == error.count(show_cursor) == 1, error
+            assert error.index(hide_cursor) < error.index('Waiting for storage access') < error.index(show_cursor) < error.index('Error:'), error
+            assert '(1s)' in error, error
         elif not tty or extra.get('TERM') == 'dumb':
             assert '\x1b' not in error and '\r' not in error, error
+        else:
+            assert hide_cursor not in error and show_cursor not in error, error
     code, output, error = call('--format', 'json', *progress_args, '--timeout', '700ms',
                                tty_out=True, tty_err=True)
     assert code != 0 and not output and not json.loads(error)['ok'] and '\x1b' not in error, error
@@ -183,6 +243,8 @@ with (progress_root / 'data/.maintenance/lock').open('r+b') as lock:
                                tty_out=True, tty_err=True, interrupt_after=.7)
     assert code == 130 and not output and 'Waiting for storage access' in error, (code, error)
     assert 'Error:' in error.rsplit('\r\x1b[2K', 1)[1], error
+    assert error.count(hide_cursor) == error.count(show_cursor) == 1, error
+    assert error.index(show_cursor) < error.index('Error:'), error
 
     # Ordinary collection commands use the same progress/lock observer and
     # cancellation path, even though they have no command-specific progress UI.

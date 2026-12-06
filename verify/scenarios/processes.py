@@ -630,9 +630,39 @@ with socket.socket() as listener:
             time.sleep(.025)
         observed = api('project', 'status', 'stubborn')['observations'][0]
         assert observed['execution_id'] == execution_id and observed['control']['stop'], observed
+        recovery_files = [data_root / 'processes' / execution_id / file
+                          for file in ('recovery.json', 'readiness-recovery.json')]
+
+        def recovery_images():
+            return [json.loads(path.read_text()) if path.exists() else None for path in recovery_files]
+
+        # A launched child can signal readiness before its parent finishes
+        # publishing the durable ownership record. Exercise a controller loss
+        # after both groups have been recorded.
+        deadline = time.monotonic() + 8
+        images = recovery_images()
+        while any(not image or not image.get('scope') for image in images):
+            assert time.monotonic() < deadline and check.poll() is None, images
+            time.sleep(.025)
+            images = recovery_images()
+        app, probe = [image['scope'] for image in images]
+        assert all(image['execution_id'] == execution_id for image in images), images
+        assert app['session'] == probe['session'] == observed['owner']['pid'], images
+        assert app['group'] != probe['group'], images
+
         os.kill(observed['owner']['pid'], signal.SIGKILL)
         check.communicate(timeout=8)
-        result = mutate('stop', execution_id)
+        deadline = time.monotonic() + 8
+        lost = api('process', 'status', execution_id)['item']
+        while lost['control']['state'] != 'lost':
+            assert time.monotonic() < deadline, lost['control']
+            time.sleep(.025)
+            lost = api('process', 'status', execution_id)['item']
+        try:
+            result = mutate('stop', execution_id)
+        except AssertionError as error:
+            raise AssertionError(('published process groups', images, 'remaining records', recovery_images(),
+                                  'execution control', lost['control'], 'cleanup', lost['cleanup'])) from error
         assert result['item']['cleanup']['state'] == 'complete' and result['item']['exit_code'] is None, result
         assert mutate('stop', execution_id, '--request-id', result['request_id'])['replayed']
         with socket.socket() as available:

@@ -67,7 +67,7 @@ func (s Store) Put(ctx context.Context, kind string, body []byte) (Reference, er
 	defer root.Close()
 	if file, err := root.OpenFile(r.Digest, os.O_RDONLY); err == nil {
 		file.Close()
-		existing, err := s.Read(r)
+		existing, err := s.ReadContext(ctx, r)
 		if err != nil {
 			return r, err
 		}
@@ -104,6 +104,22 @@ func (s Store) Put(ctx context.Context, kind string, body []byte) (Reference, er
 }
 
 func (s Store) Read(r Reference) ([]byte, error) {
+	return s.ReadContext(context.Background(), r)
+}
+
+type contextReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(p)
+}
+
+func (s Store) ReadContext(ctx context.Context, r Reference) ([]byte, error) {
 	if !filepath.IsAbs(s.Root) || !r.Valid() {
 		return nil, errors.New("invalid retained reference")
 	}
@@ -133,12 +149,15 @@ func (s Store) Read(r Reference) ([]byte, error) {
 		return nil, err
 	}
 	defer reader.Close()
-	body, err := io.ReadAll(io.LimitReader(reader, r.Bytes+1))
+	body, err := io.ReadAll(io.LimitReader(contextReader{ctx, reader}, r.Bytes+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(body)) != r.Bytes || digest(r.Kind, body) != r.Digest {
 		return nil, errors.New("retained body integrity mismatch")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	return body, nil
 }

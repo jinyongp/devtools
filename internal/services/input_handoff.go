@@ -313,11 +313,11 @@ func (b *BoundInput) Close() {
 
 // finishInputPhase reads only public operation metadata, never configuration or
 // values. A failed candidate before admission must not imply the old app stopped.
-func (s Store) finishInputPhase(record *Record) {
+func (s Store) finishInputPhase(ctx context.Context, record *Record) {
 	if record.InputSnapshotID == "" || record.StartedAt != nil {
 		return
 	}
-	if saved, err := s.read(record.ID); err == nil && saved.InputSnapshotID == record.InputSnapshotID {
+	if saved, err := s.readContext(ctx, record.ID); err == nil && saved.InputSnapshotID == record.InputSnapshotID {
 		record.LaunchPhase = saved.LaunchPhase
 	}
 	if record.Previous == "" {
@@ -327,7 +327,7 @@ func (s Store) finishInputPhase(record *Record) {
 		record.Outage = true
 		return
 	}
-	if previous, err := s.read(record.Previous); err == nil && previous.EndedAt != nil {
+	if previous, err := s.readContext(ctx, record.Previous); err == nil && previous.EndedAt != nil {
 		record.Outage = true
 	}
 }

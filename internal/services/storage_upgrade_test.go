@@ -20,7 +20,7 @@ func TestStorageInspectionDeadlineBoundsRetainedBodyLockWait(t *testing.T) {
 	root := privateTempDir(t)
 	s := Store{Data: root}
 	now := time.Now().UTC()
-	if err := s.RestoreRecord(Record{ID: tasks.ID(), Profile: "app", Directory: root, Command: "web", CreatedAt: now, EndedAt: &now, State: "stopped"}); err != nil {
+	if err := s.RestoreRecord(t.Context(), Record{ID: tasks.ID(), Profile: "app", Directory: root, Command: "web", CreatedAt: now, EndedAt: &now, State: "stopped"}); err != nil {
 		t.Fatal(err)
 	}
 	prepare, err := maintenance.AcquireExclusive(context.Background(), root)
@@ -75,7 +75,7 @@ func TestProcessFormatUpgradeIsExplicitResumableAndRejectsOldReader(t *testing.T
 	if err := maintenance.Write(path, raw); err != nil {
 		t.Fatal(err)
 	}
-	if _, pe := s.StoredMetadata(); pe == nil || pe.Code != "migration_required" {
+	if _, pe := s.StoredMetadata(t.Context()); pe == nil || pe.Code != "migration_required" {
 		t.Fatal("ordinary read converted old format", pe)
 	}
 	if got, _ := os.ReadFile(path); !bytes.Equal(got, raw) {
@@ -106,7 +106,7 @@ func TestProcessFormatUpgradeIsExplicitResumableAndRejectsOldReader(t *testing.T
 	if err := maintenance.Write(path, []byte(`{"storage_version":99}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RestoreRecord(r); err == nil {
+	if err := s.RestoreRecord(t.Context(), r); err == nil {
 		t.Fatal("writer overwrote newer storage format")
 	}
 	if got, _ := os.ReadFile(path); string(got) != `{"storage_version":99}` {

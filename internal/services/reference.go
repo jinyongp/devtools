@@ -112,7 +112,7 @@ func (s Store) BindExecutionRequest(ctx context.Context, q *Request) *protocol.E
 	if idref.UUID.Exact(q.ID) {
 		return nil
 	}
-	if prior, condition := s.HasRequest(q.RequestID); condition != nil {
+	if prior, condition := s.HasRequest(ctx, q.RequestID); condition != nil {
 		return condition
 	} else if prior {
 		return RequestRecoveryError("process", q.RequestID)

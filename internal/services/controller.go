@@ -34,6 +34,7 @@ type executionController struct {
 	server         *http.Server
 	launchRecorded func()
 	stopValueWatch func()
+	beginLogDrain  func()
 }
 
 func (s Store) newController(ctx context.Context, r Record) (*executionController, error) {
@@ -125,6 +126,9 @@ func (c *executionController) close() {
 func (c *executionController) run(ctx context.Context, args []string, dir string, env []string, in io.Reader, out, diagnostic io.Writer) (int, *protocol.Error) {
 	ctx = c.store.observeOwnership(ctx, c.record.ID, applicationRecovery)
 	ctx = process.WithCleanupStarted(ctx, func() {
+		if c.beginLogDrain != nil {
+			c.beginLogDrain()
+		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		c.record.Cleanup.State, c.record.Cleanup.Reason = "pending", "owned_processes_stopping"
@@ -144,9 +148,13 @@ func (c *executionController) run(ctx context.Context, args []string, dir string
 		if next.InputSnapshotID != "" {
 			next.LaunchPhase = "spawned"
 		}
-		if err := writePrivate(c.store.path(next.ID, "record.json"), next); err != nil {
+		// The app already owns its process scope. On Unix it may receive
+		// terminal SIGINT directly while this callback is waiting on storage.
+		publish, cancel := context.WithTimeout(ctx, executionFinalizeTimeout)
+		defer cancel()
+		if err := writePrivateContext(publish, c.store.path(next.ID, "record.json"), next); err != nil {
 			c.mu.Unlock()
-			return storageErrorAt("write_execution_record", err)
+			return protocol.WithEffects(storageErrorAt("write_execution_record", err), "partial")
 		}
 		c.record = next
 		if config != nil {
@@ -172,6 +180,9 @@ func (c *executionController) run(ctx context.Context, args []string, dir string
 	})
 }
 
+// Bound storage waits after an execution crosses the native spawn boundary.
+const executionFinalizeTimeout = 2 * time.Second
+
 func (c *executionController) finish(code int, condition *protocol.Error, releaseClaim func()) error {
 	stopped := c.ctx.Err() != nil
 	// Readiness probes own separate process groups/Jobs. Finish them before
@@ -185,7 +196,9 @@ func (c *executionController) finish(code int, condition *protocol.Error, releas
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	r := &c.record
-	c.store.finishInputPhase(r)
+	finalize, cancel := context.WithTimeout(context.WithoutCancel(c.ctx), executionFinalizeTimeout)
+	defer cancel()
+	c.store.finishInputPhase(finalize, r)
 	now := time.Now().UTC()
 	r.EndedAt, r.State, r.ExitCode = &now, "exited", &code
 	r.Cleanup.State, r.Cleanup.Reason = "complete", "owned_scope_released"
@@ -204,7 +217,7 @@ func (c *executionController) finish(code int, condition *protocol.Error, releas
 	if r.StartedAt == nil {
 		r.ExitCode = nil
 	}
-	return writePrivate(c.store.path(r.ID, "record.json"), *r)
+	return writePrivateContext(finalize, c.store.path(r.ID, "record.json"), *r)
 }
 
 func (s Store) serveExecution(ctx context.Context, id string, inherited *os.File, execute Execute) error {
@@ -237,7 +250,7 @@ func (s Store) serveExecution(ctx context.Context, id string, inherited *os.File
 		}
 	}
 	defer lease.unlockClose()
-	r, condition := s.read(id)
+	r, condition := s.readContext(ctx, id)
 	if condition != nil || r.EndedAt != nil {
 		return errors.New("invalid execution")
 	}
@@ -249,7 +262,22 @@ func (s Store) serveExecution(ctx context.Context, id string, inherited *os.File
 	defer c.close()
 	var output io.Writer = io.Discard
 	if r.Capture {
-		output = &boundedLog{path: s.path(id, "output.log")}
+		logCtx, cancelLog := context.WithCancelCause(c.ctx)
+		defer cancelLog(nil)
+		output = &boundedLog{ctx: logCtx, path: s.path(id, "output.log")}
+		// The child may exit with an output copy still waiting on storage.
+		// Start the drain budget when owned-scope cleanup begins.
+		var logDrain *time.Timer
+		c.beginLogDrain = func() {
+			logDrain = time.AfterFunc(executionFinalizeTimeout, func() {
+				cancelLog(context.DeadlineExceeded)
+			})
+		}
+		defer func() {
+			if logDrain != nil {
+				logDrain.Stop()
+			}
+		}()
 	}
 	code := 0
 	runner := func(ctx context.Context, args []string, dir string, env []string, in io.Reader, out, diagnostic io.Writer) (int, *protocol.Error) {
@@ -314,7 +342,9 @@ func (s Store) RunForeground(ctx context.Context, prepared execution.Prepared, r
 	if err != nil {
 		now := time.Now().UTC()
 		r.EndedAt, r.State, r.Reason = &now, "failed", "control_start_failed"
-		_ = writePrivate(s.path(r.ID, "record.json"), r)
+		finalize, cancel := context.WithTimeout(context.WithoutCancel(ctx), executionFinalizeTimeout)
+		_ = writePrivateContext(finalize, s.path(r.ID, "record.json"), r)
+		cancel()
 		condition := storageErrorAt("start_execution_control", err)
 		condition.Details["phase"] = "register_execution"
 		return 0, condition
@@ -338,7 +368,7 @@ func (s Store) RunForeground(ctx context.Context, prepared execution.Prepared, r
 				return 0, condition
 			}
 			if stopped {
-				if err := c.noteForegroundOutage(); err != nil {
+				if err := c.noteForegroundOutage(ctx); err != nil {
 					return 0, err
 				}
 			}
@@ -371,17 +401,26 @@ func (s Store) RunForeground(ctx context.Context, prepared execution.Prepared, r
 	if err := c.finish(code, condition, func() {
 		releaseClaims()
 		prepared.Release()
-	}); err != nil && condition == nil {
-		condition = storageErrorAt("finish_foreground_execution", err)
+	}); err != nil {
+		if condition == nil {
+			condition = protocol.ContextError(ctx.Err())
+			if condition == nil && code == 130 {
+				condition = protocol.ContextError(context.Canceled)
+			}
+			if condition == nil {
+				condition = storageErrorAt("finish_foreground_execution", err)
+			}
+		}
+		condition = protocol.WithEffects(condition, "unknown")
 	}
 	return code, condition
 }
 
-func (c *executionController) noteForegroundOutage() *protocol.Error {
+func (c *executionController) noteForegroundOutage(ctx context.Context) *protocol.Error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.record.Outage = true
-	if err := writePrivate(c.store.path(c.record.ID, "record.json"), c.record); err != nil {
+	if err := writePrivateContext(ctx, c.store.path(c.record.ID, "record.json"), c.record); err != nil {
 		return storageErrorAt("write_execution_record", err)
 	}
 	return nil

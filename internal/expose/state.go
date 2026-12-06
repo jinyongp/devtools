@@ -57,6 +57,10 @@ func Failure(code string) *protocol.Error {
 func validID(id string) bool          { return (network.RouteRef{Scope: "global", RouteID: id}).Valid() }
 func (s Store) Path(id string) string { return filepath.Join(s.Data, "exposures", id+".json") }
 func (s Store) Read(id string) (Record, *protocol.Error) {
+	return s.ReadContext(context.Background(), id)
+}
+
+func (s Store) ReadContext(ctx context.Context, id string) (Record, *protocol.Error) {
 	if !validID(id) {
 		return Record{}, Failure("invalid_argument")
 	}
@@ -65,7 +69,10 @@ func (s Store) Read(id string) (Record, *protocol.Error) {
 		if errors.Is(e, os.ErrNotExist) {
 			return r, Failure("exposure_not_found")
 		}
-		body, err := (retainedbody.Store{Root: s.Data}).ReadReference(s.Path(id))
+		body, err := (retainedbody.Store{Root: s.Data}).ReadReferenceContext(ctx, s.Path(id))
+		if condition := protocol.ContextError(ctx.Err()); condition != nil {
+			return r, condition
+		}
 		if err != nil || json.Unmarshal(body, &r) != nil {
 			return r, Failure("invalid_storage")
 		}

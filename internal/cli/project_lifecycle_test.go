@@ -402,7 +402,7 @@ func TestProjectLogsSelectsCurrentCanonicalProjectExecution(t *testing.T) {
 		if err := tasks.PrivateDir(filepath.Join(dataRoot, "processes", record.ID)); err != nil {
 			t.Fatal(err)
 		}
-		if err := (services.Store{Data: dataRoot}).RestoreRecord(record); err != nil {
+		if err := (services.Store{Data: dataRoot}).RestoreRecord(t.Context(), record); err != nil {
 			t.Fatal(err)
 		}
 		content := []byte("CURRENT")
@@ -448,7 +448,7 @@ func TestProjectLogsRequiresOneActiveCapturedExecution(t *testing.T) {
 	if err := tasks.PrivateDir(filepath.Join(dataRoot, "processes", uncaptured.ID)); err != nil {
 		t.Fatal(err)
 	}
-	if err := (services.Store{Data: dataRoot}).RestoreRecord(uncaptured); err != nil {
+	if err := (services.Store{Data: dataRoot}).RestoreRecord(t.Context(), uncaptured); err != nil {
 		t.Fatal(err)
 	}
 	code, out, diagnostic = invoke(t, newApp([]services.Record{uncaptured}), "", "project", "logs", "web", "--dir", root)

@@ -39,7 +39,7 @@ func TestWindowsConcurrentRecordPublication(t *testing.T) {
 					return
 				default:
 				}
-				records, failure := store.StoredRecords()
+				records, failure := store.StoredRecords(t.Context())
 				if failure != nil {
 					failures <- fmt.Errorf("read: %s %v", failure.Code, failure.Details)
 					return

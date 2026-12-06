@@ -73,14 +73,14 @@ func TestDynamicCompletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	record := services.Record{ID: processID, Profile: "other", Command: "worker", Directory: projectDir, State: "running", CreatedAt: time.Now().UTC()}
-	if err := (services.Store{Data: filepath.Dir(managerData)}).RestoreRecord(record); err != nil {
+	if err := (services.Store{Data: filepath.Dir(managerData)}).RestoreRecord(t.Context(), record); err != nil {
 		t.Fatal(err)
 	}
 	store, issue := a.serviceStore()
 	if issue != nil {
 		t.Fatal(issue)
 	}
-	if records, issue := store.StoredRecords(); issue != nil || len(records) != 1 || records[0].ID != processID {
+	if records, issue := store.StoredRecords(t.Context()); issue != nil || len(records) != 1 || records[0].ID != processID {
 		t.Fatal("process fixture must satisfy the private storage contract", records, issue)
 	}
 	// A new command/option needs only entity metadata; the resolver must not

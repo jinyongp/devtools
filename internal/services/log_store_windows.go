@@ -11,7 +11,7 @@ import (
 	"github.com/jinyongp/devtools/internal/platformfs"
 )
 
-func acquireLogLock(ctx context.Context, logPath string, exclusive bool) (func(), error) {
+func openLogLock(logPath string, exclusive bool) (*platformfs.File, error) {
 	root, err := platformfs.OpenRoot(filepath.Dir(logPath), exclusive)
 	if err != nil {
 		return nil, err
@@ -25,6 +25,14 @@ func acquireLogLock(ctx context.Context, logPath string, exclusive bool) (func()
 	if !exclusive && errors.Is(err, os.ErrNotExist) {
 		return nil, &maintenance.QueryPreparationError{State: "initialization_required", Cause: err, Passive: true}
 	}
+	return file, err
+}
+
+func acquireLogLock(ctx context.Context, logPath string, exclusive bool) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	file, err := openLogLock(logPath, exclusive)
 	if err != nil {
 		return nil, err
 	}

@@ -88,7 +88,7 @@ func (s Store) ValueUses(ctx context.Context, p project.Context) ([]ValueUse, *p
 		}
 		items = append(items, ValueUse{Kind: "declared", Command: name, Directory: p.Root, Env: command.Env, Selection: command.Selection, Policy: &policy, Values: observation})
 	}
-	records, e := s.StoredRecords()
+	records, e := s.StoredRecords(ctx)
 	if e != nil {
 		return nil, e
 	}

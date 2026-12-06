@@ -194,7 +194,7 @@ func (c Catalog) storageNamesHeld(ctx context.Context) ([]string, *protocol.Erro
 	for _, instance := range portState.Instances {
 		seen[instance.Profile] = true
 	}
-	processProfiles, processErr := (services.Store{Data: c.Data}).ProfileNames()
+	processProfiles, processErr := (services.Store{Data: c.Data}).ProfileNames(ctx)
 	if processErr != nil {
 		return nil, processErr
 	}

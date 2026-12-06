@@ -24,7 +24,7 @@ func TestBoundedMaintenanceKeepsLivePeerSummaryAndReplay(t *testing.T) {
 	old := services.Record{ID: tasks.ID(), Profile: "app-a", Directory: root, Command: "api", Instance: "shared", CreatedAt: ended.Add(-time.Hour), EndedAt: &ended, State: "stopped", Capture: true}
 	live := services.Record{ID: tasks.ID(), Profile: old.Profile, Directory: root, Command: "web", Instance: old.Instance, CreatedAt: now, State: "running"}
 	for _, r := range []services.Record{old, live} {
-		if err := s.RestoreRecord(r); err != nil {
+		if err := s.RestoreRecord(t.Context(), r); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -91,7 +91,7 @@ func TestMaintenanceUsesRecordedEndAndKeepsUnresolvedResult(t *testing.T) {
 	recent := now.Add(-6 * 24 * time.Hour)
 	rows := []services.Record{{ID: tasks.ID(), Profile: "app-a", Directory: root, Command: "missing", CreatedAt: old, State: "unknown"}, {ID: tasks.ID(), Profile: "app-a", Directory: root, Command: "failed", CreatedAt: old, EndedAt: &old, State: "failed"}, {ID: tasks.ID(), Profile: "app-a", Directory: root, Command: "recent", CreatedAt: old, EndedAt: &recent, State: "stopped", Capture: true}}
 	for _, r := range rows {
-		if err := s.RestoreRecord(r); err != nil {
+		if err := s.RestoreRecord(t.Context(), r); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -104,7 +104,7 @@ func TestMaintenanceUsesRecordedEndAndKeepsUnresolvedResult(t *testing.T) {
 			t.Fatal(pe)
 		}
 	}
-	stored, pe := s.StoredMetadata()
+	stored, pe := s.StoredMetadata(t.Context())
 	if pe != nil {
 		t.Fatal(pe)
 	}

@@ -28,10 +28,17 @@ func (s Store) WriteReference(ctx context.Context, path, kind string, body []byt
 	if err != nil {
 		return err
 	}
-	return maintenance.Write(path, raw)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return maintenance.WriteContext(ctx, path, raw)
 }
 
 func (s Store) ReadReference(path string) ([]byte, error) {
+	return s.ReadReferenceContext(context.Background(), path)
+}
+
+func (s Store) ReadReferenceContext(ctx context.Context, path string) ([]byte, error) {
 	initial, err := maintenance.Read(path, MaxBytes)
 	if err != nil {
 		return nil, err
@@ -40,7 +47,7 @@ func (s Store) ReadReference(path string) ([]byte, error) {
 	if json.Unmarshal(initial, &header) != nil || header.Version == 0 {
 		return nil, storageupgrade.Required("archives")
 	}
-	unlock, err := s.Query(context.Background())
+	unlock, err := s.Query(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -56,5 +63,5 @@ func (s Store) ReadReference(path string) ([]byte, error) {
 	if e.Version != 2 || !e.Body.Valid() {
 		return nil, errors.New("unsupported archive format")
 	}
-	return s.Read(e.Body)
+	return s.ReadContext(ctx, e.Body)
 }

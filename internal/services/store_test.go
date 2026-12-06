@@ -687,7 +687,7 @@ func TestArchivedMarkerExcludesExecutionWithoutHidingCorruption(t *testing.T) {
 	}
 	archiveID := tasks.ID()
 	archivedAt := time.Now().UTC()
-	if err := s.WriteArchiveMarker(record, archiveID, archivedAt); err != nil {
+	if err := s.WriteArchiveMarker(t.Context(), record, archiveID, archivedAt); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(s.path(id, "record.json")); err != nil {
@@ -697,21 +697,21 @@ func TestArchivedMarkerExcludesExecutionWithoutHidingCorruption(t *testing.T) {
 	if _, err := s.Status(context.Background(), id); err == nil || err.Code != "process_not_found" {
 		t.Fatalf("archived status = %v", err)
 	}
-	if records, err := s.StoredRecords(); err != nil || len(records) != 0 {
+	if records, err := s.StoredRecords(t.Context()); err != nil || len(records) != 0 {
 		t.Fatalf("stored records = %#v %v", records, err)
 	}
 	if records, err := s.List(context.Background(), ""); err != nil || len(records) != 0 {
 		t.Fatalf("listed records = %#v %v", records, err)
 	}
-	owner, err := s.ArchivedOwner(id)
+	owner, err := s.ArchivedOwner(t.Context(), id)
 	if err != nil || owner.Legacy || owner.Profile != "app" || owner.ArchiveID != archiveID || owner.EndedAt == nil || !owner.EndedAt.Equal(ended) || owner.Capture == nil || !*owner.Capture {
 		t.Fatalf("archived owner = %#v %v", owner, err)
 	}
 
-	if err := s.RemoveArchiveMarker(id, archiveID); err != nil {
+	if err := s.RemoveArchiveMarker(t.Context(), id, archiveID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.StoredRecords(); err == nil || err.Code != "io_error" {
+	if _, err := s.StoredRecords(t.Context()); err == nil || err.Code != "io_error" {
 		t.Fatalf("unmarked hole was accepted: %v", err)
 	}
 }
@@ -729,10 +729,10 @@ func TestLegacyArchiveProofExcludesPreMarkerExecutionHole(t *testing.T) {
 	if _, err := s.Status(context.Background(), id); err == nil || err.Code != "process_not_found" {
 		t.Fatalf("legacy archived status = %v", err)
 	}
-	if records, err := s.StoredRecords(); err != nil || len(records) != 0 {
+	if records, err := s.StoredRecords(t.Context()); err != nil || len(records) != 0 {
 		t.Fatalf("legacy proof did not exclude hole: %#v %v", records, err)
 	}
-	owner, err := s.ArchivedOwner(id)
+	owner, err := s.ArchivedOwner(t.Context(), id)
 	if err != nil || !owner.Legacy || owner.Profile != "app" || owner.ArchiveID != first || !owner.ArchivedAt.Equal(archivedAt) || owner.EndedAt != nil || owner.Capture != nil {
 		t.Fatalf("legacy owner = %#v %v", owner, err)
 	}
@@ -756,7 +756,7 @@ func TestRestoredOrConflictingLegacyProofDoesNotHideExecutionHole(t *testing.T) 
 				t.Fatal(err)
 			}
 			setup(t, s, id)
-			if _, err := s.StoredRecords(); err == nil || err.Code != "io_error" {
+			if _, err := s.StoredRecords(t.Context()); err == nil || err.Code != "io_error" {
 				t.Fatalf("invalid legacy proof hid execution hole: %v", err)
 			}
 		})
@@ -771,7 +771,7 @@ func TestArchiveMarkerMustMatchCoexistingRecord(t *testing.T) {
 	if err := writePrivate(s.path(id, "record.json"), record); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.WriteArchiveMarker(record, tasks.ID(), time.Now().UTC()); err != nil {
+	if err := s.WriteArchiveMarker(t.Context(), record, tasks.ID(), time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	record.Capture = true
@@ -788,7 +788,7 @@ func TestWriteArchiveMarkerRequiresCurrentExecution(t *testing.T) {
 	id := tasks.ID()
 	ended := time.Now().UTC()
 	record := Record{ID: id, Profile: "app", Directory: privateTempDir(t), CreatedAt: ended.Add(-time.Hour), EndedAt: &ended, State: "stopped"}
-	if err := s.WriteArchiveMarker(record, tasks.ID(), time.Now().UTC()); err == nil || err.Code != "revision_conflict" {
+	if err := s.WriteArchiveMarker(t.Context(), record, tasks.ID(), time.Now().UTC()); err == nil || err.Code != "revision_conflict" {
 		t.Fatalf("marker was created without a current record: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(s.root(), id)); !os.IsNotExist(err) {

@@ -167,10 +167,6 @@ func (s Store) Navigation(ctx context.Context, q NavigationSelection, declaratio
 
 // Kept separate from status observation so storage preparation can publish a
 // metadata index without contacting supervisors.
-func (s Store) navigationRecords() ([]Record, *protocol.Error) {
-	return s.navigationRecordsContext(context.Background())
-}
-
 func (s Store) navigationRecordsContext(ctx context.Context) ([]Record, *protocol.Error) {
 	items := []Record{}
 	entries, err := os.ReadDir(s.root())
@@ -190,7 +186,7 @@ func (s Store) navigationRecordsContext(ctx context.Context) ([]Record, *protoco
 		d, err := readDiskRecord(s.path(entry.Name(), "record.json"))
 		if errors.Is(err, os.ErrNotExist) {
 			// Explicitly archived records have no active navigation row.
-			if _, e := s.ArchivedOwner(entry.Name()); e != nil {
+			if _, e := s.ArchivedOwner(ctx, entry.Name()); e != nil {
 				return nil, e
 			}
 			continue
@@ -208,7 +204,9 @@ func (s Store) navigationRecordsContext(ctx context.Context) ([]Record, *protoco
 	return items, nil
 }
 
-func (s Store) StoredMetadata() ([]Record, *protocol.Error) { return s.navigationRecords() }
+func (s Store) StoredMetadata(ctx context.Context) ([]Record, *protocol.Error) {
+	return s.navigationRecordsContext(ctx)
+}
 
 func serviceKey(profile, directory, command string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(profile+"\x00"+directory+"\x00"+command)))

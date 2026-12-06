@@ -254,6 +254,9 @@ func (s Store) update(ctx context.Context, fn func(*State) (bool, *protocol.Erro
 	if e != nil {
 		return e
 	}
+	if condition := protocol.ContextError(ctx.Err()); condition != nil {
+		return condition
+	}
 	if !changed {
 		if committed != nil {
 			return committed()
@@ -298,7 +301,10 @@ func (s Store) update(ctx context.Context, fn func(*State) (bool, *protocol.Erro
 	if len(b) > registryDocumentLimit {
 		return fail("invalid_storage")
 	}
-	if e := s.publishRegistry(b); e != nil {
+	if condition := protocol.ContextError(ctx.Err()); condition != nil {
+		return condition
+	}
+	if e := s.publishRegistry(ctx, b); e != nil {
 		return e
 	}
 	if committed != nil {

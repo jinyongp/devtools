@@ -46,7 +46,7 @@ func TestStorageDoctorResourceFailuresPreserveCompletedTargets(t *testing.T) {
 				switch domain {
 				case "processes":
 					now := time.Now().UTC()
-					if err := (services.Store{Data: root}).RestoreRecord(services.Record{ID: id, Profile: "fixture", Directory: root, Command: "web", State: "stopped", CreatedAt: now, EndedAt: &now}); err != nil {
+					if err := (services.Store{Data: root}).RestoreRecord(t.Context(), services.Record{ID: id, Profile: "fixture", Directory: root, Command: "web", State: "stopped", CreatedAt: now, EndedAt: &now}); err != nil {
 						t.Fatal(err)
 					}
 					resource = filepath.Join(id, "record.json")

@@ -24,13 +24,13 @@ func (a *App) registerProcessRequests() {
 			Name: group + " request show", Description: "Read a saved request without reading current project configuration or resuming work. Saved results describe the original operation; inspect execution status separately.",
 			Arguments: []Argument{{Name: "request-id", Required: true, Pattern: uuidPattern}},
 			Output:    savedRequestSchema(result),
-			Run: func(_ context.Context, _ IO, r Request) (any, *protocol.Error) {
+			Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
 				if group == "process" {
 					s, e := a.serviceStore()
 					if e != nil {
 						return nil, e
 					}
-					item, e := s.InspectRequest(r.Args[0])
+					item, e := s.InspectRequest(ctx, r.Args[0])
 					return map[string]any{"item": item}, e
 				}
 				m, e := a.projectLifecycleManager()

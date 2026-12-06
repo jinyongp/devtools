@@ -2,15 +2,80 @@ package services
 
 import (
 	"context"
+	"io"
+	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jinyongp/devtools/internal/execution"
+	"github.com/jinyongp/devtools/internal/maintenance"
 	"github.com/jinyongp/devtools/internal/project"
+	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/tasks"
 )
+
+func TestCanceledBeforeSupervisorStartIsAReplayableTerminalResult(t *testing.T) {
+	store := Store{Data: privateTempDir(t)}
+	r := Record{ID: tasks.ID(), Profile: "app", Directory: privateTempDir(t), Command: "web", Mode: "managed", State: "starting", CreatedAt: time.Now().UTC()}
+	lease, condition := store.prepareLaunchContext(t.Context(), r)
+	if condition != nil {
+		t.Fatal(condition)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, condition := store.finishUnspawned(ctx, lease, r, "launch_canceled"); condition != nil {
+		t.Fatal(condition)
+	}
+	retry, condition := store.start(t.Context(), Request{Action: "start", RequestID: r.ID}, "")
+	if condition != nil || retry.Item.ID != r.ID || retry.Item.StartedAt != nil || retry.Item.EndedAt == nil ||
+		retry.Item.Cleanup.State != "complete" || !store.leaseFree(t.Context(), r.ID) {
+		t.Fatalf("unexpected replay of unspawned execution: %+v, %v", retry.Item, condition)
+	}
+	if canceled := launchResultFailure("start", retry); canceled == nil || canceled.Code != "canceled" || canceled.ExitCode != 130 {
+		t.Fatalf("retry did not replay the cancellation: %v", canceled)
+	}
+}
+
+func TestSpawnedProcessDoesNotWaitIndefinitelyToPublishRunningState(t *testing.T) {
+	store := Store{Data: privateTempDir(t)}
+	r := Record{ID: tasks.ID(), Profile: "app", Directory: privateTempDir(t), Command: "fixture", Mode: "foreground", State: "starting", CreatedAt: time.Now().UTC()}
+	lease, condition := store.prepareLaunchContext(t.Context(), r)
+	if condition != nil {
+		t.Fatal(condition)
+	}
+	defer lease.unlockClose()
+	controller, err := store.newController(t.Context(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.close()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := maintenance.LockExclusive(t.Context(), filepath.Join(store.Data, ".retained-bodies.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	done := make(chan *protocol.Error, 1)
+	go func() {
+		_, condition := controller.run(controller.ctx, []string{executable, "-test.run=^$"}, r.Directory, os.Environ(), nil, io.Discard, io.Discard)
+		done <- condition
+	}()
+	select {
+	case condition := <-done:
+		if condition == nil || condition.Code != "deadline_exceeded" || condition.Details["effects"] != "partial" {
+			t.Fatalf("startup publication returned %#v", condition)
+		}
+	case <-time.After(executionFinalizeTimeout + 5*time.Second):
+		controller.cancel()
+		t.Fatal("running record publication crossed its storage budget")
+	}
+}
 
 func TestForegroundReplacementDoesNotRetargetAnInterveningSuccessor(t *testing.T) {
 	store := Store{Data: privateTempDir(t)}

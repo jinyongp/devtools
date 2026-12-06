@@ -51,7 +51,7 @@ func TestCompletionSelectsObservedCapabilitiesAndRetainedLogs(t *testing.T) {
 			}
 		}
 		records[name] = record
-		if issue := store.RestoreRecord(record); issue != nil {
+		if issue := store.RestoreRecord(t.Context(), record); issue != nil {
 			t.Fatal(issue)
 		}
 		if record.EndedAt == nil && name != "lost" {
@@ -95,7 +95,7 @@ func TestActiveCompletionSkipsIndexedHistoryAndObservesNewControllers(t *testing
 	store := Store{Data: privateTempDir(t)}
 	now := time.Now().UTC()
 	ended := Record{ID: tasks.ID(), Profile: "app", Directory: store.Data, Command: "old", State: "exited", CreatedAt: now, EndedAt: &now}
-	if err := store.RestoreRecord(ended); err != nil {
+	if err := store.RestoreRecord(t.Context(), ended); err != nil {
 		t.Fatal(err)
 	}
 	if e := store.PrepareCompletionIndex(ctx); e != nil {
@@ -114,7 +114,7 @@ func TestActiveCompletionSkipsIndexedHistoryAndObservesNewControllers(t *testing
 		_ = json.NewEncoder(w).Encode(live)
 	}))
 	defer server.Close()
-	if err := store.RestoreRecord(live); err != nil {
+	if err := store.RestoreRecord(t.Context(), live); err != nil {
 		t.Fatal(err)
 	}
 	if err := writePrivate(store.path(live.ID, "control.json"), control{ID: live.ID, Address: server.URL, Token: strings.Repeat("f", 64)}); err != nil {
@@ -149,7 +149,7 @@ func TestStopCompletionIncludesTheOnlyControllerWhenStatusTakesLongerThanOneProb
 		_ = json.NewEncoder(w).Encode(live)
 	}))
 	defer server.Close()
-	if e := store.RestoreRecord(live); e != nil {
+	if e := store.RestoreRecord(t.Context(), live); e != nil {
 		t.Fatal(e)
 	}
 	if err := writePrivate(store.path(live.ID, "control.json"), control{ID: live.ID, Address: server.URL, Token: token}); err != nil {

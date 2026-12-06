@@ -7,14 +7,14 @@ import (
 	"github.com/jinyongp/devtools/internal/protocol"
 )
 
-func (s Store) publishRegistry(b []byte) *protocol.Error {
+func (s Store) publishRegistry(ctx context.Context, b []byte) *protocol.Error {
 	r, err := platformfs.OpenRoot(s.Directory, false)
 	if err != nil {
 		return storageError()
 	}
 	defer r.Close()
-	if err = r.WriteFile(context.Background(), "registry.json", b, true); err != nil {
-		return storageError()
+	if err = r.WriteFile(ctx, "registry.json", b, true); err != nil {
+		return storageError(err)
 	}
 	return nil
 }

@@ -41,7 +41,7 @@ func validAttempt(a Attempt) bool {
 	return a.Version == 1 && validID(a.ID) && project.ValidProfile(a.Profile) && filepath.IsAbs(a.Directory) && a.Command != "" && !a.CreatedAt.IsZero() && !a.UpdatedAt.Before(a.CreatedAt)
 }
 
-func (s Store) prepareAttempt(q Request) (Attempt, *protocol.Error) {
+func (s Store) prepareAttempt(ctx context.Context, q Request) (Attempt, *protocol.Error) {
 	var a Attempt
 	err := tasks.ReadPrivate(s.attemptPath(q.RequestID), &a)
 	if err == nil {
@@ -56,7 +56,7 @@ func (s Store) prepareAttempt(q Request) (Attempt, *protocol.Error) {
 	a = Attempt{Version: 1, ID: q.RequestID, Action: q.Action, State: "starting", CreatedAt: time.Now().UTC()}
 	a.UpdatedAt = a.CreatedAt
 	if q.Action == "start" {
-		if r, e := s.read(q.RequestID); e == nil {
+		if r, e := s.readContext(ctx, q.RequestID); e == nil {
 			a.Profile, a.Directory, a.Instance, a.Command, a.Env = r.Profile, r.Directory, r.Instance, r.Command, r.Env
 		} else if e.Code != "process_not_found" {
 			return a, e
@@ -69,7 +69,7 @@ func (s Store) prepareAttempt(q Request) (Attempt, *protocol.Error) {
 			a.Env = p.Commands[q.Command].Env
 		}
 	} else {
-		r, e := s.read(q.ID)
+		r, e := s.readContext(ctx, q.ID)
 		if e != nil {
 			return a, e
 		}
@@ -134,7 +134,7 @@ func (s Store) RecordPreparationFailure(ctx context.Context, q Request, conditio
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return storageErrorAt("read_attempt", err)
 	}
-	a, err := s.prepareAttempt(q)
+	a, err := s.prepareAttempt(ctx, q)
 	if err != nil {
 		return err
 	}

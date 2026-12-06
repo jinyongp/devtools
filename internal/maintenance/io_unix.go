@@ -4,6 +4,7 @@
 package maintenance
 
 import (
+	"context"
 	"errors"
 	"github.com/jinyongp/devtools/internal/platformfs"
 
@@ -12,6 +13,10 @@ import (
 )
 
 func Write(path string, data []byte) error {
+	return WriteContext(context.Background(), path, data)
+}
+
+func WriteContext(ctx context.Context, path string, data []byte) error {
 	dir := filepath.Dir(path)
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		return e
@@ -38,6 +43,9 @@ func Write(path string, data []byte) error {
 	}
 	if closeErr != nil {
 		return closeErr
+	}
+	if e = ctx.Err(); e != nil {
+		return e
 	}
 	if e = os.Rename(f.Name(), path); e != nil {
 		return e

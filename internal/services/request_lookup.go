@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"encoding/hex"
 	"errors"
 	"os"
@@ -16,13 +17,13 @@ type RequestStatus struct {
 	Result    *Result `json:"result,omitempty"`
 }
 
-func (s Store) InspectRequest(id string) (RequestStatus, *protocol.Error) {
+func (s Store) InspectRequest(ctx context.Context, id string) (RequestStatus, *protocol.Error) {
 	out := RequestStatus{RequestID: id, State: "pending"}
 	if !validID(id) {
 		return out, failure("invalid_argument")
 	}
 	var value receipt
-	e := s.readReceipt(filepath.Join(s.root(), "receipts", id+".json"), &value)
+	e := s.readReceiptContext(ctx, filepath.Join(s.root(), "receipts", id+".json"), &value)
 	if errors.Is(e, os.ErrNotExist) {
 		return out, protocol.NewError("request_not_found", "No saved process request exists in this store.", 3, nil)
 	}
@@ -44,12 +45,12 @@ func (s Store) InspectRequest(id string) (RequestStatus, *protocol.Error) {
 
 // HasRequest lets initiating CLIs retain legacy request semantics before doing
 // any new network preparation. Apply remains the authority for replay and hashes.
-func (s Store) HasRequest(id string) (bool, *protocol.Error) {
+func (s Store) HasRequest(ctx context.Context, id string) (bool, *protocol.Error) {
 	if !validID(id) {
 		return false, failure("invalid_argument")
 	}
 	var value receipt
-	e := s.readReceipt(filepath.Join(s.root(), "receipts", id+".json"), &value)
+	e := s.readReceiptContext(ctx, filepath.Join(s.root(), "receipts", id+".json"), &value)
 	if errors.Is(e, os.ErrNotExist) {
 		return false, nil
 	}

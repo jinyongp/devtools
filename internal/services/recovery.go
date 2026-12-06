@@ -190,8 +190,10 @@ func (s Store) recoverLostExecution(ctx context.Context, previous Record, before
 	now := time.Now().UTC()
 	current.EndedAt, current.State, current.Reason, current.ExitCode = &now, "stopped", "controller_recovered", nil
 	current.Cleanup = CleanupStatus{Scope: "process_group", State: "complete", Reason: "recovered_process_group"}
-	s.finishInputPhase(&current)
-	if err := writePrivate(s.path(current.ID, "record.json"), current); err != nil {
+	finalize, cancel := context.WithTimeout(context.WithoutCancel(ctx), executionFinalizeTimeout)
+	defer cancel()
+	s.finishInputPhase(finalize, &current)
+	if err := writePrivateContext(finalize, s.path(current.ID, "record.json"), current); err != nil {
 		return Result{Item: previous, Changed: changed}, protocol.WithEffects(storageErrorAt("save_execution_recovery", err), "unknown"), true
 	}
 	return Result{Item: current, Changed: true}, nil, true

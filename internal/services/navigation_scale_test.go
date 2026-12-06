@@ -95,7 +95,7 @@ func TestProfileNamesDoesNotOpenHistoricalProcessBodies(t *testing.T) {
 	}
 	// The referenced bodies deliberately do not exist. Profile discovery depends
 	// only on valid metadata, including records whose detail has been retired.
-	names, condition := s.ProfileNames()
+	names, condition := s.ProfileNames(t.Context())
 	if condition != nil || strings.Join(names, ",") != "selected,zeta" {
 		t.Fatal(names, condition)
 	}

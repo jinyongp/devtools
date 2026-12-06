@@ -25,7 +25,7 @@ func TestProcessStatusResolvesUniquePrefix(t *testing.T) {
 		if err := tasks.PrivateDir(filepath.Join(store.Data, "processes", id)); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.RestoreRecord(services.Record{ID: id, Profile: "prefix", Directory: dir, Command: "prefix", State: "exited", CreatedAt: now, EndedAt: &now}); err != nil {
+		if err := store.RestoreRecord(t.Context(), services.Record{ID: id, Profile: "prefix", Directory: dir, Command: "prefix", State: "exited", CreatedAt: now, EndedAt: &now}); err != nil {
 			t.Fatal(err)
 		}
 	}

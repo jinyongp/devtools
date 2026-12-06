@@ -188,7 +188,7 @@ func TestProjectInspectionCancellationPreservesPartialReport(t *testing.T) {
 		t.Fatal(condition)
 	}
 	now := time.Now().UTC()
-	if err := store.RestoreRecord(services.Record{ID: tasks.ID(), Profile: "app", Directory: dir, Command: "web", State: "running", CreatedAt: now, StartedAt: &now}); err != nil {
+	if err := store.RestoreRecord(t.Context(), services.Record{ID: tasks.ID(), Profile: "app", Directory: dir, Command: "web", State: "running", CreatedAt: now, StartedAt: &now}); err != nil {
 		t.Fatal(err)
 	}
 	release, err := maintenance.LockExclusive(context.Background(), filepath.Join(store.Data, ".retained-bodies.lock"))

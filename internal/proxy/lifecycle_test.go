@@ -1158,6 +1158,49 @@ func TestManagerMapsStopCancellation(t *testing.T) {
 	}
 }
 
+func TestFailedProxySpawnLeavesPendingReceiptWhenReconciliationIsBlocked(t *testing.T) {
+	manager := testManager(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	locked := make(chan func(), 1)
+	manager.Spawn = func(_, _ string) error {
+		release, err := tasks.Lock(ctx, manager.path("transition.lock"))
+		if err != nil {
+			return err
+		}
+		locked <- sync.OnceFunc(release)
+		return errors.New("fixture spawn failure")
+	}
+	port := testPort()
+	request := Request{Action: "start", Port: &port, RequestID: tasks.ID()}
+	result := make(chan *protocol.Error, 1)
+	go func() {
+		_, condition := manager.Apply(ctx, request)
+		result <- condition
+	}()
+	select {
+	case release := <-locked:
+		defer release()
+	case condition := <-result:
+		t.Fatalf("exited before the transition lock was held: %v", condition)
+	case <-time.After(4 * time.Second):
+		t.Fatal("spawn was never reached")
+	}
+	cancel()
+	select {
+	case condition := <-result:
+		if condition == nil || condition.Code != "proxy_pending" || condition.ExitCode != 130 || condition.Details["effects"] != "unknown" {
+			t.Fatalf("unexpected cancellation result: %#v", condition)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("proxy cancellation waited for the transition lock")
+	}
+	var saved receipt
+	if err := tasks.ReadPrivate(manager.path(filepath.Join("receipts", request.RequestID+".json")), &saved); err != nil || saved.Done || saved.AttemptID == "" {
+		t.Fatalf("expected anchored pending receipt, got %#v %v", saved, err)
+	}
+}
+
 func TestManagerMapsTransitionLockCancellation(t *testing.T) {
 	for _, test := range []struct {
 		name string

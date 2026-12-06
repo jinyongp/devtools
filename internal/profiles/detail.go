@@ -114,7 +114,7 @@ func (c Catalog) listHeld(ctx context.Context) ([]Summary, *protocol.Error) {
 	for _, instance := range portState.Instances {
 		instanceCounts[instance.Profile]++
 	}
-	processRecords, err := (services.Store{Data: c.Data}).StoredRecords()
+	processRecords, err := (services.Store{Data: c.Data}).StoredRecords(ctx)
 	if err != nil {
 		return nil, err
 	}

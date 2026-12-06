@@ -3,6 +3,7 @@ package services
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -119,6 +120,109 @@ func TestBoundedLogLockHonorsCancellation(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed > 500*time.Millisecond {
 		t.Fatalf("log lock cancellation waited too long: %v", elapsed)
+	}
+}
+
+func TestCapturedLogWriterUnblocksWhenExecutionStops(t *testing.T) {
+	path := filepath.Join(privateTempDir(t), "output.log")
+	release, err := acquireLogLock(t.Context(), path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	writer := &boundedLog{ctx: ctx, path: path}
+	done := make(chan error, 1)
+	go func() {
+		_, err := writer.Write([]byte("uncommitted output"))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		release()
+		t.Fatalf("writer crossed the exclusive lock: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case err := <-done:
+		release()
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		release()
+		<-done
+		t.Fatal("log writer stayed blocked after execution cancellation")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("canceled writer published its pending bytes: %v", err)
+	}
+}
+
+func TestCapturedLogDrainDeadlineReportsIncompleteOutput(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(context.DeadlineExceeded)
+	writer := &boundedLog{ctx: ctx, path: filepath.Join(privateTempDir(t), "output.log")}
+	if n, err := writer.Write([]byte("pending output")); n != 0 || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected a drain timeout, got %d bytes and %v", n, err)
+	}
+}
+
+func TestCapturedLogWriteSurvivesContentionWhileExecutionIsRunning(t *testing.T) {
+	path := filepath.Join(privateTempDir(t), "output.log")
+	release, err := acquireLogLock(t.Context(), path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := &boundedLog{ctx: t.Context(), path: path}
+	done := make(chan error, 1)
+	go func() {
+		_, err := writer.Write([]byte("late output"))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		release()
+		t.Fatalf("live execution lost its log write while waiting: %v", err)
+	case <-time.After(executionFinalizeTimeout + 250*time.Millisecond):
+	}
+	release()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("log writer did not resume after release")
+	}
+	body, err := os.ReadFile(path)
+	if err != nil || string(body) != "late output" {
+		t.Fatalf("unexpected log bytes %q, %v", body, err)
+	}
+}
+
+func TestCapturedExecutionCanPublishTerminalRecordDuringLogContention(t *testing.T) {
+	store := Store{Data: privateTempDir(t)}
+	record := Record{ID: tasks.ID(), Profile: "app", Directory: privateTempDir(t), Command: "web", Capture: true, State: "running", CreatedAt: time.Now().UTC()}
+	if err := store.RestoreRecord(t.Context(), record); err != nil {
+		t.Fatal(err)
+	}
+	release, err := acquireLogLock(t.Context(), store.path(record.ID, "output.log"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	now := time.Now().UTC()
+	record.EndedAt, record.State = &now, "exited"
+	if err := store.RestoreRecord(ctx, record); err != nil {
+		t.Fatalf("final record depended on a held log lock: %v", err)
+	}
+	got, condition := store.Status(ctx, record.ID)
+	if condition != nil || got.State != "exited" || got.EndedAt == nil {
+		t.Fatalf("terminal record was not observable: %+v, %v", got, condition)
 	}
 }
 

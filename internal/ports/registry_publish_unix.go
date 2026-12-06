@@ -3,13 +3,14 @@
 package ports
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 
 	"github.com/jinyongp/devtools/internal/protocol"
 )
 
-func (s Store) publishRegistry(b []byte) *protocol.Error {
+func (s Store) publishRegistry(ctx context.Context, b []byte) *protocol.Error {
 	f, err := os.CreateTemp(s.Directory, ".update-*")
 	if err != nil {
 		return storageError()
@@ -22,6 +23,9 @@ func (s Store) publishRegistry(b []byte) *protocol.Error {
 	closeErr := f.Close()
 	if err != nil || closeErr != nil {
 		return storageError()
+	}
+	if condition := protocol.ContextError(ctx.Err()); condition != nil {
+		return condition
 	}
 	if os.Rename(f.Name(), filepath.Join(s.Directory, "registry.json")) != nil {
 		return storageError()

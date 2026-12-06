@@ -48,11 +48,11 @@ func validateLANListener(l network.Listener, httpPort, httpsPort int) *protocol.
 	return nil
 }
 
-func (r *networkRuntime) exposure(q exposureRPCRequest) (expose.Public, *protocol.Error) {
+func (r *networkRuntime) exposure(ctx context.Context, q exposureRPCRequest) (expose.Public, *protocol.Error) {
 	r.exposureMu.Lock()
 	defer r.exposureMu.Unlock()
 	store := expose.Store{Data: r.manager.Data}
-	record, e := store.Read(q.ID)
+	record, e := store.ReadContext(ctx, q.ID)
 	if e != nil {
 		return expose.Public{}, e
 	}
@@ -141,7 +141,7 @@ func (r *networkRuntime) exposure(q exposureRPCRequest) (expose.Public, *protoco
 		session, e := provider.Start(r.ctx, record, "http://"+socket.Addr().String())
 		if e != nil {
 			x.bridge.Close()
-			if existing, readErr := store.Read(record.ID); readErr == nil && existing.Generation == record.Generation {
+			if existing, readErr := store.ReadContext(r.ctx, record.ID); readErr == nil && existing.Generation == record.Generation {
 				record.ProviderOwner = existing.ProviderOwner
 				record.URL = existing.URL
 			}

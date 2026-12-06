@@ -38,7 +38,7 @@ func TestProcessCurrentSummarizes313RecordsAndHistoryReachesEveryExecution(t *te
 		if e := tasks.PrivateDir(filepath.Join(s.Data, "processes", r.ID)); e != nil {
 			t.Fatal(e)
 		}
-		if e := s.RestoreRecord(r); e != nil {
+		if e := s.RestoreRecord(t.Context(), r); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -46,7 +46,7 @@ func TestProcessCurrentSummarizes313RecordsAndHistoryReachesEveryExecution(t *te
 	if e := tasks.PrivateDir(filepath.Join(s.Data, "processes", r.ID)); e != nil {
 		t.Fatal(e)
 	}
-	if e := s.RestoreRecord(r); e != nil {
+	if e := s.RestoreRecord(t.Context(), r); e != nil {
 		t.Fatal(e)
 	}
 	// A live supervisor keeps this fixture independent of the time spent writing

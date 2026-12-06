@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/jinyongp/devtools/internal/installstorage"
 	"github.com/jinyongp/devtools/internal/progress"
@@ -22,7 +23,11 @@ func updateHomebrew(ctx context.Context, executable string) (any, *protocol.Erro
 	command := exec.CommandContext(ctx, brew, "--prefix", homebrewFormula)
 	var output updateOutput
 	command.Stdout = &output
+	command.WaitDelay = time.Second
 	err = command.Run()
+	if condition := protocol.ContextError(ctx.Err()); condition != nil {
+		return nil, condition
+	}
 	prefix := strings.TrimSpace(string(output.Bytes()))
 	if err != nil || output.truncated || !filepath.IsAbs(prefix) {
 		return nil, protocol.NewError("homebrew_unavailable", "Cannot locate the devtools Homebrew formula.", 3, nil)
@@ -35,6 +40,9 @@ func updateHomebrew(ctx context.Context, executable string) (any, *protocol.Erro
 	finish := progress.Begin(ctx, "Updating the devtools Homebrew formula")
 	err = exec.CommandContext(ctx, brew, "upgrade", homebrewFormula).Run()
 	finish()
+	if condition := protocol.ContextError(ctx.Err()); condition != nil {
+		return nil, protocol.WithEffects(condition, "unknown")
+	}
 	if err != nil {
 		return nil, protocol.NewError("homebrew_upgrade_failed", "Homebrew did not confirm the update. Check the formula installation before resuming.", 3, map[string]any{
 			"remedies": []protocol.Remedy{protocol.LocalAction([]string{"devtools", "update", "--resume"}, nil, "Resume the installed version if Homebrew already published it.", "value_write").Remedy(protocol.InvocationContext{})},
@@ -47,13 +55,18 @@ func updateHomebrew(ctx context.Context, executable string) (any, *protocol.Erro
 	output = updateOutput{}
 	command = exec.CommandContext(ctx, candidate, "--format", "json", "version")
 	command.Stdout = &output
+	command.WaitDelay = time.Second
 	var observed struct {
 		OK   bool `json:"ok"`
 		Data struct {
 			Version string `json:"version"`
 		} `json:"data"`
 	}
-	if command.Run() != nil || output.truncated || json.Unmarshal(output.Bytes(), &observed) != nil || !observed.OK || observed.Data.Version == "" {
+	err = command.Run()
+	if condition := protocol.ContextError(ctx.Err()); condition != nil {
+		return nil, protocol.WithEffects(condition, "unknown")
+	}
+	if err != nil || output.truncated || json.Unmarshal(output.Bytes(), &observed) != nil || !observed.OK || observed.Data.Version == "" {
 		return nil, protocol.NewError("homebrew_upgrade_failed", "Cannot verify the updated devtools executable.", 3, nil)
 	}
 	changed := candidate != previous

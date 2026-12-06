@@ -171,7 +171,7 @@ func (a *App) registerProcesses() {
 			if action == "start" {
 				p, resolveErr := a.resolveStoredProject(r.Options["dir"], "")
 				if resolveErr != nil {
-					recorded, readErr := s.HasRequest(q.RequestID)
+					recorded, readErr := s.HasRequest(ctx, q.RequestID)
 					if readErr != nil {
 						return nil, readErr
 					}

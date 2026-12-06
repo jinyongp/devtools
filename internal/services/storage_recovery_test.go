@@ -48,10 +48,10 @@ func TestExplicitProcessUpgradeResumesAfterCommittedStep(t *testing.T) {
 	for _, id := range ids {
 		before[id], _ = os.ReadFile(s.path(id, "record.json"))
 	}
-	if _, pe := s.StoredMetadata(); pe != nil {
+	if _, pe := s.StoredMetadata(t.Context()); pe != nil {
 		t.Fatal(pe)
 	}
-	if _, pe := s.StoredRecords(); pe != nil {
+	if _, pe := s.StoredRecords(t.Context()); pe != nil {
 		t.Fatal(pe)
 	}
 	for _, id := range ids {

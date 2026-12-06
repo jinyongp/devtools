@@ -195,7 +195,7 @@ func TestDashboardProcessRestartPreStopValidationPreservesRunningExecution(t *te
 	if response.Code != 400 || !strings.Contains(response.Body.String(), "\"code\":\"executable_not_found\"") {
 		t.Fatalf("restart response: %d %s", response.Code, response.Body.String())
 	}
-	storedBytes, err := (services.Store{Data: data}).RecordBytes(id)
+	storedBytes, err := (services.Store{Data: data}).RecordBytes(t.Context(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestDashboardProcessRestartPreStopValidationPreservesRunningExecution(t *te
 		t.Fatalf("dashboard pre-stop validation stopped the old process: %#v", stored)
 	}
 	stored.ProxyMode = true
-	if err := (services.Store{Data: data}).RestoreRecord(stored); err != nil {
+	if err := (services.Store{Data: data}).RestoreRecord(t.Context(), stored); err != nil {
 		t.Fatal(err)
 	}
 	request = httptest.NewRequest("POST", server.registry.Address+"/api/actions", strings.NewReader(string(requestBody)))
@@ -219,7 +219,7 @@ func TestDashboardProcessRestartPreStopValidationPreservesRunningExecution(t *te
 	if response.Code != 400 || !strings.Contains(response.Body.String(), "network_preparation_required") || !strings.Contains(response.Body.String(), "devtools process restart") {
 		t.Fatal("proxy restart must direct the user to the CLI", response.Code, response.Body)
 	}
-	body, e := (services.Store{Data: data}).RecordBytes(id)
+	body, e := (services.Store{Data: data}).RecordBytes(t.Context(), id)
 	if e != nil || json.Unmarshal(body, &stored) != nil || stored.EndedAt != nil {
 		t.Fatal("proxy restart stopped the original", e)
 	}

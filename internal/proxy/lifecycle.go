@@ -475,7 +475,7 @@ func (m Manager) spawnAttempt(ctx context.Context, record Record) (Status, *prot
 	}
 	if spawnErr := spawn(m.Data, record.AttemptID); spawnErr != nil {
 		now := time.Now().UTC()
-		_, changed, transitionErr := m.changeAttempt(context.Background(), record.AttemptID, func(active *Record) bool {
+		_, changed, transitionErr := m.finalizeAttempt(ctx, record.AttemptID, func(active *Record) bool {
 			if active.State != "starting" || active.EndedAt != nil {
 				return false
 			}
@@ -483,7 +483,14 @@ func (m Manager) spawnAttempt(ctx context.Context, record Record) (Status, *prot
 			return true
 		})
 		if transitionErr != nil {
-			return Status{}, proxyStorageError()
+			if errors.Is(transitionErr, context.DeadlineExceeded) {
+				condition := protocol.WithEffects(proxyFailure("proxy_pending"), "unknown")
+				if ctx.Err() == context.Canceled {
+					condition.ExitCode = 130
+				}
+				return Status{}, condition
+			}
+			return Status{}, protocol.WithEffects(proxyStorageError(), "unknown")
 		}
 		if changed {
 			return Status{}, proxyFailure("proxy_start_failed")
@@ -960,7 +967,7 @@ func (m Manager) Serve(ctx context.Context, attemptID string) error {
 	}
 	port, portErr := m.reservedPort()
 	if portErr != nil || port == 0 {
-		m.failAttempt(attemptID, "reservation_unavailable")
+		m.failAttempt(ctx, attemptID, "reservation_unavailable")
 		return errors.New("proxy reservation unavailable")
 	}
 	listen := m.Listen
@@ -969,7 +976,7 @@ func (m Manager) Serve(ctx context.Context, attemptID string) error {
 	}
 	listeners, err := listen(port)
 	if err != nil {
-		m.failAttempt(attemptID, "listener_bind_failed")
+		m.failAttempt(ctx, attemptID, "listener_bind_failed")
 		return err
 	}
 	closeListeners := func() {
@@ -980,18 +987,18 @@ func (m Manager) Serve(ctx context.Context, attemptID string) error {
 	defer closeListeners()
 	controlListener, err := m.listenControl(ctx)
 	if err != nil {
-		m.failAttempt(attemptID, "control_bind_failed")
+		m.failAttempt(ctx, attemptID, "control_bind_failed")
 		return err
 	}
 	defer controlListener.Close()
 	tokenBytes := make([]byte, 32)
 	if _, err = rand.Read(tokenBytes); err != nil {
-		m.failAttempt(attemptID, "control_token_failed")
+		m.failAttempt(ctx, attemptID, "control_token_failed")
 		return err
 	}
 	control := proxyControl{Address: "http://" + controlListener.Addr().String(), Token: hex.EncodeToString(tokenBytes)}
 	if err = m.write("control.json", control); err != nil {
-		m.failAttempt(attemptID, "control_storage_failed")
+		m.failAttempt(ctx, attemptID, "control_storage_failed")
 		return err
 	}
 	serveCtx, cancel := context.WithCancel(ctx)
@@ -1050,7 +1057,7 @@ func (m Manager) Serve(ctx context.Context, attemptID string) error {
 		return true
 	})
 	if err != nil || !changed {
-		m.failAttempt(attemptID, "record_storage_failed")
+		m.failAttempt(ctx, attemptID, "record_storage_failed")
 		if err != nil {
 			return err
 		}
@@ -1070,7 +1077,7 @@ func (m Manager) Serve(ctx context.Context, attemptID string) error {
 	}
 	closeProxy()
 	now = time.Now().UTC()
-	_, changed, err = m.changeAttempt(context.Background(), attemptID, func(active *Record) bool {
+	_, changed, err = m.finalizeAttempt(ctx, attemptID, func(active *Record) bool {
 		if active.State != "running" || active.EndedAt != nil {
 			return false
 		}
@@ -1089,15 +1096,22 @@ func (m Manager) Serve(ctx context.Context, attemptID string) error {
 	return nil
 }
 
-func (m Manager) failAttempt(attemptID, reason string) {
+func (m Manager) failAttempt(ctx context.Context, attemptID, reason string) {
 	now := time.Now().UTC()
-	_, _, _ = m.changeAttempt(context.Background(), attemptID, func(active *Record) bool {
+	_, _, _ = m.finalizeAttempt(ctx, attemptID, func(active *Record) bool {
 		if active.State != "starting" || active.EndedAt != nil {
 			return false
 		}
 		active.State, active.Reason, active.EndedAt = "failed", reason, &now
 		return true
 	})
+}
+
+// A committed proxy attempt still needs reconciliation after cancellation.
+func (m Manager) finalizeAttempt(ctx context.Context, attemptID string, change func(*Record) bool) (Record, bool, error) {
+	finalize, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	return m.changeAttempt(finalize, attemptID, change)
 }
 
 func (m Manager) changeAttempt(ctx context.Context, attemptID string, change func(*Record) bool) (Record, bool, error) {

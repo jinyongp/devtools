@@ -42,6 +42,7 @@ func ExecuteOwned(ctx context.Context, args []string, dir string, env []string, 
 		startErr = started()
 	}
 	if startErr != nil {
+		notifyCleanupStarted(ctx)
 		return 0, failedStart(startErr, child.abort(), "windows_job")
 	}
 	code, err := child.wait(ctx)

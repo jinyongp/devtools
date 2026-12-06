@@ -16,10 +16,7 @@ import (
 	"github.com/jinyongp/devtools/internal/platformfs"
 )
 
-func acquireLogLock(ctx context.Context, logPath string, exclusive bool) (func(), error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
+func openLogLock(logPath string, exclusive bool) (*os.File, error) {
 	dir := filepath.Dir(logPath)
 	if err := privateLogDirectory(dir); err != nil {
 		return nil, err
@@ -38,6 +35,17 @@ func acquireLogLock(ctx context.Context, logPath string, exclusive bool) (func()
 	}
 	if _, err := privateLogFile(file); err != nil {
 		_ = file.Close()
+		return nil, err
+	}
+	return file, nil
+}
+
+func acquireLogLock(ctx context.Context, logPath string, exclusive bool) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	file, err := openLogLock(logPath, exclusive)
+	if err != nil {
 		return nil, err
 	}
 	mode := syscall.LOCK_SH | syscall.LOCK_NB

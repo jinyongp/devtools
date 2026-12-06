@@ -3,6 +3,7 @@
 package tasks
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 
@@ -27,6 +28,10 @@ func PrivateDir(path string) error {
 }
 
 func WritePrivate(path string, v any) error {
+	return WritePrivateContext(context.Background(), path, v)
+}
+
+func WritePrivateContext(ctx context.Context, path string, v any) error {
 	b, e := json.Marshal(v)
 	if e != nil {
 		return e
@@ -45,6 +50,9 @@ func WritePrivate(path string, v any) error {
 	}
 	if c != nil {
 		return c
+	}
+	if e = ctx.Err(); e != nil {
+		return e
 	}
 	if e = os.Rename(f.Name(), path); e != nil {
 		return e

@@ -50,7 +50,7 @@ func runProbe(ctx context.Context, p project.ReadyProbe, dir string, env []strin
 }
 
 func (s Store) Check(ctx context.Context, id string) (Record, *protocol.Error) {
-	r, e := s.read(id)
+	r, e := s.readContext(ctx, id)
 	if e != nil {
 		return r, e
 	}

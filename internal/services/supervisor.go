@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 
 	"io"
 
@@ -41,6 +42,7 @@ func (s Store) ServeWithLease(ctx context.Context, id string, leaseFile *os.File
 // one logical record. Cross-process readers and cleanup synchronize through the
 // bounded log store's advisory lock.
 type boundedLog struct {
+	ctx   context.Context
 	mu    sync.Mutex
 	path  string
 	stats *logIOStats
@@ -49,5 +51,18 @@ type boundedLog struct {
 func (l *boundedLog) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return (boundedLogStore{path: l.path, stats: l.stats}).write(p)
+	ctx := l.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	n, err := (boundedLogStore{path: l.path, stats: l.stats}).writeContext(ctx, p)
+	if errors.Is(err, context.Canceled) {
+		if errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
+			return n, context.DeadlineExceeded
+		}
+		// Stop draining new output once the execution is canceled. Any bytes
+		// already committed to the bounded log remain readable.
+		return len(p), nil
+	}
+	return n, err
 }

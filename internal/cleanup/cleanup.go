@@ -133,12 +133,12 @@ func write(path string, v any) error {
 }
 func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 
-func (e Engine) writeArchive(id string, payload []byte, archive Archive) error {
+func (e Engine) writeArchive(ctx context.Context, id string, payload []byte, archive Archive) error {
 	kind := "archive_payload"
 	if archive.Kind == "completed_process" {
 		kind = "process_record"
 	}
-	if err := (retainedbody.Store{Root: e.Data}).WriteReference(context.Background(), e.archivePath(id, "payload"), kind, payload); err != nil {
+	if err := (retainedbody.Store{Root: e.Data}).WriteReference(ctx, e.archivePath(id, "payload"), kind, payload); err != nil {
 		return err
 	}
 	return write(e.archivePath(id, "entry.json"), archive)
@@ -298,7 +298,7 @@ func (e Engine) scan(ctx context.Context, profile string) ([]candidate, *protoco
 		}
 	}
 	manager := services.Store{Data: e.Data}
-	records, pe := manager.StoredRecords()
+	records, pe := manager.StoredRecords(ctx)
 	if pe != nil {
 		return nil, pe
 	}
@@ -335,7 +335,7 @@ func (e Engine) scan(ctx context.Context, profile string) ([]candidate, *protoco
 			}
 		}
 	}
-	archived, pe := manager.ArchivedExecutions(profile)
+	archived, pe := manager.ArchivedExecutions(ctx, profile)
 	if pe != nil {
 		return nil, pe
 	}
@@ -477,6 +477,9 @@ func (e Engine) Preview(ctx context.Context, profile string) (Plan, *protocol.Er
 	if err != nil {
 		return out, err
 	}
+	if condition := protocol.ContextError(ctx.Err()); condition != nil {
+		return out, condition
+	}
 	s := snapshot{ID: tasks.ID(), Expires: time.Now().UTC().Add(retention.CleanupPreviewTTL), Profile: profile, Items: items}
 	if err := write(filepath.Join(e.Cache, "cleanup", s.ID+".json"), s); err != nil {
 		return out, fail("storage_error", err)
@@ -564,7 +567,7 @@ func (e Engine) selectedFromSnapshot(plan snapshot, ids []string) ([]candidate, 
 	return selected, nil
 }
 
-func (e Engine) archivedCandidate(c candidate) (Archive, []byte, bool, *protocol.Error) {
+func (e Engine) archivedCandidate(ctx context.Context, c candidate) (Archive, []byte, bool, *protocol.Error) {
 	var archive Archive
 	err := tasks.ReadPrivate(e.archivePath(c.ID, "entry.json"), &archive)
 	if errors.Is(err, os.ErrNotExist) {
@@ -576,7 +579,7 @@ func (e Engine) archivedCandidate(c candidate) (Archive, []byte, bool, *protocol
 	if archive.Item != c.Item || archive.RestoredAt != nil || archive.PurgedAt != nil {
 		return archive, nil, false, fail("revision_conflict")
 	}
-	payload, err := (retainedbody.Store{Root: e.Data}).ReadReference(e.archivePath(c.ID, "payload"))
+	payload, err := (retainedbody.Store{Root: e.Data}).ReadReferenceContext(ctx, e.archivePath(c.ID, "payload"))
 	if err != nil {
 		return archive, nil, false, fail("storage_error", err)
 	}
@@ -585,7 +588,7 @@ func (e Engine) archivedCandidate(c candidate) (Archive, []byte, bool, *protocol
 		if executionID == "" {
 			return archive, nil, false, fail("storage_error")
 		}
-		owner, ownerErr := (services.Store{Data: e.Data}).LogOwner(executionID)
+		owner, ownerErr := (services.Store{Data: e.Data}).LogOwner(ctx, executionID)
 		if ownerErr != nil {
 			return archive, nil, false, fail("revision_conflict")
 		}
@@ -713,7 +716,7 @@ func (e Engine) Apply(ctx context.Context, planID string, ids []string, requestI
 			current[c.Kind+":"+c.Source] = c
 		}
 		for _, c := range selected {
-			if _, _, archived, archiveErr := e.archivedCandidate(c); archiveErr != nil {
+			if _, _, archived, archiveErr := e.archivedCandidate(ctx, c); archiveErr != nil {
 				return out, archiveErr
 			} else if archived {
 				continue
@@ -723,6 +726,9 @@ func (e Engine) Apply(ctx context.Context, planID string, ids []string, requestI
 				return out, fail("revision_conflict")
 			}
 		}
+		if condition := protocol.ContextError(ctx.Err()); condition != nil {
+			return out, condition
+		}
 		previous = receipt{Plan: planID, IDs: ids, Items: append([]candidate{}, selected...), Result: out}
 		if err := write(receiptPath, previous); err != nil {
 			return out, fail("storage_error", err)
@@ -730,8 +736,17 @@ func (e Engine) Apply(ctx context.Context, planID string, ids []string, requestI
 	}
 
 	for _, c := range selected {
+		if condition := protocol.ContextError(ctx.Err()); condition != nil {
+			if len(out.Archives) > 0 {
+				condition = protocol.WithEffects(condition, "partial")
+			}
+			return out, condition
+		}
 		archive, retireErr := e.retire(ctx, c)
 		if retireErr != nil {
+			if len(out.Archives) > 0 {
+				retireErr = protocol.WithEffects(retireErr, "partial")
+			}
 			return out, retireErr
 		}
 		if mergeErr := mergeArchive(&out, archive); mergeErr != nil {
@@ -755,14 +770,14 @@ func cleanupProcessError(err *protocol.Error) *protocol.Error {
 	switch err.Code {
 	case "revision_conflict", "process_not_found", "process_active":
 		return fail("revision_conflict")
-	case "canceled":
+	case "canceled", "deadline_exceeded":
 		return err
 	default:
 		return fail("storage_error")
 	}
 }
 
-func (e Engine) retireCompletedProcess(c candidate, archive Archive, already bool) (Archive, *protocol.Error) {
+func (e Engine) retireCompletedProcess(ctx context.Context, c candidate, archive Archive, already bool) (Archive, *protocol.Error) {
 	manager := services.Store{Data: e.Data}
 	executionID := e.executionIDFromProcessSource(c.Source)
 	if executionID == "" {
@@ -773,7 +788,7 @@ func (e Engine) retireCompletedProcess(c candidate, archive Archive, already boo
 		if !already {
 			return archive, fail("revision_conflict")
 		}
-		owner, ownerErr := manager.ArchivedOwner(executionID)
+		owner, ownerErr := manager.ArchivedOwner(ctx, executionID)
 		if ownerErr != nil {
 			return archive, cleanupProcessError(ownerErr)
 		}
@@ -788,18 +803,21 @@ func (e Engine) retireCompletedProcess(c candidate, archive Archive, already boo
 	if err != nil || digest(body) != c.Stamp {
 		return archive, fail("revision_conflict")
 	}
-	logical, readErr := manager.RecordBytes(executionID)
+	logical, readErr := manager.RecordBytes(ctx, executionID)
 	var record services.Record
+	if condition := protocol.ContextError(ctx.Err()); condition != nil {
+		return archive, condition
+	}
 	if readErr != nil || json.Unmarshal(logical, &record) != nil || record.ID != executionID || record.Profile != c.Profile || record.EndedAt == nil {
 		return archive, fail("storage_error")
 	}
 	if !already {
-		if err := e.writeArchive(c.ID, logical, archive); err != nil {
+		if err := e.writeArchive(ctx, c.ID, logical, archive); err != nil {
 			return archive, fail("storage_error", err)
 		}
 	}
-	if markerErr := manager.WriteArchiveMarker(record, c.ID, archive.ArchivedAt); markerErr != nil {
-		return archive, cleanupProcessError(markerErr)
+	if markerErr := manager.WriteArchiveMarker(ctx, record, c.ID, archive.ArchivedAt); markerErr != nil {
+		return archive, protocol.WithEffects(cleanupProcessError(markerErr), "partial")
 	}
 	if err := removeAndSync(c.Source); err != nil {
 		return archive, fail("storage_error", err)
@@ -813,8 +831,9 @@ func (e Engine) retireExpiredLog(ctx context.Context, c candidate, archive Archi
 		return archive, fail("storage_error")
 	}
 	manager := services.Store{Data: e.Data}
+	archivePublished := already
 	exists, retireErr := manager.RetireLog(ctx, executionID, func(body []byte) *protocol.Error {
-		owner, ownerErr := manager.LogOwner(executionID)
+		owner, ownerErr := manager.LogOwner(ctx, executionID)
 		if ownerErr != nil {
 			return cleanupProcessError(ownerErr)
 		}
@@ -823,13 +842,17 @@ func (e Engine) retireExpiredLog(ctx context.Context, c candidate, archive Archi
 			return fail("revision_conflict")
 		}
 		if !already {
-			if err := e.writeArchive(c.ID, body, archive); err != nil {
+			if err := e.writeArchive(ctx, c.ID, body, archive); err != nil {
 				return fail("storage_error", err)
 			}
+			archivePublished = true
 		}
 		return nil
 	})
 	if retireErr != nil {
+		if archivePublished {
+			retireErr = protocol.WithEffects(retireErr, "partial")
+		}
 		return archive, retireErr
 	}
 	if !exists && !already {
@@ -839,7 +862,7 @@ func (e Engine) retireExpiredLog(ctx context.Context, c candidate, archive Archi
 }
 
 func (e Engine) retire(ctx context.Context, c candidate) (Archive, *protocol.Error) {
-	archive, _, already, archiveErr := e.archivedCandidate(c)
+	archive, _, already, archiveErr := e.archivedCandidate(ctx, c)
 	if archiveErr != nil {
 		return archive, archiveErr
 	}
@@ -849,19 +872,26 @@ func (e Engine) retire(ctx context.Context, c candidate) (Archive, *protocol.Err
 
 	switch c.Kind {
 	case "completed_tasks":
-		return e.retireCompletedTasks(c, archive, already)
+		return e.retireCompletedTasks(ctx, c, archive, already)
 	case "completed_process":
-		return e.retireCompletedProcess(c, archive, already)
+		return e.retireCompletedProcess(ctx, c, archive, already)
 	case "expired_log":
 		return e.retireExpiredLog(ctx, c, archive, already)
 	case "missing_instance":
 		ps := ports.Store{Directory: filepath.Join(e.Data, "ports")}
+		archivePublished := already
 		err := ps.Update(ctx, func(st *ports.State) (bool, *protocol.Error) {
 			i := st.ByID(c.Source)
 			if i == nil && already {
 				return false, nil
 			}
-			if i == nil || !missing(i.Directory) || (services.Store{Data: e.Data}).Active(ctx, i.ID) != nil {
+			if i == nil || !missing(i.Directory) {
+				return false, fail("revision_conflict")
+			}
+			if condition := (services.Store{Data: e.Data}).Active(ctx, i.ID); condition != nil {
+				if canceled := protocol.ContextError(ctx.Err()); canceled != nil {
+					return false, canceled
+				}
 				return false, fail("revision_conflict")
 			}
 			if st.Network != nil {
@@ -874,7 +904,10 @@ func (e Engine) retire(ctx context.Context, c candidate) (Archive, *protocol.Err
 			value := location{Instance: *i, Assignments: []ports.Assignment{}}
 			for _, assignment := range st.Assignments {
 				if assignment.ID == i.ID {
-					if ps.Active(ctx, i.ID, assignment.Name) != nil {
+					if condition := ps.Active(ctx, i.ID, assignment.Name); condition != nil {
+						if canceled := protocol.ContextError(ctx.Err()); canceled != nil {
+							return false, canceled
+						}
 						return false, fail("revision_conflict")
 					}
 					free, err := ports.Available(assignment.Port)
@@ -889,9 +922,10 @@ func (e Engine) retire(ctx context.Context, c candidate) (Archive, *protocol.Err
 				return false, fail("revision_conflict")
 			}
 			if !already {
-				if err := e.writeArchive(c.ID, body, archive); err != nil {
+				if err := e.writeArchive(ctx, c.ID, body, archive); err != nil {
 					return false, fail("storage_error", err)
 				}
+				archivePublished = true
 			}
 			instances := []ports.Instance{}
 			assignments := []ports.Assignment{}
@@ -909,6 +943,9 @@ func (e Engine) retire(ctx context.Context, c candidate) (Archive, *protocol.Err
 			st.Assignments = assignments
 			return true, nil
 		})
+		if archivePublished {
+			err = protocol.WithEffects(err, "partial")
+		}
 		return archive, err
 	}
 
@@ -920,7 +957,7 @@ func (e Engine) retire(ctx context.Context, c candidate) (Archive, *protocol.Err
 		return archive, fail("revision_conflict")
 	}
 	if !already {
-		if err := e.writeArchive(c.ID, body, archive); err != nil {
+		if err := e.writeArchive(ctx, c.ID, body, archive); err != nil {
 			return archive, fail("storage_error", err)
 		}
 	}
@@ -952,7 +989,7 @@ func (e Engine) Archives() ([]Archive, *protocol.Error) {
 	sort.Slice(items, func(i, j int) bool { return items[i].ArchivedAt.Before(items[j].ArchivedAt) })
 	return items, nil
 }
-func (e Engine) restoreCompletedProcess(archive Archive, payload []byte) *protocol.Error {
+func (e Engine) restoreCompletedProcess(ctx context.Context, archive Archive, payload []byte) *protocol.Error {
 	executionID := e.executionIDFromProcessSource(archive.Source)
 	if executionID == "" {
 		return fail("storage_error")
@@ -962,18 +999,20 @@ func (e Engine) restoreCompletedProcess(archive Archive, payload []byte) *protoc
 		return fail("storage_error")
 	}
 	manager := services.Store{Data: e.Data}
-	existing, err := manager.RecordBytes(executionID)
+	existing, err := manager.RecordBytes(ctx, executionID)
 	if err == nil {
 		if digest(existing) != digest(payload) {
 			return fail("revision_conflict")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fail("storage_error", err)
-	} else if err := manager.RestoreRecord(record); err != nil {
+	} else if err := manager.RestoreRecord(ctx, record); err != nil {
 		return fail("storage_error", err)
 	}
-	if markerErr := (services.Store{Data: e.Data}).RemoveArchiveMarker(executionID, archive.ID); markerErr != nil {
-		return cleanupProcessError(markerErr)
+	finalize, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	if markerErr := manager.RemoveArchiveMarker(finalize, executionID, archive.ID); markerErr != nil {
+		return protocol.WithEffects(cleanupProcessError(markerErr), "unknown")
 	}
 	return nil
 }
@@ -1014,9 +1053,12 @@ func (e Engine) Restore(ctx context.Context, id string) (Archive, bool, *protoco
 	if a.RestoredAt != nil {
 		return a, false, nil
 	}
-	b, er := (retainedbody.Store{Root: e.Data}).ReadReference(e.archivePath(id, "payload"))
+	b, er := (retainedbody.Store{Root: e.Data}).ReadReferenceContext(ctx, e.archivePath(id, "payload"))
 	if er != nil {
 		return a, false, fail("storage_error", er)
+	}
+	if condition := protocol.ContextError(ctx.Err()); condition != nil {
+		return a, false, condition
 	}
 	switch a.Kind {
 	case "missing_instance":
@@ -1060,7 +1102,7 @@ func (e Engine) Restore(ctx context.Context, id string) (Archive, bool, *protoco
 			return a, false, restoreErr
 		}
 	case "completed_process":
-		if restoreErr := e.restoreCompletedProcess(a, b); restoreErr != nil {
+		if restoreErr := e.restoreCompletedProcess(ctx, a, b); restoreErr != nil {
 			return a, false, restoreErr
 		}
 	case "expired_log":

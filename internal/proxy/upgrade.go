@@ -425,7 +425,7 @@ func (m Manager) UpgradeNetwork(ctx context.Context, requestID string, hm hosts.
 			continue
 		}
 		if item.Auth {
-			closed, e := (expose.Store{Data: m.Data}).Read(item.ID)
+			closed, e := (expose.Store{Data: m.Data}).ReadContext(ctx, item.ID)
 			if e == nil && closed.Generation == item.Generation && closed.State == "stopped" {
 				row["state"] = "closed"
 				continue

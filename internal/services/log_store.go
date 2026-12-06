@@ -176,11 +176,15 @@ func syncAppend(path string, payload []byte) error {
 }
 
 func (s boundedLogStore) write(p []byte) (int, error) {
+	return s.writeContext(context.Background(), p)
+}
+
+func (s boundedLogStore) writeContext(ctx context.Context, p []byte) (int, error) {
 	n := len(p)
 	if n == 0 {
 		return 0, nil
 	}
-	release, err := acquireLogLock(context.Background(), s.path, true)
+	release, err := acquireLogLock(ctx, s.path, true)
 	if err != nil {
 		return 0, err
 	}

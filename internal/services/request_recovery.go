@@ -24,7 +24,7 @@ func RequestRecoveryError(group, id string) *protocol.Error {
 // The caller must still enforce its own authorization/profile boundary.
 func (s Store) RecoverCompleted(ctx context.Context, q Request, caller string, mode network.PreparationMode) (Result, bool, *protocol.Error) {
 	var out Result
-	saved, e := s.InspectRequest(q.RequestID)
+	saved, e := s.InspectRequest(ctx, q.RequestID)
 	if e != nil {
 		if e.Code == "request_not_found" {
 			return out, false, nil

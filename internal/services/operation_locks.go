@@ -42,14 +42,14 @@ func (s Store) lockSingleton(ctx context.Context, identity string) (func(), *pro
 
 // Existing executions supply immutable identity even after configuration changes.
 // A new start uses the same canonical root identity as instance registration.
-func (s Store) operationIdentity(q Request) (string, *protocol.Error) {
+func (s Store) operationIdentity(ctx context.Context, q Request) (string, *protocol.Error) {
 	id := q.ID
 	if q.Action == "start" {
 		id = q.RequestID
 	} else if q.Action != "stop" && q.Action != "restart" {
 		return "", failure("invalid_argument")
 	}
-	if r, e := s.read(id); e == nil {
+	if r, e := s.readContext(ctx, id); e == nil {
 		return singletonIdentity(r.Profile, r.Directory, r.Command), nil
 	} else if q.Action != "start" || e.Code != "process_not_found" {
 		return "", e
@@ -62,7 +62,7 @@ func (s Store) operationIdentity(q Request) (string, *protocol.Error) {
 }
 
 func (s Store) singletonRecords(ctx context.Context, profile, directory, command string) ([]Record, *protocol.Error) {
-	stored, e := s.storedRecords()
+	stored, e := s.storedRecords(ctx)
 	if e != nil {
 		return nil, e
 	}
@@ -98,7 +98,7 @@ func (s Store) prepareLaunchContext(ctx context.Context, r Record, snapshots ...
 	if failure := profilekey.CheckStorageAddress(ctx, s.Data, r.Profile); failure != nil {
 		return nil, failure
 	}
-	return s.prepareLaunchUnlocked(r, snapshots...)
+	return s.prepareLaunchUnlocked(ctx, r, snapshots...)
 }
 
 func (s Store) prepareLaunch(r Record, snapshots ...*network.ExecutionSnapshot) (*lockedLease, *protocol.Error) {

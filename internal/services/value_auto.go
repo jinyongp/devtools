@@ -179,7 +179,7 @@ func (s Store) CompleteValueApply(request ValueApplyStatus, next string, reason 
 		}
 	}
 	if validID(next) {
-		candidate, e := s.read(next)
+		candidate, e := s.readContext(ctx, next)
 		if e == nil && candidate.AutoOrigin == request.ExecutionID && candidate.Previous == request.ExecutionID && candidate.InputVersion != nil && candidate.InputVersion.Identity == *request.Goal {
 			if e := writePrivate(s.path(next, "value-parent.json"), old); e != nil {
 				return e

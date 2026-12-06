@@ -1,6 +1,7 @@
 package cleanup
 
 import (
+	"context"
 	"path/filepath"
 
 	"github.com/jinyongp/devtools/internal/maintenance"
@@ -17,7 +18,7 @@ func (e Engine) taskSnapshot(profile string) (tasks.LogicalSnapshot, error) {
 	return e.taskStore(profile).ExportSnapshotHeld(128 << 20)
 }
 
-func (e Engine) retireCompletedTasks(c candidate, archive Archive, already bool) (Archive, *protocol.Error) {
+func (e Engine) retireCompletedTasks(ctx context.Context, c candidate, archive Archive, already bool) (Archive, *protocol.Error) {
 	store := e.taskStore(c.Profile)
 	snapshot, err := store.ExportSnapshotHeld(128 << 20)
 	if err != nil {
@@ -31,7 +32,7 @@ func (e Engine) retireCompletedTasks(c candidate, archive Archive, already bool)
 		return archive, fail("revision_conflict")
 	}
 	if !already {
-		if err := e.writeArchive(c.ID, snapshot.Data, archive); err != nil {
+		if err := e.writeArchive(ctx, c.ID, snapshot.Data, archive); err != nil {
 			return archive, fail("storage_error", err)
 		}
 	}

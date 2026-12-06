@@ -265,6 +265,9 @@ func (a *App) portCommand(ctx context.Context, action string, r Request) (any, *
 				if !errors.Is(err, os.ErrNotExist) {
 					reason = "io_error"
 				} else if e := checkRelease(ctx, s, st, v.ID); e != nil {
+					if condition := protocol.ContextError(ctx.Err()); condition != nil {
+						return false, condition
+					}
 					reason = e.Code
 				}
 				if reason != "" {

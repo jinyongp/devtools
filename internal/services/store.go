@@ -45,16 +45,23 @@ type Store struct {
 }
 
 func writePrivate(path string, v any) error {
+	return writePrivateContext(context.Background(), path, v)
+}
+
+func writePrivateContext(ctx context.Context, path string, v any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if e := tasks.PrivateDir(filepath.Dir(path)); e != nil {
 		return e
 	}
 	if r, ok := v.(Record); ok && filepath.Base(path) == "record.json" {
-		return writeRecord(path, r)
+		return writeRecord(ctx, path, r)
 	}
 	if r, ok := v.(receipt); ok {
-		return writeReceipt(path, r)
+		return writeReceipt(ctx, path, r)
 	}
-	return tasks.WritePrivate(path, v)
+	return tasks.WritePrivateContext(ctx, path, v)
 }
 
 type Record struct {
@@ -272,10 +279,6 @@ func (s Store) readMarker(id string) (archiveMarker, bool, *protocol.Error) {
 	return marker, true, nil
 }
 
-func (s Store) inspectLocal(id string) (storedExecution, *protocol.Error) {
-	return s.inspectLocalContext(context.Background(), id)
-}
-
 func (s Store) inspectLocalContext(ctx context.Context, id string) (storedExecution, *protocol.Error) {
 	var stored storedExecution
 	if !validID(id) {
@@ -319,8 +322,8 @@ func (s Store) inspectLocalContext(ctx context.Context, id string) (storedExecut
 	return stored, nil
 }
 
-func (s Store) legacyProofs(ids []string) (map[string]archiveproof.Proof, *protocol.Error) {
-	proofs, err := archiveproof.CompletedProcesses(s.Data, ids)
+func (s Store) legacyProofs(ctx context.Context, ids []string) (map[string]archiveproof.Proof, *protocol.Error) {
+	proofs, err := archiveproof.CompletedProcessesContext(ctx, s.Data, ids)
 	if err != nil {
 		return nil, storageErrorAt("read_archive_proof", err)
 	}
@@ -342,7 +345,7 @@ func (s Store) readContext(ctx context.Context, id string) (Record, *protocol.Er
 	case executionMissing, executionArchived:
 		return Record{}, failure("process_not_found")
 	case executionHole:
-		proofs, proofErr := s.legacyProofs([]string{id})
+		proofs, proofErr := s.legacyProofs(ctx, []string{id})
 		if proofErr != nil {
 			return Record{}, proofErr
 		}
@@ -358,8 +361,8 @@ func (s Store) readContext(ctx context.Context, id string) (Record, *protocol.Er
 // ArchivedOwner returns durable owner metadata for an archived execution.
 // Future cleanup markers preserve ended/capture metadata; legacy proofs only
 // preserve the fields that old cleanup archives stored durably.
-func (s Store) ArchivedOwner(id string) (ArchivedOwner, *protocol.Error) {
-	stored, err := s.inspectLocal(id)
+func (s Store) ArchivedOwner(ctx context.Context, id string) (ArchivedOwner, *protocol.Error) {
+	stored, err := s.inspectLocalContext(ctx, id)
 	if err != nil {
 		return ArchivedOwner{}, err
 	}
@@ -367,7 +370,7 @@ func (s Store) ArchivedOwner(id string) (ArchivedOwner, *protocol.Error) {
 	case executionArchived:
 		return stored.Owner, nil
 	case executionHole:
-		proofs, proofErr := s.legacyProofs([]string{id})
+		proofs, proofErr := s.legacyProofs(ctx, []string{id})
 		if proofErr != nil {
 			return ArchivedOwner{}, proofErr
 		}
@@ -390,8 +393,8 @@ func recordOwner(record Record) ArchivedOwner {
 // LogOwner resolves the stable owner metadata used by cleanup log candidates.
 // Active ended records and future archive markers share the same owner shape;
 // pre-marker archived executions use immutable archive proof metadata.
-func (s Store) LogOwner(id string) (ArchivedOwner, *protocol.Error) {
-	stored, err := s.inspectLocal(id)
+func (s Store) LogOwner(ctx context.Context, id string) (ArchivedOwner, *protocol.Error) {
+	stored, err := s.inspectLocalContext(ctx, id)
 	if err != nil {
 		return ArchivedOwner{}, err
 	}
@@ -401,7 +404,7 @@ func (s Store) LogOwner(id string) (ArchivedOwner, *protocol.Error) {
 	case executionArchived:
 		return stored.Owner, nil
 	case executionHole:
-		proofs, proofErr := s.legacyProofs([]string{id})
+		proofs, proofErr := s.legacyProofs(ctx, []string{id})
 		if proofErr != nil {
 			return ArchivedOwner{}, proofErr
 		}
@@ -418,7 +421,7 @@ func (s Store) LogOwner(id string) (ArchivedOwner, *protocol.Error) {
 
 // ArchivedExecutions enumerates marker-backed and pre-marker archived process
 // directories without contacting supervisors.
-func (s Store) ArchivedExecutions(profile string) ([]ArchivedExecution, *protocol.Error) {
+func (s Store) ArchivedExecutions(ctx context.Context, profile string) ([]ArchivedExecution, *protocol.Error) {
 	items := []ArchivedExecution{}
 	if profile != "" && !project.ValidProfile(profile) {
 		return nil, failure("invalid_argument")
@@ -436,7 +439,10 @@ func (s Store) ArchivedExecutions(profile string) ([]ArchivedExecution, *protoco
 		if !validID(id) {
 			continue
 		}
-		stored, inspectErr := s.inspectLocal(id)
+		if err := protocol.ContextError(ctx.Err()); err != nil {
+			return nil, err
+		}
+		stored, inspectErr := s.inspectLocalContext(ctx, id)
 		if inspectErr != nil {
 			return nil, inspectErr
 		}
@@ -454,7 +460,7 @@ func (s Store) ArchivedExecutions(profile string) ([]ArchivedExecution, *protoco
 		}
 	}
 	if len(holes) > 0 {
-		proofs, proofErr := s.legacyProofs(holes)
+		proofs, proofErr := s.legacyProofs(ctx, holes)
 		if proofErr != nil {
 			return nil, proofErr
 		}
@@ -473,7 +479,7 @@ func (s Store) ArchivedExecutions(profile string) ([]ArchivedExecution, *protoco
 	return items, nil
 }
 
-func (s Store) WriteArchiveMarker(record Record, archiveID string, archivedAt time.Time) *protocol.Error {
+func (s Store) WriteArchiveMarker(ctx context.Context, record Record, archiveID string, archivedAt time.Time) *protocol.Error {
 	if !validID(record.ID) || !validRecord(record.ID, record) || record.EndedAt == nil || !validID(archiveID) || archivedAt.IsZero() {
 		return failure("invalid_argument")
 	}
@@ -485,7 +491,7 @@ func (s Store) WriteArchiveMarker(record Record, archiveID string, archivedAt ti
 		EndedAt:    record.EndedAt.UTC(),
 		Capture:    record.Capture,
 	}
-	current, err := s.inspectLocal(record.ID)
+	current, err := s.inspectLocalContext(ctx, record.ID)
 	if err != nil {
 		return err
 	}
@@ -498,13 +504,13 @@ func (s Store) WriteArchiveMarker(record Record, archiveID string, archivedAt ti
 		}
 		return nil
 	}
-	if err := writePrivate(s.path(record.ID, "record.archive.json"), marker); err != nil {
+	if err := writePrivateContext(ctx, s.path(record.ID, "record.archive.json"), marker); err != nil {
 		return storageErrorAt("write_archive_marker", err)
 	}
 	return nil
 }
 
-func (s Store) RemoveArchiveMarker(id, archiveID string) *protocol.Error {
+func (s Store) RemoveArchiveMarker(ctx context.Context, id, archiveID string) *protocol.Error {
 	if !validID(id) || !validID(archiveID) {
 		return failure("invalid_argument")
 	}
@@ -518,7 +524,7 @@ func (s Store) RemoveArchiveMarker(id, archiveID string) *protocol.Error {
 	if marker.ArchiveID != archiveID {
 		return failure("revision_conflict")
 	}
-	record, recordErr := s.recordAt(s.path(id, "record.json"))
+	record, recordErr := s.recordAtContext(ctx, s.path(id, "record.json"))
 	if recordErr == nil {
 		if !validRecord(id, record) || !markerMatchesRecord(marker, record) {
 			return failure("revision_conflict")
@@ -527,7 +533,7 @@ func (s Store) RemoveArchiveMarker(id, archiveID string) *protocol.Error {
 		return storageErrorAt("read_execution_record", recordErr)
 	}
 	path := s.path(id, "record.archive.json")
-	if removeErr := removePrivateImage(context.Background(), path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+	if removeErr := removePrivateImage(ctx, path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 		return storageErrorAt("remove_archive_marker", removeErr)
 	}
 
@@ -578,7 +584,10 @@ func (s Store) rpc(ctx context.Context, id, action string) (Record, error) {
 }
 func (s Store) statusRecord(ctx context.Context, r Record) (result Record, condition *protocol.Error) {
 	defer func() { result = result.publicContract() }()
-	s.finishInputPhase(&r)
+	s.finishInputPhase(ctx, &r)
+	if condition := protocol.ContextError(ctx.Err()); condition != nil {
+		return r, condition
+	}
 	if r.EndedAt != nil {
 		return s.withValueApply(r), nil
 	}
@@ -588,6 +597,9 @@ func (s Store) statusRecord(ctx context.Context, r Record) (result Record, condi
 			live.Outage = r.Outage
 		}
 		return s.withValueApply(live), nil
+	}
+	if condition := protocol.ContextError(ctx.Err()); condition != nil {
+		return r, condition
 	}
 	lost, err := s.supervisorLost(ctx, r, true)
 	if err != nil {
@@ -601,7 +613,7 @@ func (s Store) statusRecord(ctx context.Context, r Record) (result Record, condi
 			return r, err
 		}
 		r = current
-		s.finishInputPhase(&r)
+		s.finishInputPhase(ctx, &r)
 		if r.EndedAt != nil {
 			return s.withValueApply(r), nil
 		}
@@ -636,7 +648,7 @@ func (s Store) leaseFree(ctx context.Context, id string) bool {
 	return err == nil && available
 }
 
-func (s Store) storedRecords() ([]Record, *protocol.Error) {
+func (s Store) storedRecords(ctx context.Context) ([]Record, *protocol.Error) {
 	items := []Record{}
 	entries, err := os.ReadDir(s.root())
 	if errors.Is(err, os.ErrNotExist) {
@@ -651,7 +663,10 @@ func (s Store) storedRecords() ([]Record, *protocol.Error) {
 		if !validID(id) {
 			continue
 		}
-		stored, inspectErr := s.inspectLocal(id)
+		if err := protocol.ContextError(ctx.Err()); err != nil {
+			return nil, err
+		}
+		stored, inspectErr := s.inspectLocalContext(ctx, id)
 		if inspectErr != nil {
 			return nil, inspectErr
 		}
@@ -667,7 +682,7 @@ func (s Store) storedRecords() ([]Record, *protocol.Error) {
 		}
 	}
 	if len(holes) > 0 {
-		proofs, proofErr := s.legacyProofs(holes)
+		proofs, proofErr := s.legacyProofs(ctx, holes)
 		if proofErr != nil {
 			return nil, proofErr
 		}
@@ -685,7 +700,7 @@ func (s Store) List(ctx context.Context, profile string) ([]Record, *protocol.Er
 	if profile != "" && !project.ValidProfile(profile) {
 		return nil, failure("invalid_argument")
 	}
-	stored, err := s.storedRecords()
+	stored, err := s.storedRecords(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -706,14 +721,14 @@ func (s Store) List(ctx context.Context, profile string) ([]Record, *protocol.Er
 }
 
 // StoredRecords reads process records without contacting live supervisors.
-func (s Store) StoredRecords() ([]Record, *protocol.Error) {
-	return s.storedRecords()
+func (s Store) StoredRecords(ctx context.Context) ([]Record, *protocol.Error) {
+	return s.storedRecords(ctx)
 }
 
 // ProfileNames enumerates profiles from process metadata without opening retained
 // bodies or contacting live supervisors. Catalog-style discovery stays passive.
-func (s Store) ProfileNames() ([]string, *protocol.Error) {
-	records, err := s.StoredMetadata()
+func (s Store) ProfileNames(ctx context.Context) ([]string, *protocol.Error) {
+	records, err := s.StoredMetadata(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -729,7 +744,7 @@ func (s Store) ProfileNames() ([]string, *protocol.Error) {
 	return items, nil
 }
 func (s Store) Active(ctx context.Context, instance string) *protocol.Error {
-	items, e := s.StoredRecords()
+	items, e := s.StoredRecords(ctx)
 	if e != nil {
 		return e
 	}
@@ -786,7 +801,7 @@ func (s Store) Apply(ctx context.Context, q Request) (Result, *protocol.Error) {
 	receiptPath := filepath.Join(s.root(), "receipts", q.RequestID+".json")
 	var old receipt
 	receiptExists := false
-	if e := s.readReceipt(receiptPath, &old); e == nil {
+	if e := s.readReceiptContext(ctx, receiptPath, &old); e == nil {
 		receiptExists = true
 		if old.Fingerprint != fingerprint {
 			return out, failure("request_conflict")
@@ -801,7 +816,7 @@ func (s Store) Apply(ctx context.Context, q Request) (Result, *protocol.Error) {
 	if q.ReplayOnly {
 		return out, failure("process_pending")
 	}
-	identity, identityErr := s.operationIdentity(q)
+	identity, identityErr := s.operationIdentity(ctx, q)
 	if identityErr != nil {
 		return out, identityErr
 	}
@@ -815,11 +830,11 @@ func (s Store) Apply(ctx context.Context, q Request) (Result, *protocol.Error) {
 		return out, cleanupErr
 	}
 	if !receiptExists {
-		if err := writePrivate(receiptPath, receipt{Fingerprint: fingerprint}); err != nil {
+		if err := writePrivateContext(ctx, receiptPath, receipt{Fingerprint: fingerprint}); err != nil {
 			return out, storageErrorAt("prepare_operation_receipt", err)
 		}
 	}
-	attempt, attemptErr := s.prepareAttempt(q)
+	attempt, attemptErr := s.prepareAttempt(ctx, q)
 	if attemptErr != nil {
 		return out, attemptErr
 	}
@@ -833,14 +848,14 @@ func (s Store) Apply(ctx context.Context, q Request) (Result, *protocol.Error) {
 		out, err = s.start(ctx, q, "")
 	case "stop", "restart":
 		var r Record
-		r, err = s.read(q.ID)
+		r, err = s.readContext(ctx, q.ID)
 		if err != nil {
 			break
 		}
 		if q.AutoGoal != nil {
 			// A retry may observe a committed successor after the original has
 			// stopped. Reconcile that exact execution; never create another.
-			if candidate, e := s.read(q.RequestID); e == nil {
+			if candidate, e := s.readContext(ctx, q.RequestID); e == nil {
 				if candidate.Previous != r.ID || candidate.InputVersion == nil || candidate.InputVersion.Identity != *q.AutoGoal {
 					err = failure("request_conflict")
 					break
@@ -970,15 +985,20 @@ func (s Store) Apply(ctx context.Context, q Request) (Result, *protocol.Error) {
 		return out, protocol.WithEffects(attemptErr, "unknown")
 	}
 	terminal := launchErr != nil && launchErr.Code != "launch_outcome_unknown" && err == launchErr
+	finalize, cancelFinalize := context.WithTimeout(context.WithoutCancel(ctx), executionFinalizeTimeout)
+	defer cancelFinalize()
 	if err != nil && !terminal {
-		if writeErr := writePrivate(receiptPath, receipt{Fingerprint: fingerprint, Result: stored}); writeErr != nil {
-			return out, storageErrorAt("save_pending_receipt", writeErr)
+		if writeErr := writePrivateContext(finalize, receiptPath, receipt{Fingerprint: fingerprint, Result: stored}); writeErr != nil {
+			if ctx.Err() != nil && errors.Is(writeErr, context.DeadlineExceeded) {
+				return out, protocol.WithEffects(err, "unknown")
+			}
+			return out, protocol.WithEffects(storageErrorAt("save_pending_receipt", writeErr), "unknown")
 		}
 		out.Replayed = receiptExists
 		return out, err
 	}
-	if writeErr := writePrivate(receiptPath, receipt{Fingerprint: fingerprint, Result: stored, Done: true}); writeErr != nil {
-		return out, storageErrorAt("commit_operation_receipt", writeErr)
+	if writeErr := writePrivateContext(finalize, receiptPath, receipt{Fingerprint: fingerprint, Result: stored, Done: true}); writeErr != nil {
+		return out, protocol.WithEffects(storageErrorAt("commit_operation_receipt", writeErr), "unknown")
 	}
 	out.Replayed = receiptExists
 	return out, err
@@ -992,6 +1012,10 @@ func launchResultFailure(action string, result Result) *protocol.Error {
 	code := ""
 	if r.Reason == "launch_outcome_unknown" || r.State == "unknown" || r.State == "interrupted" {
 		code = "launch_outcome_unknown"
+	} else if r.Reason == "launch_canceled" && r.EndedAt != nil {
+		code = "canceled"
+	} else if r.Reason == "launch_deadline_exceeded" && r.EndedAt != nil {
+		code = "deadline_exceeded"
 	} else if r.State == "failed" && r.EndedAt != nil {
 		code = "execution_failed"
 	} else if r.State == "stopped" && r.EndedAt != nil {
@@ -1037,8 +1061,8 @@ func (s Store) start(ctx context.Context, q Request, previous string) (result Re
 	var out Result
 	// Request identity also names the execution, so retry after a lost receipt
 	// observes the same run instead of launching another command.
-	if r, e := s.read(q.RequestID); e == nil {
-		s.finishInputPhase(&r)
+	if r, e := s.readContext(ctx, q.RequestID); e == nil {
+		s.finishInputPhase(ctx, &r)
 		out.Item = r
 		out.Changed = true
 		if r.StartedAt == nil && r.EndedAt == nil {
@@ -1146,7 +1170,7 @@ func (s Store) start(ctx context.Context, q Request, previous string) (result Re
 	r := Record{ID: q.RequestID, Mode: "managed", Profile: p.Profile, Instance: instance.ID, Directory: p.Root, Command: q.Command, Env: env, EnvOverride: q.Env, Selection: selection, BundleOverride: q.Bundle, Capture: capture, CreatedAt: time.Now().UTC(), State: "starting", Previous: previous}
 	r.Cleanup = initialCleanup()
 	if q.AutoGoal != nil {
-		parent, e := s.read(previous)
+		parent, e := s.readContext(ctx, previous)
 		if e != nil {
 			return out, e
 		}
@@ -1208,6 +1232,9 @@ func (s Store) start(ctx context.Context, q Request, previous string) (result Re
 		var err error
 		channel, err = newLauncherInputChannel(ctx, cmd)
 		if err != nil {
+			if condition := protocol.ContextError(ctx.Err()); condition != nil {
+				return s.finishUnspawned(ctx, lease, r, "launch_"+condition.Code)
+			}
 			lease.unlockClose()
 			return out, storageErrorAt("create_launcher_channel", err)
 		}
@@ -1219,17 +1246,11 @@ func (s Store) start(ctx context.Context, q Request, previous string) (result Re
 	}
 	cmd.Dir = p.Root
 
+	if condition := protocol.ContextError(ctx.Err()); condition != nil {
+		return s.finishUnspawned(ctx, lease, r, "launch_"+condition.Code)
+	}
 	if err = startSupervisor(cmd, lease.file); err != nil {
-		now := time.Now().UTC()
-		r.EndedAt = &now
-		r.State = "failed"
-		r.Reason = "supervisor_start_failed"
-		writeErr := writePrivate(s.path(r.ID, "record.json"), r)
-		leaseErr := lease.unlockClose()
-		if writeErr != nil || leaseErr != nil {
-			return Result{Item: r, Changed: true}, storageErrorAt("finalize_launch", errors.Join(writeErr, leaseErr))
-		}
-		return Result{Item: r, Changed: true}, nil
+		return s.finishUnspawned(ctx, lease, r, "supervisor_start_failed")
 	}
 	_ = lease.closeReference()
 	supervisorDone := make(chan struct{})
@@ -1261,7 +1282,7 @@ func (s Store) start(ctx context.Context, q Request, previous string) (result Re
 			return Result{Item: r}, handoffErr
 		}
 		r.LaunchPhase = "admitted"
-		if err := writePrivate(s.path(r.ID, "record.json"), r); err != nil {
+		if err := writePrivateContext(ctx, s.path(r.ID, "record.json"), r); err != nil {
 			return Result{Item: r}, storageErrorAt("write_execution_record", err)
 		}
 		changed := false
@@ -1272,32 +1293,37 @@ func (s Store) start(ctx context.Context, q Request, previous string) (result Re
 			changed = true
 		}
 		r.LaunchPhase = "committed"
-		if err := writePrivate(s.path(r.ID, "record.json"), r); err != nil {
-			return Result{Item: r, Changed: changed}, storageErrorAt("write_execution_record", err)
+		if err := writePrivateContext(ctx, s.path(r.ID, "record.json"), r); err != nil {
+			condition := storageErrorAt("write_execution_record", err)
+			if changed {
+				condition = protocol.WithEffects(condition, "partial")
+			}
+			return Result{Item: r, Changed: changed}, condition
+		}
+		if condition := protocol.ContextError(ctx.Err()); condition != nil {
+			if changed {
+				condition = protocol.WithEffects(condition, "partial")
+			}
+			return Result{Item: r, Changed: changed}, condition
 		}
 		if e := channel.commit(); e != nil {
 			return Result{Item: r, Changed: changed}, e
 		}
 		committed = true
 	}
-	deadline := time.NewTimer(legacyStartupGrace)
-	defer deadline.Stop()
+	wait, cancel := context.WithTimeout(ctx, legacyStartupGrace)
+	defer cancel()
 	tick := time.NewTicker(25 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		select {
-		case <-ctx.Done():
-			if current, readErr := s.read(r.ID); readErr == nil {
-				r = current
-			}
-			return Result{Item: r, Changed: true}, failure("process_pending")
-		case <-deadline.C:
-			if current, readErr := s.read(r.ID); readErr == nil {
-				r = current
-			}
-			return Result{Item: r, Changed: true}, failure("process_pending")
+		case <-wait.Done():
+			return Result{Item: r, Changed: true}, protocol.WithEffects(failure("process_pending"), "unknown")
 		case <-tick.C:
-			current, e := s.read(r.ID)
+			current, e := s.readContext(wait, r.ID)
+			if wait.Err() != nil {
+				return Result{Item: r, Changed: true}, protocol.WithEffects(failure("process_pending"), "unknown")
+			}
 			if e != nil {
 				return out, e
 			}
@@ -1306,6 +1332,21 @@ func (s Store) start(ctx context.Context, q Request, previous string) (result Re
 			}
 		}
 	}
+}
+
+// The caller still owns the lease and knows no supervisor was started.
+func (s Store) finishUnspawned(ctx context.Context, lease *lockedLease, r Record, reason string) (Result, *protocol.Error) {
+	finalize, cancel := context.WithTimeout(context.WithoutCancel(ctx), executionFinalizeTimeout)
+	defer cancel()
+	now := time.Now().UTC()
+	r.EndedAt, r.State, r.Reason = &now, "failed", reason
+	r.Cleanup = CleanupStatus{Scope: ownedScope(), State: "complete", Reason: "owned_scope_released"}
+	writeErr := writePrivateContext(finalize, s.path(r.ID, "record.json"), r)
+	leaseErr := lease.unlockClose()
+	if err := errors.Join(writeErr, leaseErr); err != nil {
+		return Result{Item: r, Changed: true}, protocol.WithEffects(storageErrorAt("finalize_launch", err), "unknown")
+	}
+	return Result{Item: r, Changed: true}, nil
 }
 
 func sameExecutionSelection(record Record, selected string, override *string) bool {
@@ -1354,7 +1395,13 @@ func (s Store) stop(ctx context.Context, r Record) (Result, *protocol.Error) {
 		}
 		return s.stoppedResult(ctx, r, false)
 	}
+	if condition := protocol.ContextError(ctx.Err()); condition != nil {
+		return Result{}, condition
+	}
 	if _, e := s.rpc(ctx, r.ID, "stop"); e != nil {
+		if ctx.Err() != nil {
+			return Result{Item: r}, protocol.WithEffects(failure("process_pending"), "unknown")
+		}
 		if result, failure, handled := s.recoverLostExecution(ctx, r, nil); handled {
 			return result, failure
 		}
@@ -1381,12 +1428,12 @@ func (s Store) stop(ctx context.Context, r Record) (Result, *protocol.Error) {
 	for {
 		select {
 		case <-wait.Done():
-			if current, readErr := s.read(r.ID); readErr == nil {
-				r = current
-			}
-			return Result{Item: r, Changed: true}, failure("process_pending")
+			return Result{Item: r, Changed: true}, protocol.WithEffects(failure("process_pending"), "unknown")
 		case <-tick.C:
-			current, e := s.read(r.ID)
+			current, e := s.readContext(wait, r.ID)
+			if wait.Err() != nil {
+				return Result{Item: r, Changed: true}, protocol.WithEffects(failure("process_pending"), "unknown")
+			}
 			if e != nil {
 				return Result{}, e
 			}

@@ -238,7 +238,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request) {
 			manager.IsolatedRoot = directories.IsolatedRoot
 		}
 		if req.Process.Action == "start" || req.Process.Action == "restart" || req.Process.Action == "stop" {
-			saved, e := manager.InspectRequest(req.Process.RequestID)
+			saved, e := manager.InspectRequest(r.Context(), req.Process.RequestID)
 			if e != nil && e.Code != "request_not_found" {
 				s.apiError(w, e)
 				return

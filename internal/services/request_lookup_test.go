@@ -15,7 +15,7 @@ import (
 func TestInspectRequestIsPassiveHistoricalResult(t *testing.T) {
 	s := Store{Data: privateTempDir(t)}
 	id := tasks.ID()
-	if _, e := s.InspectRequest(id); e == nil || e.Code != "request_not_found" {
+	if _, e := s.InspectRequest(t.Context(), id); e == nil || e.Code != "request_not_found" {
 		t.Fatal(e)
 	}
 	if _, e := os.Stat(s.root()); !os.IsNotExist(e) {
@@ -32,7 +32,7 @@ func TestInspectRequestIsPassiveHistoricalResult(t *testing.T) {
 			t.Fatal(e)
 		}
 		before, _ := os.ReadFile(path)
-		got, e := s.InspectRequest(id)
+		got, e := s.InspectRequest(t.Context(), id)
 		if e != nil || got.RequestID != id || (got.State == "completed") != done {
 			t.Fatal(got, e)
 		}
@@ -50,7 +50,7 @@ func TestInspectRequestIsPassiveHistoricalResult(t *testing.T) {
 	if e := writePrivate(filepath.Join(s.root(), "receipts", id+".json"), map[string]any{}); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := s.InspectRequest(id); e == nil || e.Code == "request_not_found" {
+	if _, e := s.InspectRequest(t.Context(), id); e == nil || e.Code == "request_not_found" {
 		t.Fatal("corruption hidden", e)
 	}
 }
@@ -64,7 +64,7 @@ func TestLegacyRequestProjectionAndReadOnlyLookup(t *testing.T) {
 		t.Fatalf("legacy fingerprint projection changed: %s", encoded)
 	}
 	s := Store{Data: privateTempDir(t)}
-	if found, e := s.HasRequest(id); e != nil || found {
+	if found, e := s.HasRequest(t.Context(), id); e != nil || found {
 		t.Fatal(found, e)
 	}
 	for _, done := range []bool{false, true} {
@@ -72,7 +72,7 @@ func TestLegacyRequestProjectionAndReadOnlyLookup(t *testing.T) {
 		if e := writePrivate(path, receipt{Fingerprint: "old", Done: done}); e != nil {
 			t.Fatal(e)
 		}
-		if found, e := s.HasRequest(id); e != nil || !found {
+		if found, e := s.HasRequest(t.Context(), id); e != nil || !found {
 			t.Fatal(found, e)
 		}
 		var read receipt

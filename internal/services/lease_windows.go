@@ -123,7 +123,7 @@ func (s Store) readLaunchMarker(id string) (launchMarker, bool, *protocol.Error)
 	}
 	return marker, true, nil
 }
-func (s Store) prepareLaunchUnlocked(record Record, snapshots ...*network.ExecutionSnapshot) (*lockedLease, *protocol.Error) {
+func (s Store) prepareLaunchUnlocked(ctx context.Context, record Record, snapshots ...*network.ExecutionSnapshot) (*lockedLease, *protocol.Error) {
 	if !validID(record.ID) {
 		return nil, storageErrorAt("validate_launch_id", nil)
 	}
@@ -163,14 +163,14 @@ func (s Store) prepareLaunchUnlocked(record Record, snapshots ...*network.Execut
 		if err != nil {
 			return err
 		}
-		return root.WriteFile(context.Background(), filepath.Join(staging, name), body, false)
+		return root.WriteFile(ctx, filepath.Join(staging, name), body, false)
 	}
-	publication, err := (retainedbody.Store{Root: s.Data}).Publication(context.Background())
+	publication, err := (retainedbody.Store{Root: s.Data}).Publication(ctx)
 	if err != nil {
 		return nil, storageErrorAt("guard_launch_publication", err)
 	}
 	defer publication()
-	if err = writeRecordHeld(filepath.Join(s.Data, staging, "record.json"), record); err != nil {
+	if err = writeRecordHeldContext(ctx, filepath.Join(s.Data, staging, "record.json"), record); err != nil {
 		return nil, storageErrorAt("stage_launch_record", err)
 	}
 	if record.ProxyMode {
@@ -184,7 +184,7 @@ func (s Store) prepareLaunchUnlocked(record Record, snapshots ...*network.Execut
 	if err = write("launch.json", platformLaunchMarker()); err != nil {
 		return nil, storageErrorAt("stage_launch_marker", err)
 	}
-	if err = root.PublishDirectory(context.Background(), staging, filepath.Join("processes", record.ID)); err != nil {
+	if err = root.PublishDirectory(ctx, staging, filepath.Join("processes", record.ID)); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return nil, failure("request_conflict")
 		}

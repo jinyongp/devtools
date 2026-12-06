@@ -295,7 +295,7 @@ func (m Manager) serveNetwork(ctx context.Context, attemptID string) error {
 	runtime := &networkRuntime{manager: m, groups: map[string]*listenerGroup{}, resolver: m.resolver(), exposures: map[string]*exposureRuntime{}, attemptID: attemptID}
 	socket, e := m.listenControl(ctx)
 	if e != nil {
-		m.failAttempt(attemptID, "control_bind_failed")
+		m.failAttempt(ctx, attemptID, "control_bind_failed")
 		return e
 	}
 	defer socket.Close()
@@ -339,7 +339,7 @@ func (m Manager) serveNetwork(ctx context.Context, attemptID string) error {
 				http.Error(w, "Invalid request", 400)
 				return
 			}
-			item, e := runtime.exposure(q)
+			item, e := runtime.exposure(request.Context(), q)
 			result := exposureRPCResult{Item: item, Error: e}
 			if e != nil {
 				result.ExitCode = e.ExitCode
@@ -409,7 +409,7 @@ func (m Manager) serveNetwork(ctx context.Context, attemptID string) error {
 	}
 	runtime.mu.Unlock()
 	now = time.Now().UTC()
-	_, _, e = m.changeAttempt(context.Background(), attemptID, func(active *Record) bool {
+	_, _, e = m.finalizeAttempt(ctx, attemptID, func(active *Record) bool {
 		active.State = "stopped"
 		active.EndedAt = &now
 		active.Reason = "stop_requested"

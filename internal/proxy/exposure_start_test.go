@@ -157,7 +157,7 @@ func TestExposureStartPublishesOnlyCommittedState(t *testing.T) {
 					_ = provider.session.Stop(ctx)
 				}
 			})
-			result, e := runtime.exposure(exposureRPCRequest{Action: "start", ID: id, Generation: record.Generation})
+			result, e := runtime.exposure(t.Context(), exposureRPCRequest{Action: "start", ID: id, Generation: record.Generation})
 			if provider.prepareErr != nil {
 				t.Fatal(provider.prepareErr)
 			}

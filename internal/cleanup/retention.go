@@ -21,7 +21,7 @@ import (
 func (e Engine) inventoryHeld(ctx context.Context, profile string, inspection *vault.Inspection, publicKey *vault.Material) retention.Inventory {
 	out := retention.Pending(profile)
 	manager := services.Store{Data: e.Data}
-	records, condition := manager.StoredMetadata()
+	records, condition := manager.StoredMetadata(ctx)
 	if condition != nil {
 		return out
 	}

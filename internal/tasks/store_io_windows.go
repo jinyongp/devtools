@@ -15,6 +15,10 @@ func PrivateDir(path string) error {
 	return root.Close()
 }
 func WritePrivate(path string, v any) error {
+	return WritePrivateContext(context.Background(), path, v)
+}
+
+func WritePrivateContext(ctx context.Context, path string, v any) error {
 	body, err := json.Marshal(v)
 	if err != nil {
 		return err
@@ -24,5 +28,5 @@ func WritePrivate(path string, v any) error {
 		return err
 	}
 	defer root.Close()
-	return root.WriteFile(context.Background(), filepath.Base(path), body, true)
+	return root.WriteFile(ctx, filepath.Base(path), body, true)
 }

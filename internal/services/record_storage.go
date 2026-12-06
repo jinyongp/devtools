@@ -55,11 +55,11 @@ func metadataRecord(r Record) Record {
 	return r
 }
 
-func writeRecord(path string, r Record) error {
+func writeRecord(ctx context.Context, path string, r Record) error {
 	if _, err := readDiskRecord(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return writeRecordFormat(path, r)
+	return writeRecordFormatContext(ctx, path, r)
 }
 
 func writeRecordFormat(path string, r Record) error {
@@ -93,13 +93,20 @@ func writeRecordHeldContext(ctx context.Context, path string, r Record) error {
 		return err
 	}
 	if r.Capture {
-		release, err := acquireLogLock(ctx, filepath.Join(filepath.Dir(path), "output.log"), true)
+		// A record prepares the lock file for passive log queries. It does
+		// not operate on the log and must be publishable during log contention.
+		lockFile, err := openLogLock(filepath.Join(filepath.Dir(path), "output.log"), true)
 		if err != nil {
 			return err
 		}
-		release()
+		if err := lockFile.Close(); err != nil {
+			return err
+		}
 	}
-	if err := tasks.WritePrivate(path, diskRecord{Version: 2, Metadata: metadataRecord(r), Body: ref}); err != nil {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := tasks.WritePrivateContext(ctx, path, diskRecord{Version: 2, Metadata: metadataRecord(r), Body: ref}); err != nil {
 		return err
 	}
 	if r.EndedAt != nil && validID(r.ID) && filepath.Base(filepath.Dir(path)) == r.ID {
@@ -124,10 +131,6 @@ func readDiskRecord(path string) (diskRecord, error) {
 	return d, nil
 }
 
-func (s Store) recordAt(path string) (Record, error) {
-	return s.recordAtContext(context.Background(), path)
-}
-
 func (s Store) recordAtContext(ctx context.Context, path string) (Record, error) {
 	if _, err := readDiskRecord(path); err != nil {
 		return Record{}, err
@@ -141,7 +144,7 @@ func (s Store) recordAtContext(ctx context.Context, path string) (Record, error)
 	if err != nil {
 		return Record{}, err
 	}
-	body, err := (retainedbody.Store{Root: s.Data}).Read(d.Body)
+	body, err := (retainedbody.Store{Root: s.Data}).ReadContext(ctx, d.Body)
 	if err != nil {
 		return Record{}, err
 	}
@@ -158,8 +161,8 @@ func (s Store) recordAtContext(ctx context.Context, path string) (Record, error)
 
 // RecordBytes exposes the logical body to cleanup without copying the storage
 // wrapper into an archive that must later restore the original record.
-func (s Store) RecordBytes(id string) ([]byte, error) {
-	return s.recordBytes(context.Background(), id)
+func (s Store) RecordBytes(ctx context.Context, id string) ([]byte, error) {
+	return s.recordBytes(ctx, id)
 }
 
 func (s Store) recordBytes(ctx context.Context, id string) ([]byte, error) {
@@ -175,10 +178,12 @@ func (s Store) recordBytes(ctx context.Context, id string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return (retainedbody.Store{Root: s.Data}).Read(d.Body)
+	return (retainedbody.Store{Root: s.Data}).ReadContext(ctx, d.Body)
 }
 
-func (s Store) RestoreRecord(r Record) error { return writePrivate(s.path(r.ID, "record.json"), r) }
+func (s Store) RestoreRecord(ctx context.Context, r Record) error {
+	return writePrivateContext(ctx, s.path(r.ID, "record.json"), r)
+}
 
 func (s Store) RetireDetail(id string, now time.Time) error {
 	path := s.path(id, "record.json")
@@ -193,7 +198,7 @@ func (s Store) RetireDetail(id string, now time.Time) error {
 	return tasks.WritePrivate(path, d)
 }
 
-func writeReceipt(path string, r receipt) error {
+func writeReceipt(ctx context.Context, path string, r receipt) error {
 	var existing diskReceipt
 	if err := tasks.ReadPrivate(path, &existing); err == nil {
 		if existing.Version != 2 {
@@ -202,7 +207,7 @@ func writeReceipt(path string, r receipt) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return storageupgrade.Required("processes")
 	}
-	return writeReceiptFormat(path, r)
+	return writeReceiptFormatContext(ctx, path, r)
 }
 
 func writeReceiptFormat(path string, r receipt) error {
@@ -229,7 +234,10 @@ func writeReceiptFormatContext(ctx context.Context, path string, r receipt) erro
 		}
 		d.Body = &ref
 	}
-	return tasks.WritePrivate(path, d)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return tasks.WritePrivateContext(ctx, path, d)
 }
 
 func (s Store) readReceipt(path string, r *receipt) error {
@@ -264,7 +272,7 @@ func (s Store) readReceiptContext(ctx context.Context, path string, r *receipt) 
 	}
 	*r = receipt{Fingerprint: d.Fingerprint, Done: d.Done, Result: Result{Changed: d.Changed}}
 	if d.Body != nil {
-		body, err := (retainedbody.Store{Root: s.Data}).Read(*d.Body)
+		body, err := (retainedbody.Store{Root: s.Data}).ReadContext(ctx, *d.Body)
 		if err != nil {
 			return err
 		}

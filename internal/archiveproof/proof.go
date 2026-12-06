@@ -1,6 +1,7 @@
 package archiveproof
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -60,6 +61,10 @@ func readEntry(path string, entry *archiveEntry) error {
 // the requested execution IDs. Malformed or unrelated archive entries are not
 // proofs; a caller decides whether an execution hole without a proof is corrupt.
 func CompletedProcesses(data string, executionIDs []string) (map[string]Proof, error) {
+	return CompletedProcessesContext(context.Background(), data, executionIDs)
+}
+
+func CompletedProcessesContext(ctx context.Context, data string, executionIDs []string) (map[string]Proof, error) {
 	result := map[string]Proof{}
 	if len(executionIDs) == 0 {
 		return result, nil
@@ -80,6 +85,9 @@ func CompletedProcesses(data string, executionIDs []string) (map[string]Proof, e
 	}
 	candidates := map[string][]Proof{}
 	for _, item := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		archiveID := item.Name()
 		if !validID(archiveID) {
 			continue

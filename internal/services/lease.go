@@ -128,11 +128,11 @@ func (s Store) terminalizeLost(ctx context.Context, record Record, respectStartu
 	}
 	defer func() { _ = lease.unlockClose() }()
 
-	current, readErr := s.read(record.ID)
+	current, readErr := s.readContext(ctx, record.ID)
 	if readErr != nil {
 		return record, false, readErr
 	}
-	s.finishInputPhase(&current)
+	s.finishInputPhase(ctx, &current)
 	if current.EndedAt != nil {
 		return current, false, nil
 	}
@@ -147,7 +147,7 @@ func (s Store) terminalizeLost(ctx context.Context, record Record, respectStartu
 	current.EndedAt = &now
 	current.State = "interrupted"
 	current.Reason = "supervisor_lost"
-	if err := writePrivate(s.path(current.ID, "record.json"), current); err != nil {
+	if err := writePrivateContext(ctx, s.path(current.ID, "record.json"), current); err != nil {
 		return current, false, storageErrorAt("write_execution_record", err)
 	}
 	return current, true, nil

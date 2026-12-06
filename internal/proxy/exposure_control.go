@@ -248,7 +248,7 @@ func (m Manager) ExposeStart(ctx context.Context, q ExposureRequest, p project.C
 				return nil, e
 			}
 		}
-		if existing, e := store.Read(record.ID); e == nil {
+		if existing, e := store.ReadContext(ctx, record.ID); e == nil {
 			if existing.Generation != record.Generation {
 				return nil, expose.Failure("request_conflict")
 			}
@@ -349,7 +349,7 @@ func (m Manager) ExposeStart(ctx context.Context, q ExposureRequest, p project.C
 		}
 		active, e := m.exposureRPC(ctx, exposureRPCRequest{Action: "start", ID: record.ID, Generation: record.Generation, Auth: q.Auth})
 		if e != nil {
-			current, readErr := store.Read(record.ID)
+			current, readErr := store.ReadContext(ctx, record.ID)
 			if readErr == nil && current.Generation == record.Generation && exposureStartCanRetire(current, e.Code) {
 				failure := receiptError{Code: e.Code, Message: e.Message, ExitCode: e.ExitCode}
 				if saveErr := j.Set("start_failure", failure); saveErr != nil {
@@ -393,7 +393,7 @@ func (m Manager) ExposureStatus(ctx context.Context, id string) (expose.Public, 
 	if e != nil {
 		return expose.Public{}, e
 	}
-	r, e := store.Read(id)
+	r, e := store.ReadContext(ctx, id)
 	if e != nil {
 		return expose.Public{}, e
 	}
@@ -456,7 +456,7 @@ func (m Manager) ExposeStop(ctx context.Context, id, requestID string) (any, *pr
 			if condition != nil {
 				return nil, condition
 			}
-			r, e = store.Read(canonical)
+			r, e = store.ReadContext(ctx, canonical)
 			if e != nil {
 				return nil, e
 			}
@@ -474,7 +474,7 @@ func (m Manager) ExposeStop(ctx context.Context, id, requestID string) (any, *pr
 
 // The caller holds the exposure operation lock.
 func (m Manager) stopExposure(ctx context.Context, target expose.Record) (expose.Public, bool, *protocol.Error) {
-	record, e := (expose.Store{Data: m.Data}).Read(target.ID)
+	record, e := (expose.Store{Data: m.Data}).ReadContext(ctx, target.ID)
 	if e != nil {
 		return expose.Public{}, false, e
 	}
@@ -492,7 +492,7 @@ func (m Manager) stopExposure(ctx context.Context, target expose.Record) (expose
 				return expose.Public{}, false, e
 			}
 			defer release()
-			record, e = (expose.Store{Data: m.Data}).Read(target.ID)
+			record, e = (expose.Store{Data: m.Data}).ReadContext(ctx, target.ID)
 			if e != nil {
 				return expose.Public{}, false, e
 			}

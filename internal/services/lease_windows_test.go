@@ -75,7 +75,7 @@ func TestWindowsLaunchUsesStableExternalLeaseAndV2Marker(t *testing.T) {
 	if err = json.Unmarshal(data, &stored); err != nil || stored.Version != 2 || stored.Metadata.ID != record.ID {
 		t.Fatal("initial Windows publication did not use current storage")
 	}
-	logical, err := store.RecordBytes(record.ID)
+	logical, err := store.RecordBytes(t.Context(), record.ID)
 	var got Record
 	if err != nil || json.Unmarshal(logical, &got) != nil || got.ID != record.ID {
 		t.Fatal("record publication lost identity")

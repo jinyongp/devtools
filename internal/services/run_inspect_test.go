@@ -34,7 +34,7 @@ func TestServiceControlRequiresLiveAuthenticationAndExactScope(t *testing.T) {
 			case "command":
 				record.Command = "other"
 			}
-			if err := store.RestoreRecord(record); err != nil {
+			if err := store.RestoreRecord(t.Context(), record); err != nil {
 				t.Fatal(err)
 			}
 			var hits atomic.Int32
@@ -100,7 +100,7 @@ func TestStrictPortAllocationDoesNotAuthorizeStoppingAnotherProject(t *testing.T
 	defer release()
 	now := time.Now().UTC()
 	record := Record{ID: id, Profile: owner.Profile, Directory: owner.Root, Instance: prepared.Assignments[0].ID, Command: "web", Mode: "foreground", CreatedAt: now, StartedAt: &now, State: "running", Cleanup: initialCleanup()}
-	if err := store.RestoreRecord(record); err != nil {
+	if err := store.RestoreRecord(t.Context(), record); err != nil {
 		t.Fatal(err)
 	}
 	token := strings.Repeat("a", 64)

@@ -2,9 +2,12 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import select
 import signal
 import subprocess
+import sys
 import time
+import uuid
 
 home = Path.home()
 root = home / "project"
@@ -39,10 +42,15 @@ def interrupt_while_locked(*args):
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
-    time.sleep(0.12)
-    assert process.poll() is None, (args, "request crossed maintenance lock")
-    process.send_signal(signal.SIGINT)
-    stdout, stderr = process.communicate(timeout=2)
+    try:
+        time.sleep(0.12)
+        assert process.poll() is None, (args, "request crossed the held lock")
+        process.send_signal(signal.SIGINT)
+        stdout, stderr = process.communicate(timeout=4)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=2)
     assert process.returncode == 130, (args, process.returncode, stdout, stderr)
     error = json.loads(stderr)["error"]
     assert error["code"] == "canceled", (args, error)
@@ -54,6 +62,60 @@ try:
 finally:
     fcntl.flock(lock, fcntl.LOCK_UN)
     lock.close()
+
+with (root / "devtools.toml").open("a", encoding="utf-8") as config:
+    config.write(
+        '\n[ports.web]\n[commands.web]\ninject = false\nserve = ["web"]\nexec = '
+        + json.dumps([sys.executable, "-c", "import time; print('READY', flush=True); time.sleep(60)"])
+        + "\n"
+    )
+request_id = str(uuid.uuid4())
+predecessor = execute("devtools", "process", "start", "--no-proxy", "web",
+                      "--request-id", request_id)["item"]["id"]
+try:
+    missing = home / "missing-project"
+    missing.mkdir()
+    (missing / "devtools.toml").write_text('profile = "probe"\n[ports.other]\n')
+    execute("devtools", "port", "allocate", "other", "--dir", str(missing))
+    missing.rename(home / "moved-project")
+    with (data_root / ".retained-bodies.lock").open("rb") as retained:
+        fcntl.flock(retained, fcntl.LOCK_EX)
+        for args in (
+            ("run", "--replace", "--no-proxy", "web"),
+            ("process", "check", predecessor),
+            ("process", "request", "show", request_id),
+            ("profile", "list"),
+            ("cleanup", "preview"),
+            ("port", "prune", "--profile", "probe"),
+        ):
+            failure = interrupt_while_locked("--format", "json", *args)
+            assert failure["details"]["effects"] == "none", (args, failure)
+        readiness = execute("devtools", "process", "wait", predecessor, "--timeout", "80ms", expected=3)
+        assert readiness["code"] == "readiness_timeout", readiness
+    assert execute("devtools", "process", "status", predecessor)["item"]["state"] == "running"
+    locations = execute("devtools", "instance", "list", "--profile", "probe")["items"]
+    assert any(item["directory"] == str(missing) for item in locations), locations
+finally:
+    execute("devtools", "process", "stop", predecessor, "--request-id", str(uuid.uuid4()))
+
+foreground = subprocess.Popen(
+    ["devtools", "--format", "json", "run", "--no-proxy", "web"], cwd=root, env=env,
+    text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+)
+try:
+    ready, _, _ = select.select([foreground.stdout], [], [], 5)
+    assert ready and foreground.stdout.readline().strip() == "READY"
+    with (data_root / ".retained-bodies.lock").open("rb") as retained:
+        fcntl.flock(retained, fcntl.LOCK_EX)
+        foreground.send_signal(signal.SIGINT)
+        _, stderr = foreground.communicate(timeout=5)
+        assert foreground.returncode == 130, (foreground.returncode, stderr)
+        error = json.loads(stderr)["error"]
+        assert error["code"] == "canceled" and error["details"]["effects"] == "unknown", error
+finally:
+    if foreground.poll() is None:
+        os.killpg(foreground.pid, signal.SIGKILL)
+        foreground.wait(timeout=2)
 
 stdin_process = subprocess.Popen(
     [
@@ -84,4 +146,4 @@ finally:
 
 assert execute("devtools", "var", "list")["profile"] == "probe"
 assert execute("devtools", "task", "list")["profile"] == "probe"
-print("Installed maintenance-lock and open-stdin cancellation verified")
+print("Installed maintenance-lock, retained-record, and open-stdin cancellation verified")

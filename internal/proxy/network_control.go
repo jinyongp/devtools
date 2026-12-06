@@ -215,7 +215,7 @@ func (m Manager) bootNetwork(ctx context.Context, j *netops.Journal) *protocol.E
 			}
 		}
 		if e := spawn(m.Data, bootID); e != nil {
-			m.failAttempt(bootID, "supervisor_start_failed")
+			m.failAttempt(ctx, bootID, "supervisor_start_failed")
 			return proxyFailure("proxy_start_failed")
 		}
 	}

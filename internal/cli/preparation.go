@@ -166,7 +166,7 @@ func (a *App) prepareManagedNetwork(ctx context.Context, p project.Context, q *s
 	if e != nil {
 		return e
 	}
-	recorded, e := s.HasRequest(q.RequestID)
+	recorded, e := s.HasRequest(ctx, q.RequestID)
 	if e != nil {
 		return e
 	}

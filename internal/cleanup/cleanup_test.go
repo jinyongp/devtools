@@ -14,6 +14,7 @@ import (
 	"github.com/jinyongp/devtools/internal/maintenance"
 	"github.com/jinyongp/devtools/internal/profilekey"
 	profilecatalog "github.com/jinyongp/devtools/internal/profiles"
+	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/retainedbody"
 	"github.com/jinyongp/devtools/internal/services"
 	"github.com/jinyongp/devtools/internal/storageupgrade"
@@ -226,7 +227,7 @@ func TestCompletedProcessCleanupPreservesProfileEnumeration(t *testing.T) {
 		State:     "stopped",
 		Capture:   true,
 	}
-	if err := (services.Store{Data: engine.Data}).RestoreRecord(record); err != nil {
+	if err := (services.Store{Data: engine.Data}).RestoreRecord(t.Context(), record); err != nil {
 		t.Fatal(err)
 	}
 	logPath := filepath.Join(engine.Data, "processes", id, "output.log")
@@ -283,6 +284,32 @@ func TestCompletedProcessCleanupPreservesProfileEnumeration(t *testing.T) {
 		t.Fatalf("residual log was not rediscovered: %#v", residual.Items)
 	}
 
+	release, err := maintenance.LockExclusive(t.Context(), filepath.Join(engine.Data, ".retained-bodies.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	result := make(chan *protocol.Error, 1)
+	go func() {
+		_, _, condition := engine.Restore(ctx, processItem.ID)
+		result <- condition
+	}()
+	select {
+	case condition := <-result:
+		release()
+		if condition == nil || condition.Code != "deadline_exceeded" {
+			t.Fatalf("restore under a held lock returned %v", condition)
+		}
+	case <-time.After(2 * time.Second):
+		release()
+		<-result
+		t.Fatal("restore waited for the lock after its deadline")
+	}
+	if _, err := os.Stat(filepath.Join(engine.Data, "processes", id, "record.json")); !os.IsNotExist(err) {
+		t.Fatalf("canceled restore wrote the record: %v", err)
+	}
+
 	if _, changed, failure := engine.Restore(context.Background(), processItem.ID); failure != nil || !changed {
 		t.Fatalf("process restore failed: changed=%v err=%v", changed, failure)
 	}
@@ -312,7 +339,7 @@ func TestApplyResumesDurableWorksetAfterProcessRetirement(t *testing.T) {
 	}
 	recordPath := filepath.Join(engine.Data, "processes", executionID, "record.json")
 	logPath := filepath.Join(engine.Data, "processes", executionID, "output.log")
-	if err := (services.Store{Data: engine.Data}).RestoreRecord(record); err != nil {
+	if err := (services.Store{Data: engine.Data}).RestoreRecord(t.Context(), record); err != nil {
 		t.Fatal(err)
 	}
 	if err := maintenance.Write(logPath, []byte("resume-log")); err != nil {
@@ -535,7 +562,7 @@ func TestExpiredLogCleanupUsesLogicalTailAcrossCompactionAndRestore(t *testing.T
 		Capture:   true,
 	}
 	logPath := filepath.Join(engine.Data, "processes", executionID, "output.log")
-	if err := (services.Store{Data: engine.Data}).RestoreRecord(record); err != nil {
+	if err := (services.Store{Data: engine.Data}).RestoreRecord(t.Context(), record); err != nil {
 		t.Fatal(err)
 	}
 	logical := bytes.Repeat([]byte("l"), 1<<20)

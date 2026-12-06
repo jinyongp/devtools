@@ -257,7 +257,7 @@ func (m Manager) Teardown(ctx context.Context, selection TeardownSelection, dige
 			if progress.Done[key] {
 				continue
 			}
-			exposure, e := (expose.Store{Data: m.Data}).Read(target.ID)
+			exposure, e := (expose.Store{Data: m.Data}).ReadContext(ctx, target.ID)
 			if e != nil {
 				return nil, e
 			}

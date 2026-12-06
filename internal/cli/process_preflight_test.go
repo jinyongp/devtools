@@ -113,7 +113,7 @@ func TestProcessRestartPreStopValidationPreservesRunningExecution(t *testing.T) 
 	if code != 127 || out != "" || !strings.Contains(diagnostic, "\"code\":\"executable_not_found\"") {
 		t.Fatalf("restart: code=%d out=%q err=%q", code, out, diagnostic)
 	}
-	storedBytes, err := (services.Store{Data: data}).RecordBytes(id)
+	storedBytes, err := (services.Store{Data: data}).RecordBytes(t.Context(), id)
 	if err != nil {
 		t.Fatal(err)
 	}

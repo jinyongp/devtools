@@ -108,7 +108,7 @@ func TestDoctorProgressUsesTheRealLockWithoutChangingMachineOutput(t *testing.T)
 				t.Fatal(condition)
 			}
 			now := time.Now().UTC()
-			if err := store.RestoreRecord(services.Record{ID: tasks.ID(), Profile: "app", Directory: privateTempDir(t), Command: "web", CreatedAt: now, EndedAt: &now, State: "stopped"}); err != nil {
+			if err := store.RestoreRecord(t.Context(), services.Record{ID: tasks.ID(), Profile: "app", Directory: privateTempDir(t), Command: "web", CreatedAt: now, EndedAt: &now, State: "stopped"}); err != nil {
 				t.Fatal(err)
 			}
 			prepare, err := maintenance.AcquireExclusive(context.Background(), store.Data)

@@ -3,6 +3,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -39,7 +40,7 @@ func (s Store) readLaunchMarker(id string) (launchMarker, bool, *protocol.Error)
 	return marker, true, nil
 }
 
-func (s Store) prepareLaunchUnlocked(record Record, snapshots ...*network.ExecutionSnapshot) (*lockedLease, *protocol.Error) {
+func (s Store) prepareLaunchUnlocked(ctx context.Context, record Record, snapshots ...*network.ExecutionSnapshot) (*lockedLease, *protocol.Error) {
 	if err := tasks.PrivateDir(s.root()); err != nil {
 		return nil, storageError()
 	}
@@ -66,8 +67,8 @@ func (s Store) prepareLaunchUnlocked(record Record, snapshots ...*network.Execut
 		}
 	}()
 
-	if err := writePrivate(filepath.Join(staging, "record.json"), record); err != nil {
-		return nil, storageError()
+	if err := writePrivateContext(ctx, filepath.Join(staging, "record.json"), record); err != nil {
+		return nil, storageErrorAt("stage_launch_record", err)
 	}
 	if record.StartedAt == nil && recoverableExecution(record) {
 		// Publish the empty scope with the launch record. The native runner
@@ -96,6 +97,9 @@ func (s Store) prepareLaunchUnlocked(record Record, snapshots ...*network.Execut
 		return nil, failure("request_conflict")
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, storageError()
+	}
+	if condition := protocol.ContextError(ctx.Err()); condition != nil {
+		return nil, condition
 	}
 	if err := os.Rename(staging, target); err != nil {
 		return nil, storageError()

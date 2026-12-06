@@ -40,7 +40,7 @@ func writeProcessRecord(t *testing.T, data, profile string) {
 		t.Fatal(err)
 	}
 	record := services.Record{ID: id, Profile: profile, Directory: filepath.Join(data, "project"), Command: "web", Env: "local", State: "running"}
-	if err := (services.Store{Data: data}).RestoreRecord(record); err != nil {
+	if err := (services.Store{Data: data}).RestoreRecord(t.Context(), record); err != nil {
 		t.Fatal(err)
 	}
 }

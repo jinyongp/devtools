@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"runtime"
 	"time"
@@ -84,20 +85,20 @@ func (s Store) recoveryTargets(ctx context.Context, r Record) ([]recoveryTarget,
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read %s: %w", file, err)
 		}
 		if recorded.Execution != r.ID || recorded.Complete && recorded.Scope != nil {
-			return nil, process.ErrRecoveryUnverified
+			return nil, fmt.Errorf("invalid %s: %w", file, process.ErrRecoveryUnverified)
 		}
 		if recorded.Complete {
 			continue
 		}
 		if recorded.Scope == nil || len(recorded.Scope.Members) == 0 {
-			return nil, process.ErrRecoveryUnverified
+			return nil, fmt.Errorf("missing ownership in %s: %w", file, process.ErrRecoveryUnverified)
 		}
 		scope, err := recorded.Scope.Recheck(ctx)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("verify %s: %w", file, err)
 		}
 		targets = append(targets, recoveryTarget{file: file, scope: scope})
 	}

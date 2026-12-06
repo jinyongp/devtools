@@ -3,6 +3,7 @@ package process
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"time"
 )
@@ -130,7 +131,7 @@ func allowedRecoveryMember(member recoveryMember, group int) bool {
 
 func (scope RecoveryScope) Recheck(ctx context.Context) (RecoveryScope, error) {
 	if scope.Session <= 0 || scope.ExclusiveSession && scope.Session == 1 || scope.Boot == "" || scope.Group <= 1 && !(scope.Group == 0 && scope.ExclusiveSession) {
-		return RecoveryScope{}, ErrRecoveryUnverified
+		return RecoveryScope{}, fmt.Errorf("invalid group record: %w", ErrRecoveryUnverified)
 	}
 	boot, err := recoveryBoot()
 	if err != nil {
@@ -146,25 +147,28 @@ func (scope RecoveryScope) Recheck(ctx context.Context) (RecoveryScope, error) {
 		return RecoveryScope{}, err
 	}
 	if namespace != scope.Namespace {
-		return RecoveryScope{}, ErrRecoveryUnverified
+		return RecoveryScope{}, fmt.Errorf("PID namespace changed: %w", ErrRecoveryUnverified)
 	}
 	queryGroup := scope.Group
 	if scope.ExclusiveSession {
 		queryGroup = 0
 	}
 	members, err := recoveryMembers(ctx, scope.Session, queryGroup)
-	if err != nil || len(members) == 0 {
-		return current, err
+	if err != nil {
+		return current, fmt.Errorf("inspect session %d group %d: %w", scope.Session, queryGroup, err)
+	}
+	if len(members) == 0 {
+		return current, nil
 	}
 	witness := false
 	for _, member := range members {
 		if !allowedRecoveryMember(member, scope.Group) || scope.ExclusiveSession && member.PID == scope.Session {
-			return RecoveryScope{}, ErrRecoveryUnverified
+			return RecoveryScope{}, fmt.Errorf("unexpected group or owner for PID %d: %w", member.PID, ErrRecoveryUnverified)
 		}
 		witness = witness || scope.includes(member)
 	}
 	if !witness {
-		return RecoveryScope{}, ErrRecoveryUnverified
+		return RecoveryScope{}, fmt.Errorf("no saved process remains in the group: %w", ErrRecoveryUnverified)
 	}
 	current.Members = members
 	return current, nil

@@ -18,14 +18,14 @@ type ForegroundReplacement struct {
 
 func (s Store) ObserveForegroundReplacement(ctx context.Context, command execution.Command) (*ForegroundReplacement, *protocol.Error) {
 	defer progress.Begin(ctx, "Finding the execution to replace")()
-	previous, failure := s.foregroundPredecessor(ctx, command)
+	previous, failure := s.foregroundPredecessor(ctx, command, "")
 	if failure != nil {
 		return nil, failure
 	}
 	return &ForegroundReplacement{previous: previous.ID}, nil
 }
 
-func (s Store) foregroundPredecessor(ctx context.Context, command execution.Command) (Record, *protocol.Error) {
+func (s Store) foregroundPredecessor(ctx context.Context, command execution.Command, pinned string) (Record, *protocol.Error) {
 	records, err := s.singletonRecords(ctx, command.Project.Profile, command.Project.Root, command.Name)
 	if err != nil {
 		return Record{}, err
@@ -33,9 +33,14 @@ func (s Store) foregroundPredecessor(ctx context.Context, command execution.Comm
 	if ctx.Err() != nil {
 		return Record{}, protocol.ContextError(ctx.Err())
 	}
-	var previous Record
+	var previous, interrupted Record
 	for _, candidate := range records {
 		if candidate.EndedAt != nil {
+			continue
+		}
+		if candidate.State == "interrupted" {
+			// A lost controller with a released lease is no longer a live contender.
+			interrupted = candidate
 			continue
 		}
 		if previous.ID != "" {
@@ -44,6 +49,20 @@ func (s Store) foregroundPredecessor(ctx context.Context, command execution.Comm
 		previous = candidate
 	}
 	if previous.ID == "" {
+		// The pinned predecessor may have finished while the replacement was being prepared.
+		if pinned != "" {
+			ended, err := s.Status(ctx, pinned)
+			if err != nil {
+				return Record{}, err
+			}
+			if ended.EndedAt == nil || ended.Cleanup.State != "complete" || !s.leaseFree(ctx, ended.ID) {
+				return Record{}, cleanupUnknown(ended)
+			}
+			return ended, nil
+		}
+		if interrupted.ID != "" {
+			return Record{}, cleanupUnknown(interrupted)
+		}
 		return previous, nil
 	}
 	if !previous.Control.Stop || previous.Cleanup.Scope != ownedScope() || previous.StartedAt == nil {
@@ -87,20 +106,11 @@ func (s Store) lockForegroundLaunch(ctx context.Context, command execution.Comma
 
 func (s Store) recheckForegroundReplacement(ctx context.Context, prepared execution.Prepared, selection *ForegroundReplacement) (Record, *protocol.Error) {
 	command := prepared.Command
-	previous, err := s.foregroundPredecessor(ctx, command)
+	previous, err := s.foregroundPredecessor(ctx, command, selection.previous)
 	if err != nil {
 		return Record{}, err
 	}
-	if previous.ID == "" && selection.previous != "" {
-		ended, e := s.Status(ctx, selection.previous)
-		if e != nil {
-			return Record{}, e
-		}
-		if ended.EndedAt == nil || ended.Cleanup.State != "complete" || !s.leaseFree(ctx, ended.ID) {
-			return Record{}, cleanupUnknown(ended)
-		}
-		previous = ended
-	} else if previous.ID != selection.previous {
+	if previous.ID != selection.previous {
 		return Record{}, foregroundSelectionError(command, "process_conflict", "The matching execution changed while preparing the replacement. Inspect the current execution before trying again.")
 	}
 	for _, assignment := range prepared.Assignments {

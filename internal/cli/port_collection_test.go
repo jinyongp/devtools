@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jinyongp/devtools/internal/ports"
@@ -62,6 +63,13 @@ func TestPortCollectionsScopeIntersectionsAndExplicitAllProfiles(t *testing.T) {
 	for _, args := range [][]string{{"instance", "list", "--profile", "app-b", "--dir", dirs[0]}, {"instance", "list", "--dir", dirs[0], "--instance", "id:" + ids[1]}} {
 		if code, _, err := invoke(t, a, "", args...); code != 2 {
 			t.Fatal(args, code, err)
+		}
+	}
+	for _, scope := range [][]string{{"--dir", dirs[0]}, {"--instance", "id:" + ids[0]}} {
+		args := append([]string{"--format", "text", "port", "list", "--all-profiles"}, scope...)
+		code, out, err := invoke(t, a, "", args...)
+		if code != 0 || !strings.HasPrefix(out, "Port assignments for app-a\n") || strings.Contains(out, "Project port assignments") || strings.Count(out, "1 assignment.") != 1 {
+			t.Fatalf("list did not show the effective scope for %v: %d %s %s", args, code, out, err)
 		}
 	}
 	// Explicit profile spans locations even from a different project's cwd.

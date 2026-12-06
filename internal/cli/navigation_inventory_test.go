@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/jinyongp/devtools/internal/cli/presentation"
 )
 
 func TestNavigationInventoryCoversRegistry(t *testing.T) {
@@ -33,8 +35,15 @@ func TestNavigationInventoryCoversRegistry(t *testing.T) {
 	}
 	app := New("test", "test")
 	for _, command := range app.commands {
-		if seen[command.Name] == "" {
+		kind := seen[command.Name]
+		if kind == "" {
 			t.Errorf("unclassified command %q", command.Name)
+		}
+		if (kind == "collection") != (command.Collection != nil) {
+			t.Errorf("collection registration disagrees with inventory for %q", command.Name)
+		}
+		if kind == "collection" && presentation.DefinitionFor(command.Name).Family != "list" {
+			t.Errorf("collection %q needs the common list view", command.Name)
 		}
 		delete(seen, command.Name)
 	}

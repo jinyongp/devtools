@@ -71,6 +71,20 @@ func TestExposureListShowsRecoveryWithoutRepeatingDefaultScope(t *testing.T) {
 	}
 }
 
+func TestInventoryShowsScopedDirectoryWhenRowsOmitIt(t *testing.T) {
+	data := map[string]any{
+		"items": []any{map[string]any{"id": "exposure-one", "state": "active", "url": "https://app.local"}},
+		"selection": map[string]any{
+			"scope": map[string]any{"kind": "project", "profile": "app", "directory": "/work/app", "instance_id": "instance-key"},
+		},
+	}
+	context := DisplayContext{Columns: []ViewColumn{{"directory", "directory", ""}}}
+	out, err := cliui.Render(publicDocumentWithContext(t, "expose list", data, context), cliui.Options{Width: 80})
+	if err != nil || strings.Count(string(out), "/work/app") != 1 || !strings.Contains(string(out), "—") {
+		t.Fatal(string(out), err)
+	}
+}
+
 func TestExplicitAllBundleRemainsVisibleInDoctorScope(t *testing.T) {
 	b, _ := json.Marshal(map[string]any{"schema_version": 1, "ok": true, "data": map[string]any{"state": "ready", "ready": true, "checks": []any{}, "profile": "app", "mode": "foreground", "commands": []any{map[string]any{"name": "dev", "state": "ready", "selection": "all", "env": ""}}}})
 	for _, explicit := range []bool{false, true} {

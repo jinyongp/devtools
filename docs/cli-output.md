@@ -143,11 +143,15 @@ parser offset·target 구조·`effects:none`·`retry:after_input_change` 같은 
 `command list`는 이름과 전체 실행 내용을 한 번씩 나열합니다. 반복되는 기본 설정·빈 환경·
 `Item N / Details`·argv 개수 요약은 표시하지 않습니다. 값 주입·bundle·serve·출력 보호처럼
 실행에 영향을 주는 비기본 설정은 해당 명령 옆에 짧게 표시합니다. 상세 설정은 `command inspect`로 봅니다.
-목록 제목은 `Commands for devtools`처럼 종류와 profile을 함께 식별합니다. 같은 profile을
-별도 행에 반복하지 않고 개수는 목록 아래의 보조 정보로 둡니다. 가운데점 같은 장식 구분자에
-정보 위계를 맡기지 않습니다.
-그 밖의 목록도 한 항목 한 행의 비교 표를 사용합니다. 좁은 화면에서는 선언한 보조 열만
-생략하고 항목별 세로 카드로 바꾸지 않습니다. 표시하는 ID·cursor·URL은 자르지 않습니다.
+페이지형 목록은 `Commands for devtools`처럼 제목에 선택한 프로필을 표시합니다. 적용한
+필터와 현재 페이지의 개수 요약을 한 번씩 표시합니다. 페이지가 더 있으면 현재 범위와
+조건을 담은 `Next` 명령을 제공합니다. 정렬 열이 보이면 열 제목에 방향을 표시합니다.
+전체 프로필을 조회하는 기본 화면은 현재 페이지의 프로젝트 행을 프로필순으로 모으고 전역 행은
+별도 표에 표시합니다. 각 프로필 내의 행과 전역 행은 조회 순서를 유지합니다. `--sort`,
+`--order`, `--columns`를 지정하면 화면도 조회 순서를 따릅니다. 페이지 경계와 커서는
+공통 조회 결과를 따릅니다.
+기본 목록은 한 항목 한 행의 비교 표를 사용합니다. 좁은 화면에서 선언한 보조 열을 생략할
+수 있습니다. 표시하는 ID, cursor, URL은 자르지 않습니다.
 미리보기·재전송·변경 없음과 task의 lifecycle/completion/execution은 구분합니다.
 
 실패 화면은 직접 원인, Profile/Directory/Environment/Bundle/Mode, 관련 리소스,
@@ -156,14 +160,10 @@ parser offset·target 구조·`effects:none`·`retry:after_input_change` 같은 
 도구가 정상이면 성공 row와 선언 위치를 실패 화면에 반복하지 않습니다. 선행 조건 때문에
 검사하지 못한 도구는 하나의 Unverified checks 문장으로 묶습니다.
 
-proxy 목록은 라우트의 Host / Route, Port, Listener, State를 비교합니다.
-`--all-profiles`의 기본 표는 현재 페이지에서 프로젝트 라우트를 프로필별로 모으고 전역 라우트를 별도 표에 표시합니다.
-각 프로필과 전역 표 안에서는 호스트 이름순으로 표시합니다. 전역 표에는 Profile과 Directory 열이 없습니다.
-`--sort name`이나 `--order`를 명시하면 페이지의 라우트를 호스트 이름순으로 비교할 수 있습니다.
-정렬 방향은 해당 열 제목 옆에 ↑ 또는 ↓로 표시합니다.
-사라진 등록 경로는 Missing locations에서 확인할 수 있습니다. 경로 진단은 라우트 수에서 제외합니다.
-보이는 라우트 수와 상태를 한 줄로 요약합니다. 여러 페이지로 나뉘면 이 수치는 현재 페이지 기준입니다.
-hosts 파일에 매핑이 빠진 라우트는 State에 원인을 표시하고 해당 매핑을 검토할 명령을 안내합니다.
+proxy 목록은 라우트의 Host / Route, Port, Listener, State를 비교하고 라우트 수와 상태를
+함께 요약합니다. 사라진 등록 경로는 Missing locations에 표시합니다. 라우트 수는 실제
+라우트 행만 집계합니다. hosts 파일에 매핑이 빠진 라우트는 State에 원인을 표시하고
+해당 매핑을 검토할 명령을 안내합니다.
 task 목록과 mutation은
 전체 spec/plan/history를 자동 첨부하지 않으며, 명시한 document/context 조회만 본문을 표시합니다.
 미리보기 여부는 changed와 독립적인 dry_run으로 판정합니다. restore/import/teardown은

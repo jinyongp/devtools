@@ -12,8 +12,6 @@ import (
 
 func variantView(d Definition, data map[string]any) (cliui.Document, bool) {
 	switch d.Command {
-	case "proxy list":
-		return proxyListView(data, nil, d.continuedPage, d.sortExplicit), true
 	case "proxy hosts preview":
 		return hostsPreviewView(data), true
 	case "proxy hosts status":

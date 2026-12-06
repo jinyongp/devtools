@@ -60,20 +60,6 @@ func purposeView(d Definition, data map[string]any) (cliui.Document, bool) {
 			blocks = append(blocks, cliui.Paragraph(cliui.Literal(strings.TrimSuffix(certificate, "\n"))))
 		}
 		return cliui.NewDocument(blocks...), true
-	case "cleanup archives":
-		items, _ := data["items"].([]any)
-		copy := map[string]any{"items": items}
-		for _, v := range items {
-			row, _ := v.(map[string]any)
-			row["archive_state"] = "Archived"
-			if row["restored_at"] != nil {
-				row["archive_state"] = "Restored"
-			}
-			if row["purged_at"] != nil {
-				row["archive_state"] = "Purged"
-			}
-		}
-		return inventoryView(Definition{Command: d.Command, Title: "Cleanup archives", Columns: []ViewColumn{{"id", "Archive ID", ""}, {"kind", "Kind", ""}, {"source", "Target", ""}, {"archive_state", "State", ""}, {"expires", "Expires", ""}}}, copy), true
 	}
 	switch d.Family {
 	case "task":
@@ -514,19 +500,16 @@ func taskPurposeView(d Definition, data map[string]any) cliui.Document {
 		return generic(envelope{ok: true, value: data})
 	}
 	read := false
-	for _, suffix := range []string{" list", " show", " context", " current", " next", " history", " tree", " impact", " check"} {
+	for _, suffix := range []string{" show", " context", " next", " tree", " impact", " check"} {
 		read = read || strings.HasSuffix(d.Command, suffix)
 	}
 	if !read {
 		return taskMutationView(d, data)
 	}
-	if (d.Command == "task next" || d.Command == "task current") && data["item"] == nil {
+	if d.Command == "task next" && data["item"] == nil {
 		items, _ := data["items"].([]any)
 		if len(items) == 0 {
 			message := "No ready task"
-			if d.Command == "task current" {
-				message = "No active run"
-			}
 			if profile := text(data["profile"]); profile != "" {
 				message += " for " + profile
 			}
@@ -652,16 +635,10 @@ func taskPurposeView(d Definition, data map[string]any) cliui.Document {
 		}
 		columns := []ViewColumn{{"title", "Title", ""}, {"state", "Lifecycle", ""}, {"completion_status", "Completion", ""}, {"execution_status", "Execution", ""}, {"id", "ID", ""}}
 		switch {
-		case key == "history" || strings.HasSuffix(d.Command, " history"):
+		case key == "history":
 			columns = []ViewColumn{{"occurred_at", "Time", ""}, {"action", "Action", ""}, {"target_id", "Target", ""}, {"data", "Summary", "summary"}}
-		case d.Command == "task current":
-			columns = []ViewColumn{{"task_id", "Task", ""}, {"id", "Run", ""}, {"directory", "Directory", ""}, {"state", "State", ""}}
-		case d.Command == "task checkpoint list":
-			columns = []ViewColumn{{"occurred_at", "Time", ""}, {"data", "Summary", "summary"}, {"data", "Run", "run"}}
-		case key == "validations" || d.Command == "task validation list":
+		case key == "validations":
 			columns = []ViewColumn{{"title", "Title", ""}, {"latest_result", "Result", "result"}, {"required", "Required", "yesno"}, {"id", "ID", ""}}
-		case d.Command == "task workstream list":
-			columns = []ViewColumn{{"title", "Title", ""}, {"state", "State", ""}, {"completion_status", "Completion", ""}, {"id", "ID", ""}}
 		}
 		blocks = append(blocks, cliui.Section(cliui.Literal(title(key)), inventoryTable(inventoryLayout{columns: columns}, items)))
 		if key == "items" {

@@ -10,11 +10,16 @@ import (
 
 func publicDocument(t *testing.T, command string, data any) cliui.Document {
 	t.Helper()
+	return publicDocumentWithContext(t, command, data, DisplayContext{})
+}
+
+func publicDocumentWithContext(t *testing.T, command string, data any, context DisplayContext) cliui.Document {
+	t.Helper()
 	encoded, err := json.Marshal(map[string]any{"schema_version": 1, "ok": true, "data": data})
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := Build(command, encoded)
+	doc, err := BuildWithContext(command, encoded, nil, context)
 	if err != nil {
 		t.Fatal(err)
 	}

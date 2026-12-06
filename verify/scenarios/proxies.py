@@ -233,6 +233,10 @@ assert routes.count("3 routes (2 ready, 1 inactive).") == 1, rendered
 assert '""' not in rendered and "route:" not in rendered and "Optional columns omitted." not in rendered, rendered
 assert all(label not in rendered for label in ("Showing ", "Kind ", "Sort ", "Order ")), rendered
 
+assignments = text_api("port", "list", "--all-profiles", cwd=home)
+assert "Project port assignments" in assignments and "Profile ↑" in assignments and "Name ↑" in assignments, assignments
+assert assignments.index("catalog") < assignments.index("shop") and "Showing " not in assignments, assignments
+
 descending = text_api(*inventory_args, "--order", "desc", cwd=home)
 assert descending.count("Host / Route ↓") == 1, descending
 assert descending.index("zeta.localhost") < descending.index("shared.localhost") < descending.index("main.shop.localhost"), descending

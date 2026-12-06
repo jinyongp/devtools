@@ -330,7 +330,14 @@ try:
         time.sleep(.025)
     ambiguous = api("run", "--replace", "web", expected=3)
     assert ambiguous["code"] == "process_conflict", ambiguous
-    assert {item["id"] for item in api("project", "status", "web")["items"]} == {previous["id"], current[0]["id"]}
+    expected_ids = {previous["id"], current[0]["id"]}
+    inspect = ambiguous["details"]["remedies"][0]["argv"]
+    inspection = execute(*inspect)["data"]
+    assert {item["id"] for item in inspection["items"]} == expected_ids, inspection
+    assert all(item["state"] == "running" for item in inspection["items"]), inspection
+    listed = subprocess.run(["devtools", "--format", "text", "process", "list", "--command", "web"],
+                            cwd=root, env=env, text=True, capture_output=True, timeout=10, check=True).stdout
+    assert "Conflicting runs" in listed and all(execution_id in listed for execution_id in expected_ids), listed
     mutate("stop", current[0]["id"])
     overlapping.communicate(timeout=8)
 finally:

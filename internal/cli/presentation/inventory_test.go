@@ -28,7 +28,7 @@ func TestProxyInventoryRetainsEveryRouteWithoutRecordExpansion(t *testing.T) {
 		items = append(items, map[string]any{"kind": "route", "host": fmt.Sprintf("service-%02d.localhost", i), "profile": fmt.Sprintf("app-%d", i%3), "directory": fmt.Sprintf("/work/app-%d", i%3), "target_port": 3000 + i, "listener": "local-https", "status": state, "proxy": fmt.Sprintf("service-%02d", i), "alias": nil, "host_policy": map[string]any{"mode": "rewrite"}})
 	}
 	items = append(items, map[string]any{"kind": "route", "host": "web.example.test", "target_port": 3031, "profile": "app-0", "directory": "/work/app-0", "status": "activation_required", "dns_issue": "hosts_mapping_missing"})
-	doc := publicDocument(t, "proxy list", map[string]any{
+	doc := publicDocumentWithContext(t, "proxy list", map[string]any{
 		"items": items,
 		"selection": map[string]any{
 			"scope":   map[string]any{"kind": "project", "all_profiles": true},
@@ -36,7 +36,7 @@ func TestProxyInventoryRetainsEveryRouteWithoutRecordExpansion(t *testing.T) {
 		},
 		"page":        map[string]any{"count": len(items), "has_more": true},
 		"next_cursor": "test-cursor",
-	})
+	}, DisplayContext{SortPaths: map[string]string{"name": "host"}})
 	for _, width := range []int{40, 80, 120} {
 		out, err := cliui.Render(doc, cliui.Options{Width: width})
 		if err != nil {
@@ -97,5 +97,19 @@ func TestProcessInventorySeparatesStateAndReadiness(t *testing.T) {
 	}
 	if strings.Count(string(out), id) != 1 || !strings.Contains(string(out), "Running") || !strings.Contains(string(out), "Not configured") || strings.Count(string(out), "\n") > 10 {
 		t.Fatal(string(out))
+	}
+}
+
+func TestProcessInventoryShowsStoppingAndCommonEnvironment(t *testing.T) {
+	data := map[string]any{
+		"items": []any{map[string]any{"command": "web", "mode": "managed", "state": "stopping", "current_state": "stopping", "id": "service-id"}},
+		"selection": map[string]any{
+			"view":    "current",
+			"filters": map[string]any{"filters": map[string]any{"env": []string{""}}},
+		},
+	}
+	out := renderFixed(t, "process list", data)
+	if !strings.Contains(out, "Stopping") || !strings.Contains(out, "Environment  common") || strings.Contains(out, "Unrecognized") {
+		t.Fatal(out)
 	}
 }

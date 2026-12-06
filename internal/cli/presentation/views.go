@@ -2,7 +2,6 @@ package presentation
 
 import (
 	"encoding/json"
-	"fmt"
 	"strconv"
 	"strings"
 	"unicode"
@@ -23,8 +22,6 @@ type Definition struct {
 	Optional            []string
 	KnownOmitted        []Omission
 	Columns             []ViewColumn
-	continuedPage       bool
-	sortExplicit        bool
 }
 type Requirement struct{ Path, Type string }
 type Omission struct{ Path, Rule string }
@@ -35,9 +32,9 @@ var readViews = map[string]Definition{
 	"project request show": {Family: "detail", Title: "Saved project request", Required: []Requirement{{"item", "object"}}},
 	"version":              {Family: "detail", Title: "Version", Required: []Requirement{{"version", "string"}, {"commit", "string"}, {"protocol_version", "number"}}},
 	"command list": {
-		Family: "commands", Title: "Commands",
+		Family: "list", Title: "Commands",
 		Required:     []Requirement{{"profile", "string"}, {"items", "array"}, {"items.*.name", "string"}, {"items.*.exec", "strings"}, {"items.*.inject", "boolean"}, {"items.*.env", "string"}, {"items.*.serve", "strings"}},
-		Columns:      []ViewColumn{{"name", "Command", ""}, {"env", "Environment", ""}, {"inject", "Values", "onoff"}, {"exec", "Exec", "argv"}},
+		Columns:      []ViewColumn{{"name", "Command", ""}, {"exec", "Exec", "command_exec"}},
 		Optional:     []string{"items.*.selection", "items.*.values_update", "items.*.output"},
 		KnownOmitted: []Omission{{"items.*.serve", "empty-array"}, {"items.*.values_update", "notify"}, {"items.*.output", "default-output"}},
 	},
@@ -71,9 +68,9 @@ var readViews = map[string]Definition{
 	"profile rename":          {Title: "Profile name", Required: []Requirement{{"profile", "string"}, {"previous_profile", "string"}, {"changed", "boolean"}}},
 	"instance list":           {Family: "list", Title: "Instances", Required: []Requirement{{"items", "array"}, {"items.*.instance_id", "string"}, {"items.*.profile", "string"}, {"items.*.directory", "string"}, {"items.*.location_status", "string"}}, Columns: []ViewColumn{{"profile", "Profile", ""}, {"location_status", "Location", ""}, {"directory", "Directory", ""}, {"instance_id", "Instance ID", ""}}},
 	"instance show":           {Family: "detail", Title: "Instance", Required: []Requirement{{"item", "object"}}},
-	"port list":               {Family: "list", Title: "Ports", Required: []Requirement{{"items", "array"}, {"items.*.name", "string"}, {"items.*.port", "number"}, {"items.*.profile", "string"}, {"items.*.instance_id", "string"}}, Columns: []ViewColumn{{"name", "Name", ""}, {"port", "Port", ""}, {"profile", "Profile", ""}, {"instance_id", "Instance ID", ""}}},
+	"port list":               {Family: "list", Title: "Port assignments", Required: []Requirement{{"items", "array"}, {"items.*.name", "string"}, {"items.*.port", "number"}, {"items.*.profile", "string"}, {"items.*.instance_id", "string"}}, Columns: []ViewColumn{{"name", "Name", ""}, {"port", "Port", ""}}},
 	"port show":               {Family: "detail", Title: "Port", Required: []Requirement{{"item", "object"}}},
-	"proxy list":              {Family: "list", Title: "Proxies", Required: []Requirement{{"items", "array"}, {"items.*.kind", "string"}, {"items.*.status", "string"}}, Columns: []ViewColumn{{"kind", "Kind", ""}, {"status", "Status", ""}}},
+	"proxy list":              {Family: "list", Title: "Proxies", Required: []Requirement{{"items", "array"}, {"items.*.kind", "string"}, {"items.*.status", "string"}}, Columns: []ViewColumn{{"host", "Host / Route", "route"}, {"target_port", "Port", ""}, {"listener", "Listener", "listener"}, {"status", "State", "proxy_state"}}},
 	"proxy status":            {Family: "detail", Title: "Proxy status", Required: []Requirement{{"", "object"}}},
 	"proxy hosts status":      {Family: "detail", Title: "Hosts recovery", Required: []Requirement{{"item", "object"}}},
 	"proxy env":               {Family: "detail", Title: "Proxy environment", Required: []Requirement{{"", "object"}}},
@@ -87,6 +84,22 @@ var readViews = map[string]Definition{
 	"process list":            {Family: "list", Title: "Processes", Required: []Requirement{{"items", "array"}, {"items.*.command", "string"}, {"items.*.state", "string"}, {"items.*.id", "string"}}, Columns: []ViewColumn{{"command", "Command", ""}, {"state", "State", ""}, {"id", "Execution ID", ""}}},
 	"process status":          {Family: "detail", Title: "Process", Required: []Requirement{{"item", "object"}, {"values", "object"}}},
 	"process logs":            {Family: "log", Title: "Process logs", Required: []Requirement{{"id", "string"}, {"content", "string"}}},
+	"cleanup archives":        {Family: "list", Title: "Cleanup archives", Required: []Requirement{{"items", "array"}}, Columns: []ViewColumn{{"id", "Archive ID", ""}, {"kind", "Kind", ""}, {"source", "Target", ""}, {"archive_state", "State", "archive_state"}, {"expires", "Expires", ""}}},
+	"task list":               taskInventory("Tasks", ViewColumn{"title", "Title", ""}, ViewColumn{"state", "Lifecycle", ""}, ViewColumn{"completion_status", "Completion", ""}, ViewColumn{"execution_status", "Execution", ""}, ViewColumn{"id", "ID", ""}),
+	"task workstream list":    taskInventory("Workstreams", ViewColumn{"title", "Title", ""}, ViewColumn{"state", "State", ""}, ViewColumn{"completion_status", "Completion", ""}, ViewColumn{"id", "ID", ""}),
+	"task validation list":    taskInventory("Validations", ViewColumn{"title", "Title", ""}, ViewColumn{"latest_result", "Result", "result"}, ViewColumn{"required", "Required", "yesno"}, ViewColumn{"id", "ID", ""}),
+	"task current":            taskInventory("Active runs", ViewColumn{"task_id", "Task", ""}, ViewColumn{"id", "Run", ""}, ViewColumn{"directory", "Directory", ""}, ViewColumn{"state", "State", ""}),
+	"task history":            taskHistoryInventory("Task history"),
+	"task workstream history": taskHistoryInventory("Workstream history"),
+	"task checkpoint list":    taskInventory("Checkpoints", ViewColumn{"occurred_at", "Time", ""}, ViewColumn{"data", "Summary", "summary"}, ViewColumn{"data", "Run", "run"}),
+}
+
+func taskInventory(title string, columns ...ViewColumn) Definition {
+	return Definition{Family: "list", Title: title, Required: []Requirement{{"profile", "string"}, {"revision", "number"}, {"items", "array"}}, Columns: columns}
+}
+
+func taskHistoryInventory(title string) Definition {
+	return taskInventory(title, ViewColumn{"occurred_at", "Time", ""}, ViewColumn{"action", "Action", ""}, ViewColumn{"target_id", "Target", ""}, ViewColumn{"data", "Summary", "summary"})
 }
 
 func DefinitionFor(command string) Definition {
@@ -146,7 +159,7 @@ func matches(value any, path []string, kind string) bool {
 	return false
 }
 
-func buildView(definition Definition, value any) (cliui.Document, bool) {
+func buildView(definition Definition, value any, context DisplayContext) (cliui.Document, bool) {
 	if definition.Family == "" {
 		return cliui.Document{}, false
 	}
@@ -166,6 +179,9 @@ func buildView(definition Definition, value any) (cliui.Document, bool) {
 			}
 		}
 	}
+	if _, paged := data["page"].(map[string]any); paged && definition.Family == "list" {
+		return inventoryView(definition, data, context), true
+	}
 	if document, handled := purposeView(definition, data); handled {
 		// Callers may now omit operation IDs. Return the identity needed for a
 		// later retry; recoveryNotes already shows it for uncertain outcomes.
@@ -175,10 +191,7 @@ func buildView(definition Definition, value any) (cliui.Document, bool) {
 		return document, true
 	}
 	if definition.Family == "list" {
-		return inventoryView(definition, data), true
-	}
-	if definition.Family == "commands" {
-		return commandListView(data), true
+		return inventoryView(definition, data, context), true
 	}
 	if definition.Family == "update" {
 		return updateView(definition, data)
@@ -391,66 +404,40 @@ func argvDisplay(argv []string) string {
 	return strings.Join(parts, " ")
 }
 
-// A command inventory answers "what can I run?". Configuration belongs in
-// command inspect; repeating its defaults beneath every row defeats that task.
-func commandListView(data map[string]any) cliui.Document {
-	items := data["items"].([]any)
-	blocks := []cliui.Block{cliui.Heading(cliui.Literal(listTitle("Commands", data)), 1)}
-	var fields []cliui.Field
-	for _, value := range items {
-		row := value.(map[string]any)
-		argv, _ := stringArray(row["exec"])
-		text := argvDisplay(argv)
-		var settings []string
-		if row["inject"] == true {
-			environment, _ := row["env"].(string)
-			if environment == "" {
-				environment = "common"
-			}
-			settings = append(settings, "values: "+environment)
-		} else if environment, ok := row["env"].(string); ok && environment != "" {
-			settings = append(settings, "env: "+environment)
+func commandInventoryExecution(row map[string]any) cliui.Text {
+	argv, _ := stringArray(row["exec"])
+	var settings []string
+	environment := text(row["env"])
+	if row["inject"] == true {
+		if environment == "" {
+			environment = "common"
 		}
-		if selection, ok := row["selection"].(string); ok && selection != "" && selection != "all" {
-			settings = append(settings, "bundle: "+selection)
-		}
-		if served, ok := stringArray(row["serve"]); ok && len(served) > 0 {
-			settings = append(settings, "serves: "+strings.Join(served, ", "))
-		}
-		if output, ok := row["output"].(map[string]any); ok {
-			switch output["mode"] {
-			case "raw":
-				settings = append(settings, "unmasked output")
-			case "redacted":
-				settings = append(settings, "masked output")
-			}
-		}
-		if row["values_update"] == "restart" {
-			settings = append(settings, "restart on value changes")
-		}
-		value := cliui.Styled(text, cliui.Muted)
-		if len(settings) > 0 {
-			value.Spans = append(value.Spans, cliui.Span{Text: "  [" + strings.Join(settings, "; ") + "]"})
-		}
-		fields = append(fields, cliui.Field{Label: cliui.Literal(row["name"].(string)), Value: value})
+		settings = append(settings, "values: "+environment)
+	} else if environment != "" {
+		settings = append(settings, "env: "+environment)
 	}
-	if len(fields) == 0 {
-		blocks = append(blocks, cliui.Paragraph(cliui.Words("No commands configured.")))
-	} else {
-		blocks = append(blocks, cliui.Fields(fields...))
-		count := fmt.Sprintf("%d commands", len(items))
-		if len(items) == 1 {
-			count = "1 command"
+	if selection := text(row["selection"]); selection != "" && selection != "all" {
+		settings = append(settings, "bundle: "+selection)
+	}
+	if served, ok := stringArray(row["serve"]); ok && len(served) > 0 {
+		settings = append(settings, "serves: "+strings.Join(served, ", "))
+	}
+	if output, ok := row["output"].(map[string]any); ok {
+		switch output["mode"] {
+		case "raw":
+			settings = append(settings, "unmasked output")
+		case "redacted":
+			settings = append(settings, "masked output")
 		}
-		blocks = append(blocks, cliui.Paragraph(cliui.Styled(count, cliui.Muted)))
 	}
-	if warnings, exists := data["warnings"]; exists {
-		blocks = append(blocks, named("warnings", warnings)...)
+	if row["values_update"] == "restart" {
+		settings = append(settings, "restart on value changes")
 	}
-	if cursor, ok := data["next_cursor"].(string); ok && cursor != "" {
-		blocks = append(blocks, cliui.Fields(cliui.Field{Label: cliui.Literal("Next page"), Value: cliui.Literal(cursor)}))
+	exec := cliui.Styled(argvDisplay(argv), cliui.Muted)
+	if len(settings) > 0 {
+		exec.Spans = append(exec.Spans, cliui.Span{Text: "  [" + strings.Join(settings, "; ") + "]"})
 	}
-	return cliui.NewDocument(blocks...)
+	return exec
 }
 
 func commandInspectView(definition Definition, data map[string]any) (cliui.Document, bool) {
@@ -523,11 +510,4 @@ func commandInspectView(definition Definition, data map[string]any) (cliui.Docum
 	}
 	blocks = append(blocks, remaining(data, consumed, "", definition)...)
 	return cliui.NewDocument(blocks...), true
-}
-
-func listTitle(title string, data map[string]any) string {
-	if profile, ok := data["profile"].(string); ok && profile != "" {
-		return title + " for " + profile
-	}
-	return title
 }

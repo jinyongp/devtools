@@ -19,7 +19,7 @@ var mutationCommands = []string{
 	"proxy start", "proxy stop", "proxy setup", "proxy teardown", "proxy configure", "proxy restart", "proxy hosts apply", "proxy hosts remove", "proxy hosts recover",
 	"expose start", "expose stop", "proxy add", "proxy rm", "proxy clear", "proxy up", "proxy down", "proxy ca init", "proxy ca export", "proxy trust", "proxy untrust",
 	"backup keygen", "backup configure", "backup create", "backup restore", "profile diff", "profile transfer prepare", "profile export", "profile import",
-	"process start", "process stop", "process restart", "project up", "project restart", "project down", "cleanup apply", "cleanup archives", "cleanup restore", "cleanup purge", "update",
+	"process start", "process stop", "process restart", "project up", "project restart", "project down", "cleanup apply", "cleanup restore", "cleanup purge", "update",
 }
 
 var taskCommands = []string{
@@ -28,9 +28,9 @@ var taskCommands = []string{
 	"task hold", "task unhold", "task cancel", "task reopen", "task workstream cancel", "task workstream reopen", "task workstream activate", "task workstream close",
 	"task claim", "task resume", "task takeover", "task unclaim", "task checkpoint", "task release", "task done",
 	"task validation add", "task validation update", "task validation basis", "task validation record", "task validation accept", "task validation waive", "task validation unwaive",
-	"task list", "task show", "task next", "task current", "task context", "task history", "task impact", "task tree", "task export", "task checkpoint list",
-	"task workstream list", "task workstream show", "task workstream context", "task workstream history", "task workstream impact", "task workstream tree", "task workstream export",
-	"task workstream check", "task workstream spec show", "task workstream plan show", "task validation list", "task validation show",
+	"task show", "task next", "task context", "task impact", "task tree", "task export",
+	"task workstream show", "task workstream context", "task workstream impact", "task workstream tree", "task workstream export",
+	"task workstream check", "task workstream spec show", "task workstream plan show", "task validation show",
 }
 
 func operationDefinition(command string) Definition {

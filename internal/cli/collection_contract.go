@@ -521,7 +521,7 @@ func collectionArgv(c Command, r Request, cursor string) []string {
 		if !present {
 			continue
 		}
-		if c.Name == "task current" && o.Name == "dir" {
+		if o.Name == "dir" && value != "" {
 			if canonical, err := location.Canonical(value); err == nil {
 				value = canonical
 			}

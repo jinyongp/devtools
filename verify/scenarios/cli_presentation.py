@@ -32,7 +32,13 @@ environment.update(TERM='xterm-256color', PATH=str(Path(binary).parent) + os.pat
 assert check_init(binary, Path.home() / 'init-contract', environment, unix_terminal)['result'] == 'pass'
 project = Path.home() / '프로젝트 공백'
 project.mkdir()
-(project / 'devtools.toml').write_text('profile="presentation-fixture"\n[commands.echo]\nexec=["sh","-c","printf child-native"]\ninject=false\n', encoding='utf-8')
+(project / 'devtools.toml').write_text('''profile="presentation-fixture"
+[commands.echo]
+exec=["sh","-c","printf child-native"]
+inject=false
+[commands.echo-tail]
+exec=["echo","last-command"]
+''', encoding='utf-8')
 ansi = re.compile(r'\x1b\[[0-9;]*m')
 
 
@@ -133,6 +139,18 @@ for width in (40, 79, 80, 120):
     code, mono, error = call('command', 'list', '--dir', str(project), tty_out=True, width=width,
                              extra={'NO_COLOR': '1'})
     assert code == 0 and ansi.sub('', output) == ansi.sub('', mono)
+
+code, output, error = call('--format', 'text', 'command', 'list', '--limit', '1', '--sort', 'name')
+assert code == 0 and not error and 'Command ↑' in output, (code, output, error)
+assert output.count('1 command on this page.') == 1 and 'Showing ' not in output, output
+assert 'echo-tail' not in output, output
+next_page = next(line for line in output.splitlines() if line.startswith('  devtools '))
+next_result = subprocess.run(['sh', '-c', next_page], cwd=project.parent,
+                             env=dict(environment, DEVTOOLS_FORMAT='text'),
+                             text=True, capture_output=True, timeout=15)
+assert next_result.returncode == 0 and 'echo-tail' in next_result.stdout, next_result
+assert next_result.stdout.count('1 command on this page.') == 1 and 'Next' not in next_result.stdout, next_result
+
 code, output, error = call('version', tty_out=True, extra={'TERM': 'dumb'})
 assert code == 0 and '\x1b[' not in output and '0.0.0-test.1' in output
 

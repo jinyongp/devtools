@@ -92,6 +92,7 @@ type DisplayContext struct {
 	BundleExplicit                   bool
 	ContinuedPage                    bool
 	SortExplicit                     bool
+	SortPaths                        map[string]string
 }
 
 func BuildWithContext(command string, public []byte, inputs []InputHint, context DisplayContext) (cliui.Document, error) {
@@ -107,29 +108,14 @@ func BuildWithContext(command string, public []byte, inputs []InputHint, context
 		return conciseError(e.value.(map[string]any), inputs), nil
 	}
 	definition := DefinitionFor(command)
-	if len(context.Columns) > 0 && e.ok {
-		if data, ok := e.value.(map[string]any); ok {
-			if items, ok := data["items"].([]any); ok {
-				if command == "proxy list" {
-					return proxyListView(data, context.Columns, context.ContinuedPage, context.SortExplicit), nil
-				}
-				blocks := []cliui.Block{cliui.Heading(cliui.Literal(definition.Title), 1)}
-				blocks = append(blocks, inventoryTable(inventoryLayout{columns: context.Columns}, items))
-				blocks = append(blocks, inventoryNotes(data)...)
-				return cliui.NewDocument(blocks...), nil
-			}
-		}
-	}
 	definition.Target, definition.Destination = context.Target, context.Destination
 	definition.MembersKnown, definition.MemberNames = context.MembersKnown, append([]string(nil), context.MemberNames...)
-	definition.continuedPage = context.ContinuedPage
-	definition.sortExplicit = context.SortExplicit
 	if data, ok := e.value.(map[string]any); ok && context.EnvironmentKnown {
 		if _, exists := data["env"]; !exists {
 			data["env"] = context.Environment
 		}
 	}
-	if document, valid := buildView(definition, e.value); valid {
+	if document, valid := buildView(definition, e.value, context); valid {
 		return document, nil
 	}
 	markExplicitBundle(e.value, false)

@@ -437,7 +437,7 @@ func (a *App) Run(ctx context.Context, args []string, streams IO) int {
 		argv := collectionArgv(*selected, request, request.Options["cursor"])
 		return fail(protocol.NewError("invalid_argument", "--columns requires text output. Select --format text explicitly, including in agents and pipes.", 2, map[string]any{"phase": "parse", "field": "columns", "remedies": []protocol.Remedy{protocol.LocalAction(argv, nil, "Read the same selection as a text table.", "read").Remedy(request.Invocation)}}))
 	}
-	output.displayContext = commandDisplayContext(selected.Name, request)
+	output.displayContext = commandDisplayContext(*selected, request)
 	if selected.Collection != nil && len(request.ListOptions["columns"]) > 0 {
 		for _, name := range request.ListOptions["columns"] {
 			display := ""

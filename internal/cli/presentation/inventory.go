@@ -6,21 +6,24 @@ import (
 	"strings"
 
 	"github.com/jinyongp/devtools/internal/cliui"
+	"github.com/jinyongp/devtools/internal/collectionquery"
 )
 
 type inventoryLayout struct {
 	columns  []ViewColumn
 	optional []int
-	group    string
 }
 
-func inventoryLayoutFor(d Definition) inventoryLayout {
+func inventoryLayoutFor(d Definition, view string) inventoryLayout {
 	l := inventoryLayout{columns: d.Columns}
 	switch d.Command {
 	case "project status", "process list":
 		l.columns = []ViewColumn{{"command", "Command", ""}, {"mode", "Mode", ""}, {"state", "State", "state"}, {"readiness", "Readiness", "readiness"}, {"id", "Execution ID", ""}}
-		if d.Command == "process list" {
-			l.group = "project"
+		switch view {
+		case "current":
+			l.columns = []ViewColumn{{"command", "Command", ""}, {"mode", "Mode", ""}, {"current_state", "Current", "state"}, {"last_attempt", "Last attempt", "attempt"}, {"last_changed", "Last changed", ""}}
+		case "history":
+			l.columns = []ViewColumn{{"command", "Command", ""}, {"state", "State", "state"}, {"created_at", "Created", ""}, {"ended_at", "Ended", "ended"}, {"reason", "Reason", "reason"}, {"execution_id", "Execution ID", ""}}
 		}
 	case "variable list", "secret list":
 		l.optional = []int{2}
@@ -29,16 +32,11 @@ func inventoryLayoutFor(d Definition) inventoryLayout {
 		l.optional = []int{1}
 	case "values uses":
 		l.columns = append(l.columns, ViewColumn{"selection", "Bundle", ""})
-		l.group = "directory"
 	case "values execution list":
 		l.columns = append(l.columns, ViewColumn{"expires_at", "Expires", ""})
 	case "instance list":
 		l.columns = []ViewColumn{{"alias", "Alias", "alias"}, {"location_status", "Location", "location"}, {"directory", "Directory", ""}, {"instance_id", "Instance ID", ""}}
 		l.optional = []int{0}
-		l.group = "profile"
-	case "port list":
-		l.columns = []ViewColumn{{"name", "Name", ""}, {"port", "Port", ""}}
-		l.group = "project"
 	case "proxy logs":
 		l.columns = append(l.columns, ViewColumn{"reason", "Reason", "reason"})
 		l.optional = []int{3}
@@ -47,126 +45,6 @@ func inventoryLayoutFor(d Definition) inventoryLayout {
 		l.optional = []int{3}
 	}
 	return l
-}
-
-func inventoryView(d Definition, data map[string]any) cliui.Document {
-	layout := inventoryLayoutFor(d)
-	items, _ := data["items"].([]any)
-	if d.Command == "process list" {
-		selection, _ := data["selection"].(map[string]any)
-		if text(selection["view"]) == "current" {
-			layout.columns = []ViewColumn{{"command", "Command", ""}, {"mode", "Mode", ""}, {"current_state", "Current", "state"}, {"last_attempt", "Last attempt", "attempt"}, {"last_changed", "Last changed", ""}}
-		} else if text(selection["view"]) == "history" {
-			layout.columns = []ViewColumn{{"command", "Command", ""}, {"state", "State", "state"}, {"created_at", "Created", ""}, {"ended_at", "Ended", "ended"}, {"reason", "Reason", "reason"}, {"execution_id", "Execution ID", ""}}
-		}
-	}
-	if selection, ok := data["selection"].(map[string]any); ok {
-		scope := selection
-		if d.Command == "expose list" {
-			scope, _ = selection["scope"].(map[string]any)
-		}
-		// Collection order already reflects the selected query. Regrouping here
-		// would put text rows in a different order from JSON and its cursor.
-		layout.group = ""
-		add := func(key, label string) {
-			for _, c := range layout.columns {
-				if c.Path == key {
-					return
-				}
-			}
-			layout.columns = append(layout.columns, ViewColumn{key, label, ""})
-		}
-		for _, value := range items {
-			row, _ := value.(map[string]any)
-			if text(scope["profile"]) == "" && text(row["profile"]) != "" {
-				add("profile", "Profile")
-			}
-			if text(scope["directory"]) == "" && text(row["directory"]) != "" {
-				add("directory", "Directory")
-			}
-		}
-	}
-	title := listTitle(d.Title, data)
-	if d.Command == "port list" {
-		title = listTitle("Port assignments", data)
-	}
-	blocks := []cliui.Block{cliui.Heading(cliui.Literal(title), 1)}
-	consumed := map[string]bool{"items": true}
-	if text(data["profile"]) != "" {
-		consumed["profile"] = true
-	}
-	blocks = append(blocks, scope(data, consumed)...)
-	type group struct {
-		name string
-		rows []any
-	}
-	groups := map[string]*group{}
-	for _, value := range items {
-		row, _ := value.(map[string]any)
-		name := ""
-		profile, directory := text(row["profile"]), text(row["directory"])
-		switch layout.group {
-		case "project":
-			name = profile
-			if directory != "" {
-				if name != "" {
-					name += "  "
-				}
-				name += directory
-			}
-			if row["scope"] == "global" {
-				name = "Global"
-			}
-		case "profile":
-			name = profile
-		case "directory":
-			name = directory
-		}
-		if groups[name] == nil {
-			groups[name] = &group{name: name}
-		}
-		groups[name].rows = append(groups[name].rows, value)
-	}
-	names := make([]string, 0, len(groups))
-	for name := range groups {
-		names = append(names, name)
-	}
-	sort.SliceStable(names, func(i, j int) bool {
-		if names[i] == "Global" || names[j] == "Global" {
-			return names[i] == "Global" && names[j] != "Global"
-		}
-		return names[i] < names[j]
-	})
-	for _, name := range names {
-		g := groups[name]
-		table := inventoryTable(layout, g.rows)
-		if name != "" {
-			blocks = append(blocks, cliui.Section(cliui.Literal(name), table))
-		} else {
-			blocks = append(blocks, table)
-		}
-	}
-	if len(items) == 0 {
-		blocks = append(blocks, cliui.Paragraph(cliui.Words("No "+strings.ToLower(d.Title)+".")))
-	}
-	if len(items) > 0 {
-		count := fmt.Sprintf("%d results", len(items))
-		if len(items) == 1 {
-			count = "1 result"
-		}
-		if d.Command == "port list" {
-			count = fmt.Sprintf("%d assignments", len(items))
-			if len(items) == 1 {
-				count = "1 assignment"
-			}
-		}
-		blocks = append(blocks, cliui.Paragraph(cliui.Styled(count, cliui.Muted)))
-	}
-	if d.Command == "bundle list" && text(data["revision"]) != "" {
-		blocks = append(blocks, cliui.Fields(cliui.Field{Label: cliui.Literal("Revision"), Value: display(data["revision"])}))
-	}
-	blocks = append(blocks, inventoryNotesWithScope(data, d.Command == "expose list")...)
-	return cliui.NewDocument(blocks...)
 }
 
 func keysInt(values map[string]int) []string {
@@ -190,6 +68,7 @@ func inventoryTable(layout inventoryLayout, items []any) cliui.Block {
 	if len(items) == 0 {
 		return cliui.Paragraph(cliui.Literal("No items."))
 	}
+	showCurrent := layout.hasColumn("current_state")
 	if len(layout.columns) > 8 {
 		// Explicit column selections can exceed the table's width contract.
 		// Keep the same selected rows and fields in a stacked representation.
@@ -199,7 +78,11 @@ func inventoryTable(layout inventoryLayout, items []any) cliui.Block {
 			for _, column := range layout.columns {
 				fields = append(fields, cliui.Field{Label: cliui.Literal(column.Label), Value: inventoryCell(item, column)})
 			}
-			blocks = append(blocks, cliui.Section(cliui.Literal(fmt.Sprintf("Item %d", index+1)), cliui.Fields(fields...)))
+			row := []cliui.Block{cliui.Fields(fields...)}
+			if showCurrent {
+				row = append(row, processConflictDetails(item)...)
+			}
+			blocks = append(blocks, cliui.Section(cliui.Literal(fmt.Sprintf("Item %d", index+1)), row...))
 		}
 		return cliui.Section(cliui.Literal("Items"), blocks...)
 	}
@@ -212,25 +95,28 @@ func inventoryTable(layout inventoryLayout, items []any) cliui.Block {
 		for _, c := range layout.columns {
 			rows[i].Cells = append(rows[i].Cells, inventoryCell(item, c))
 		}
+		if showCurrent {
+			rows[i].Details = processConflictDetails(item)
+		}
 	}
 	table, _ := cliui.CompactTable(columns, rows, layout.optional...)
 	return table
 }
 
+func processConflictDetails(item any) []cliui.Block {
+	if collectionquery.Value(item, "current_state") != "conflict" {
+		return nil
+	}
+	ids, _ := stringArray(collectionquery.Value(item, "active_execution_ids"))
+	if len(ids) == 0 {
+		return nil
+	}
+	return []cliui.Block{cliui.Fields(cliui.Field{Label: cliui.Literal("Execution IDs"), Value: cliui.Literal(strings.Join(ids, "\n"))})}
+}
+
 func inventoryCell(item any, column ViewColumn) cliui.Text {
 	row, _ := item.(map[string]any)
-	value := item
-	if column.Path != "" {
-		value = item
-		for _, part := range strings.Split(column.Path, ".") {
-			object, ok := value.(map[string]any)
-			if !ok {
-				value = nil
-				break
-			}
-			value = object[part]
-		}
-	}
+	value := collectionquery.Value(item, column.Path)
 	s := text(value)
 	if column.Display == "" && (column.Path == "state" || column.Path == "completion_status" || column.Path == "execution_status" || column.Path == "execution_state" || column.Path == "delivery_state") {
 		return domainState(value)
@@ -251,10 +137,11 @@ func inventoryCell(item any, column ViewColumn) cliui.Text {
 		return cliui.Literal("Absent")
 	}
 	switch column.Display {
-	case "proxy_profile":
-		if row["scope"] == "global" {
+	case "scope_profile":
+		if inventoryRowIsGlobal(item) {
 			return cliui.Literal("Global")
 		}
+		s = inventoryRowProfile(item)
 		fallthrough
 	case "optional":
 		if s == "" {
@@ -274,9 +161,26 @@ func inventoryCell(item any, column ViewColumn) cliui.Text {
 			return cliui.Literal(label)
 		}
 		return cliui.Literal("Not attempted")
+	case "argv":
+		if argv, ok := stringArray(value); ok {
+			return cliui.Literal(argvDisplay(argv))
+		}
+	case "command_exec":
+		return commandInventoryExecution(row)
+	case "archive_state":
+		if s != "" {
+			return cliui.Literal(title(s))
+		}
+		if row["purged_at"] != nil {
+			return cliui.Literal("Purged")
+		}
+		if row["restored_at"] != nil {
+			return cliui.Literal("Restored")
+		}
+		return cliui.Literal("Archived")
 	case "ended":
 		if value == nil {
-			if row["state"] == "running" || row["state"] == "starting" {
+			if row["state"] == "running" || row["state"] == "starting" || row["state"] == "stopping" {
 				return cliui.Literal("Not ended")
 			}
 			return cliui.Literal("Not recorded")
@@ -388,7 +292,7 @@ func inventoryCell(item any, column ViewColumn) cliui.Text {
 
 func domainState(value any) cliui.Text {
 	state := text(value)
-	if state == "preparing" || state == "auth_required" {
+	if state == "preparing" || state == "auth_required" || state == "stopping" {
 		label, role := inventoryState(state)
 		return cliui.Styled(label, role)
 	}
@@ -433,6 +337,8 @@ func inventoryState(state string) (string, cliui.Role) {
 		return "Listener missing", cliui.Warning
 	case "preparing":
 		return "Preparing", cliui.Info
+	case "stopping":
+		return "Stopping", cliui.Info
 	case "active":
 		return "Active", cliui.Info
 	case "auth_required":
@@ -453,28 +359,20 @@ func inventoryState(state string) (string, cliui.Role) {
 		role = cliui.Failure
 	case "running", "starting":
 		role = cliui.Info
-	case "unknown", "activation_required", "alias_missing", "location_missing", "assignment_missing", "host_conflict", "config_unavailable", "instance_conflict", "host_invalid", "pending", "expired":
+	case "conflict", "unknown", "activation_required", "alias_missing", "location_missing", "assignment_missing", "host_conflict", "config_unavailable", "instance_conflict", "host_invalid", "pending", "expired":
 		role = cliui.Warning
 	}
 	return label, role
 }
 
 func inventoryNotes(data map[string]any) []cliui.Block {
-	return inventoryNotesWithScope(data, false)
-}
-
-func inventoryNotesWithScope(data map[string]any, compact bool) []cliui.Block {
-	blocks := inventorySelectionNotes(data, compact)
+	blocks := inventorySelectionNotes(data, false)
 	if page, ok := data["page"].(map[string]any); ok {
 		message := fmt.Sprintf("Showing %v results on this page.", page["count"])
-		if compact && page["has_more"] == true {
-			message = "More results are available."
-		} else if page["has_more"] == true {
+		if page["has_more"] == true {
 			message += " More results are available."
 		}
-		if !compact || page["has_more"] == true {
-			blocks = append(blocks, cliui.Paragraph(cliui.Styled(message, cliui.Muted)))
-		}
+		blocks = append(blocks, cliui.Paragraph(cliui.Styled(message, cliui.Muted)))
 	}
 	return append(blocks, inventoryActionNotes(data)...)
 }
@@ -495,7 +393,7 @@ func inventorySelectionNotes(data map[string]any, compact bool) []cliui.Block {
 		}
 		if filters, ok := selection["filters"].(map[string]any); ok {
 			for _, key := range []string{"query", "sort", "order", "time_field", "since", "until"} {
-				if compact && (key == "sort" || key == "order" || key == "time_field") {
+				if compact && (key == "sort" || key == "order" || key == "time_field" && text(filters["since"]) == "" && text(filters["until"]) == "") {
 					continue
 				}
 				if value := text(filters[key]); value != "" {
@@ -510,7 +408,16 @@ func inventorySelectionNotes(data map[string]any, compact bool) []cliui.Block {
 				sort.Strings(names)
 				for _, key := range names {
 					if v, ok := stringArray(values[key]); ok {
-						fields = append(fields, cliui.Field{Label: cliui.Literal(title(key)), Value: cliui.Literal(strings.Join(v, ", "))})
+						label := title(key)
+						if key == "env" {
+							label = "Environment"
+							for i, value := range v {
+								if value == "" {
+									v[i] = "common"
+								}
+							}
+						}
+						fields = append(fields, cliui.Field{Label: cliui.Literal(label), Value: cliui.Literal(strings.Join(v, ", "))})
 					}
 				}
 			}

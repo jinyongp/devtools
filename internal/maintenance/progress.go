@@ -17,6 +17,8 @@ func reportLockWait(ctx context.Context, path string) func() {
 		message = "Waiting for another storage upgrade to finish"
 	} else if base == "operations.lock" {
 		message = "Waiting for another process operation to finish"
+	} else if base == "publication.lock" && filepath.Base(filepath.Dir(path)) == "processes" {
+		message = "Waiting to register the new execution"
 	}
 	return progress.Begin(ctx, message)
 }

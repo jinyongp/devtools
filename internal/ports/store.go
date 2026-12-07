@@ -15,6 +15,7 @@ import (
 	"github.com/jinyongp/devtools/internal/network"
 	"github.com/jinyongp/devtools/internal/platformfs"
 	"github.com/jinyongp/devtools/internal/profilekey"
+	"github.com/jinyongp/devtools/internal/progress"
 	"github.com/jinyongp/devtools/internal/project"
 	"github.com/jinyongp/devtools/internal/protocol"
 )
@@ -239,8 +240,17 @@ func (s Store) UpdateWithProof(ctx context.Context, change func(*State, string) 
 }
 
 func (s Store) update(ctx context.Context, fn func(*State) (bool, *protocol.Error), committed func() *protocol.Error) *protocol.Error {
+	finish := progress.Begin(ctx, "Waiting for the port registry")
 	l, e := s.lock(ctx, "registry.lock", true, true)
+	finish()
 	if e != nil {
+		if e.Code == "deadline_exceeded" || e.Code == "canceled" {
+			e.Message = "Execution canceled while waiting for the port registry."
+			if e.Code == "deadline_exceeded" {
+				e.Message = "Timed out waiting for the port registry."
+			}
+			e.Details = map[string]any{"phase": "prepare", "effects": "none", "facts": map[string]any{"resource": "port registry"}}
+		}
 		return e
 	}
 	defer l.Close()

@@ -84,6 +84,9 @@ func (s Store) singletonRecords(ctx context.Context, profile, directory, command
 func (s Store) LockPublication(ctx context.Context) (func(), *protocol.Error) {
 	release, e := tasks.Lock(ctx, filepath.Join(s.root(), "publication.lock"))
 	if e != nil {
+		if condition := protocol.ContextError(ctx.Err()); condition != nil {
+			return nil, condition
+		}
 		return nil, storageErrorAt("lock_launch_publication", e)
 	}
 	return release, nil

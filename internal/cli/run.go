@@ -80,13 +80,17 @@ func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ an
 	}
 	var store services.Store
 	var replacement *services.ForegroundReplacement
+	prepareCtx := ctx
 	if replace {
+		var cancel context.CancelFunc
+		prepareCtx, cancel = context.WithTimeout(ctx, execution.DefaultPreparationTimeout)
+		defer cancel()
 		var err *protocol.Error
 		store, err = a.serviceStore()
 		if err != nil {
 			return nil, err
 		}
-		replacement, err = store.ObserveForegroundReplacement(ctx, command)
+		replacement, err = store.ObserveForegroundReplacement(prepareCtx, command)
 		if err != nil {
 			return nil, err
 		}
@@ -110,7 +114,7 @@ func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ an
 				}
 			}
 		}()
-		snapshots, e := a.prepareNetworkForExecution(ctx, command.Project, []string{command.Name}, nil, map[string]*string{command.Name: command.EnvOverride}, streams, tasks.ID(), mode, false, foreground, map[string]string{command.Name: command.Selection})
+		snapshots, e := a.prepareNetworkForExecution(prepareCtx, command.Project, []string{command.Name}, nil, map[string]*string{command.Name: command.EnvOverride}, streams, tasks.ID(), mode, false, foreground, map[string]string{command.Name: command.Selection})
 		if e != nil {
 			return nil, e
 		}
@@ -126,11 +130,11 @@ func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ an
 			}
 		}
 	}
-	prepared, err := a.prepareExecution(ctx, command, serving, streams)
+	prepared, err := a.prepareExecution(prepareCtx, command, serving, streams)
 	if err != nil && err.Code == "migration_required" && err.Details["domain"] == "values" && command.NeedsValues() {
 		if data, condition := a.dataDirectory(); condition == nil {
-			if values.UpgradeProfileForExecution(ctx, filepath.Dir(data), command.Project.Profile) == nil {
-				prepared, err = a.prepareExecution(ctx, command, serving, streams)
+			if values.UpgradeProfileForExecution(prepareCtx, filepath.Dir(data), command.Project.Profile) == nil {
+				prepared, err = a.prepareExecution(prepareCtx, command, serving, streams)
 			}
 		}
 	}
@@ -145,7 +149,7 @@ func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ an
 			leaveForegroundOwner()
 		}
 	}()
-	checks := prepared.Checks(ctx, os.Environ(), false)
+	checks := prepared.Checks(prepareCtx, os.Environ(), false)
 	if !execution.ChecksPassed(checks) {
 		return nil, doctor.FailureFor(checks, command.Diagnostic("foreground"))
 	}
@@ -160,11 +164,14 @@ func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ an
 				return nil, err
 			}
 		}
-		ctx, leaveForegroundOwner, err = enterForegroundOwner(ctx, streams.In)
-		if err != nil {
-			return nil, err
+		enter := func(ctx context.Context) (context.Context, *protocol.Error) {
+			owned, leave, e := enterForegroundOwner(ctx, streams.In)
+			if e == nil {
+				leaveForegroundOwner = leave
+			}
+			return owned, e
 		}
-		exit, err = store.RunForeground(ctx, prepared, replacement, os.Environ(), streams.In, streams.Out, streams.Err)
+		exit, err = store.RunForeground(ctx, prepared, replacement, os.Environ(), streams.In, streams.Out, streams.Err, enter)
 		if err != nil && len(command.Serve) == 0 && prepared.Command.ExecutionID != "" && foregroundTrackingDenied(err) {
 			// A one-off command must retain its existing read-only execution
 			// contract. Service ownership, in contrast, requires registration.

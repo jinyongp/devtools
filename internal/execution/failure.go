@@ -19,6 +19,9 @@ func preparationFailure(ctx context.Context, c Command, parent []string, mode st
 	if cause == nil {
 		return nil
 	}
+	if cause.Details["phase"] == "prepare" && (cause.Code == "canceled" || cause.Code == "deadline_exceeded") {
+		return cause
+	}
 	switch cause.Code {
 	case "invalid_input_snapshot", "input_snapshot_expired", "input_snapshot_unavailable", "input_snapshot_consumed", "value_selection_not_supported":
 		return cause

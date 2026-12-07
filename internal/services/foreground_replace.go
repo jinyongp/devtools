@@ -26,7 +26,7 @@ func (s Store) ObserveForegroundReplacement(ctx context.Context, command executi
 			// The initial observation precedes network and port preparation.
 			failure.Details["effects"] = "none"
 		}
-		return nil, failure
+		return nil, foregroundWaitFailure(ctx, failure, "finding the execution to replace")
 	}
 	return &ForegroundReplacement{previous: previous.ID, recovery: previous.recovery}, nil
 }
@@ -160,17 +160,31 @@ func (s Store) lockForegroundLaunch(ctx context.Context, command execution.Comma
 	defer progress.Begin(ctx, "Waiting to start the service")()
 	operations, err := s.lockOperations(ctx)
 	if err != nil {
-		return nil, err
+		return nil, foregroundWaitFailure(ctx, err, "waiting for another process operation")
 	}
 	singleton, err := s.lockSingleton(ctx, singletonIdentity(command.Project.Profile, command.Project.Root, command.Name))
 	if err != nil {
 		operations()
-		return nil, err
+		return nil, foregroundWaitFailure(ctx, err, "waiting for another launch of this service")
 	}
 	return sync.OnceFunc(func() {
 		singleton()
 		operations()
 	}), nil
+}
+
+func foregroundWaitFailure(ctx context.Context, failure *protocol.Error, activity string) *protocol.Error {
+	condition := protocol.ContextError(ctx.Err())
+	if condition == nil || failure != nil && failure.Code != condition.Code {
+		return failure
+	}
+	message := "Execution canceled while "
+	if condition.Code == "deadline_exceeded" {
+		message = "Timed out "
+	}
+	condition.Message = message + activity + "."
+	condition.Details = map[string]any{"phase": "prepare", "effects": "none"}
+	return condition
 }
 
 func (s Store) recheckForegroundReplacement(ctx context.Context, prepared execution.Prepared, selection *ForegroundReplacement) (Record, *protocol.Error) {

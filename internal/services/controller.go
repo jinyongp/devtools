@@ -295,12 +295,19 @@ func (s Store) serveExecution(ctx context.Context, id string, inherited *os.File
 // RunForeground uses the same execution records, lease, control and completion
 // rules as detached runs, while preserving the caller's streams and terminal.
 // Callers decide whether tracking is required before invoking this method.
-func (s Store) RunForeground(ctx context.Context, prepared execution.Prepared, replacement *ForegroundReplacement, parent []string, in io.Reader, out, diagnostic io.Writer) (int, *protocol.Error) {
+func (s Store) RunForeground(ctx context.Context, prepared execution.Prepared, replacement *ForegroundReplacement, parent []string, in io.Reader, out, diagnostic io.Writer, enter func(context.Context) (context.Context, *protocol.Error)) (int, *protocol.Error) {
 	command := prepared.Command
+	input := prepared.Input.Metadata()
+	deadline := input.PrepareDeadline
+	if deadline.IsZero() {
+		deadline = time.Now().Add(execution.DefaultPreparationTimeout)
+	}
+	startupCtx, cancelStartup := context.WithDeadline(ctx, deadline)
+	defer cancelStartup()
 	var releaseLaunch func()
 	if len(prepared.Assignments) > 0 {
 		var err *protocol.Error
-		releaseLaunch, err = s.lockForegroundLaunch(ctx, command)
+		releaseLaunch, err = s.lockForegroundLaunch(startupCtx, command)
 		if err != nil {
 			return 0, err
 		}
@@ -309,9 +316,11 @@ func (s Store) RunForeground(ctx context.Context, prepared execution.Prepared, r
 	var previous Record
 	if replacement != nil {
 		var err *protocol.Error
-		previous, err = s.recheckForegroundReplacement(ctx, prepared, replacement)
+		finish := progress.Begin(ctx, "Verifying the execution to replace")
+		previous, err = s.recheckForegroundReplacement(startupCtx, prepared, replacement)
+		finish()
 		if err != nil {
-			return 0, err
+			return 0, foregroundWaitFailure(startupCtx, err, "verifying the execution to replace")
 		}
 	}
 	r := Record{ID: command.ExecutionID, Mode: "foreground", Profile: command.Project.Profile, Directory: command.Project.Root, Command: command.Name, Env: command.Env, Inject: &command.Inject, Selection: command.Selection, IsolatedRoot: s.IsolatedRoot, CreatedAt: time.Now().UTC(), State: "starting"}
@@ -325,12 +334,14 @@ func (s Store) RunForeground(ctx context.Context, prepared execution.Prepared, r
 	if len(prepared.Assignments) > 0 {
 		r.Instance = prepared.Assignments[0].Instance.ID
 	}
-	if prepared.Input != nil {
-		metadata := prepared.Input.Metadata()
-		r.InputVersion = metadata.Delivery.Clone()
-	}
-	lease, condition := s.prepareLaunchContext(ctx, r, command.Network)
+	r.InputVersion = input.Delivery.Clone()
+	finishRegistration := progress.Begin(ctx, "Registering the new execution")
+	lease, condition := s.prepareLaunchContext(startupCtx, r, command.Network)
+	finishRegistration()
 	if condition != nil {
+		if startupCtx.Err() != nil {
+			return 0, foregroundWaitFailure(startupCtx, condition, "registering the new execution")
+		}
 		if condition.Details == nil {
 			condition.Details = map[string]any{}
 		}
@@ -359,11 +370,18 @@ func (s Store) RunForeground(ctx context.Context, prepared execution.Prepared, r
 		// Execute has opened and validated the frozen input, protected the
 		// streams and admitted its value snapshot before calling this runner.
 		networkDeps := execution.Dependencies{Ports: portStore}
+		portCtx, cancelPort := context.WithDeadline(ctx, deadline)
+		defer cancelPort()
 		if previous.ID != "" && (previous.EndedAt == nil || previous.State == "interrupted") {
 			if condition := execution.ValidateNetwork(command, networkDeps); condition != nil {
 				return 0, condition
 			}
+			if portCtx.Err() != nil {
+				return 0, foregroundWaitFailure(portCtx, nil, "preparing to stop the previous execution")
+			}
+			finish := progress.Begin(ctx, "Stopping the previous execution")
 			stopped, condition := s.stopForegroundPredecessor(ctx, previous, portStore, prepared.Assignments)
+			finish()
 			if condition != nil {
 				return 0, condition
 			}
@@ -372,8 +390,15 @@ func (s Store) RunForeground(ctx context.Context, prepared execution.Prepared, r
 					return 0, err
 				}
 			}
+			// Once stopping the predecessor has started, let the new execution
+			// finish claiming its ports on a separate, bounded handoff budget.
+			var cancel context.CancelFunc
+			portCtx, cancel = context.WithTimeout(ctx, 6*time.Second)
+			defer cancel()
 		}
-		claim, condition := portStore.ClaimPrepared(ctx, prepared.Assignments)
+		finish := progress.Begin(ctx, "Claiming ports for the new execution")
+		claim, condition := portStore.ClaimPrepared(portCtx, prepared.Assignments)
+		finish()
 		if condition != nil {
 			return 0, condition
 		}
@@ -383,9 +408,17 @@ func (s Store) RunForeground(ctx context.Context, prepared execution.Prepared, r
 		if condition := execution.ValidateNetwork(command, networkDeps); condition != nil {
 			return 0, condition
 		}
-		return c.run(ctx, args, dir, env, in, out, diagnostic)
+		if portCtx.Err() != nil {
+			return 0, foregroundWaitFailure(portCtx, nil, "preparing the new process launch")
+		}
+		defer progress.Suspend(ctx)()
+		owned, condition := enter(ctx)
+		if condition != nil {
+			return 0, condition
+		}
+		return c.run(owned, args, dir, env, in, out, diagnostic)
 	}
-	code, condition := prepared.Execute(process.WithRunner(c.ctx, runner), parent, nil, in, out, diagnostic)
+	code, condition := prepared.ExecuteForegroundService(c.ctx, parent, runner, in, out, diagnostic)
 	if c.record.Outage && c.record.StartedAt == nil {
 		if condition == nil {
 			condition = protocol.ContextError(c.ctx.Err())

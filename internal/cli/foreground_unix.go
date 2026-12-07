@@ -23,6 +23,7 @@ const (
 	foregroundOwnerCommand = "__process-foreground"
 	foregroundInputLimit   = 2 * process.MaxExecutionInputBytes
 	foregroundAccepted     = byte('a')
+	foregroundCancel       = byte('c')
 	foregroundPause        = byte('p')
 	foregroundResume       = byte('r')
 )
@@ -163,11 +164,16 @@ func forwardForegroundCancellation(ctx context.Context, input *os.File, done <-c
 	case <-done:
 		return
 	case <-ctx.Done():
+		event := foregroundCancel
 		var signal process.SignalError
 		if errors.As(context.Cause(ctx), &signal) {
-			_, _ = input.Write([]byte{byte(signal.Signal)})
+			event = byte(signal.Signal)
 		}
-		_ = input.Close()
+		// A canceled client is still waiting for cleanup and terminal return.
+		// Reserve EOF for when the client actually goes away.
+		if _, err := input.Write([]byte{event}); err != nil {
+			_ = input.Close()
+		}
 	}
 }
 
@@ -246,6 +252,8 @@ func (o *foregroundOwner) watchClient(reader *bufio.Reader) {
 			return
 		}
 		switch event {
+		case foregroundCancel:
+			o.cancel(nil)
 		case foregroundResume:
 			select {
 			case o.resumed <- struct{}{}:

@@ -1,4 +1,5 @@
 import errno
+import fcntl
 import json
 import os
 import sys
@@ -227,6 +228,25 @@ try:
     managed = subprocess.run(["devtools", "--format", "json", "process", "start", "wait", "--no-proxy"],
                              cwd=root, env=env, capture_output=True, check=True, timeout=15)
     previous = json.loads(managed.stdout)["data"]["item"]["id"]
+    data = (Path.home() / "Library" / "Application Support" / "devtools" / "data"
+            if sys.platform == "darwin" else Path(env["XDG_DATA_HOME"]) / "devtools")
+    for path, message in (
+        ("ports/registry.lock", b"Waiting for the port registry"),
+        ("processes/operations.lock", b"Waiting for another process operation"),
+        ("processes/publication.lock", b"Waiting to register the new execution"),
+    ):
+        with (data / path).open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            send("stty tostop; devtools --format text run --replace --no-proxy wait; printf 'CANCEL_STATUS:%s\\n' \"$?\"; stty -tostop\n")
+            read_until(message)
+            send(b"\x03")
+            canceled = read_until(prompt, timeout=5)
+            assert b"CANCEL_STATUS:130" in canceled and b"WAIT_READY" not in canceled, canceled
+            wait_foreground(shell_pgrp)
+        retained = subprocess.run(["devtools", "--format", "json", "process", "status", previous],
+                                  cwd=root, env=env, capture_output=True, check=True, timeout=8)
+        assert json.loads(retained.stdout)["data"]["item"]["state"] == "running", retained.stdout
+
     send("stty tostop; devtools --format text cmd run --replace --no-proxy wait; printf 'REPLACE_STATUS:%s\\n' \"$?\"; stty -tostop\n")
     read_until(b"WAIT_READY")
     inspected = subprocess.run(["devtools", "--format", "json", "project", "status", "wait"],

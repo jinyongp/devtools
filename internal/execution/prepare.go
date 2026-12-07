@@ -563,7 +563,17 @@ func (p Prepared) Environment(parent []string) []string {
 
 // Execute runs a prepared command using either the regular foreground process
 // path or a caller-provided managed-process runner.
-func (p Prepared) Execute(ctx context.Context, parentEnvironment []string, runner process.Runner, in io.Reader, out, diagnostic io.Writer) (code int, failure *protocol.Error) {
+func (p Prepared) Execute(ctx context.Context, parentEnvironment []string, runner process.Runner, in io.Reader, out, diagnostic io.Writer) (int, *protocol.Error) {
+	return p.execute(ctx, parentEnvironment, runner, in, out, diagnostic, true)
+}
+
+// ExecuteForegroundService leaves progress available while the runner still has
+// work before spawn. The foreground runner suspends it at terminal handoff.
+func (p Prepared) ExecuteForegroundService(ctx context.Context, parentEnvironment []string, runner process.Runner, in io.Reader, out, diagnostic io.Writer) (int, *protocol.Error) {
+	return p.execute(process.WithRunner(ctx, runner), parentEnvironment, nil, in, out, diagnostic, false)
+}
+
+func (p Prepared) execute(ctx context.Context, parentEnvironment []string, runner process.Runner, in io.Reader, out, diagnostic io.Writer, suspendProgress bool) (code int, failure *protocol.Error) {
 	spawned := false
 	beforeStart := ctx
 	ctx = process.WithStarted(ctx, func() *protocol.Error {
@@ -576,7 +586,7 @@ func (p Prepared) Execute(ctx context.Context, parentEnvironment []string, runne
 		}
 	}()
 	if p.Input != nil {
-		return p.executeInput(ctx, runner, in, out, diagnostic)
+		return p.executeInput(ctx, runner, in, out, diagnostic, suspendProgress)
 	}
 	if err := process.ValidateEnvironment(p.Injected); err != nil {
 		return 0, err
@@ -591,7 +601,9 @@ func (p Prepared) Execute(ctx context.Context, parentEnvironment []string, runne
 		}
 		ctx = process.WithRunner(ctx, runner)
 	}
-	defer progress.Suspend(ctx)()
+	if suspendProgress {
+		defer progress.Suspend(ctx)()
+	}
 	return process.Execute(ctx, p.Args, p.Command.Directory, p.Environment(parentEnvironment), in, out, diagnostic)
 }
 

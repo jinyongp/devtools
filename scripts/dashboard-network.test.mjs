@@ -13,7 +13,10 @@ function fixture() {
     text:(tag,value,parent)=>{const node={tag,value,parent};nodes.push(node);return node;},
     button:(parent,label,click)=>{buttons.push({label,click});},load:()=>{},
     edit:(label,fields,build)=>requests.push(build(fields({})())),
-    api:async()=>({state,routes:[{route:{scope:"global",host:"app.localhost",status:"ready"},endpoint:{route_url:"https://app.localhost:18443"}}]})});
+    api:async()=>({state,routes:[
+      {route:{scope:"global",host:"app.localhost",status:"ready"},endpoint:{route_url:"https://app.localhost:18443"}},
+      {route:{scope:"project",profile:"old-profile",proxy:"payment",status:"ready"},endpoint:{route_url:"https://payment.test"}}
+    ]})});
   vm.runInContext(source,context);
   return {context,nodes,buttons,requests};
 }
@@ -21,6 +24,9 @@ test("network panel shows client setup and targets only the selected resource",a
   const f=fixture();await f.context.loadNetwork({},"app",1);
   assert.ok(f.nodes.some(n=>n.value.includes("client trust required")));
   assert.ok(f.nodes.some(n=>n.value.includes("Configure client DNS")));
+  assert.ok(f.nodes.some(n=>n.value.startsWith("app / payment")));
+  assert.ok(f.nodes.some(n=>n.value.startsWith("Global / app.localhost")));
+  assert.ok(f.nodes.every(n=>!n.value.includes("old-profile")));
   f.buttons.find(b=>b.label==="Stop listener preview").click();
   f.buttons.find(b=>b.label==="Stop lan exposure").click();
   assert.equal(f.requests[0].network.listener,"preview");

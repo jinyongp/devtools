@@ -4,13 +4,14 @@ import {readFileSync} from "node:fs";
 import vm from "node:vm";
 
 const source = readFileSync(new URL("../internal/dashboard/assets/navigation.js", import.meta.url), "utf8");
-function browser(search = "") {
-  const fields = {search:{value:""},profile:{value:""},editor:{close:() => {}}};
+function browser(search = "", api = async () => ({profiles:["demo"]})) {
+  const fields = {search:{value:""},profile:{value:"",replaceChildren:() => {}},editor:{close:() => {}}};
   const calls = [], events = {};
   const context = vm.createContext({
-    URLSearchParams, location:{pathname:"/", search},
+    URLSearchParams, AbortSignal, location:{pathname:"/", search},
     profile:"", scope:"workstreams", ws:"", selected:"", viewMode:"list", valueEnv:"",
     valueFilters:{}, processFilters:{}, sessionToken:"private-session",
+    generation:0, activeLoads:0, api, text:() => ({}),
     $:id => fields[id], load:() => calls.push("load"),
     window:{addEventListener:(name, fn) => events[name] = fn},
   });
@@ -36,7 +37,7 @@ test("reload restores environment, filters and detail navigation without credent
   assert.equal(reloaded.context.valueFilters.source, "override");
 });
 
-test("tab navigation pushes history; filters replace; back restores the route", () => {
+test("tab navigation pushes history; filters replace; back restores the route", async () => {
   const b = browser("?profile=demo&tab=values&env=dev");
   b.run("readNavigation(); valueFilters.search='API'; saveNavigation();");
   assert.deepEqual(b.calls, ["replaceState"]);
@@ -44,10 +45,30 @@ test("tab navigation pushes history; filters replace; back restores the route", 
   b.run("scope='processes'; saveNavigation(true);");
   assert.equal(b.calls.at(-1), "pushState");
   b.context.location.search = previous;
-  b.events.popstate();
+  await b.events.popstate();
   assert.equal(b.context.scope, "values");
   assert.equal(b.context.valueEnv, "dev");
   assert.equal(b.calls.at(-1), "load");
+});
+
+test("an older history lookup cannot override the newer profile and detail", async () => {
+  const pending = new Map();
+  const b = browser("?profile=demo", path => new Promise(resolve => pending.set(path, resolve)));
+  b.run("readNavigation();");
+  b.context.location.search = "?profile=old-one";
+  const older = b.events.popstate();
+  b.context.location.search = "?profile=old-two&tab=tasks&workstream=ws1&item=task1";
+  const newer = b.events.popstate();
+
+  pending.get("/api/profiles?profile=old-two")({profiles:["one","two"], profile:"two"});
+  await newer;
+  pending.get("/api/profiles?profile=old-one")({profiles:["one","two"], profile:"one"});
+  await older;
+
+  assert.equal(b.context.profile, "two");
+  assert.equal(b.context.selected, "task1");
+  assert.match(b.context.location.search, /profile=two/);
+  assert.deepEqual(b.calls, ["replaceState", "load"]);
 });
 
 test("task detail and graph transform survive refresh, then clear for another route", () => {

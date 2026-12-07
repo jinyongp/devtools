@@ -93,6 +93,7 @@ type DisplayContext struct {
 	ContinuedPage                    bool
 	SortExplicit                     bool
 	SortPaths                        map[string]string
+	ProfileName                      func(string) string
 }
 
 func BuildWithContext(command string, public []byte, inputs []InputHint, context DisplayContext) (cliui.Document, error) {
@@ -100,6 +101,7 @@ func BuildWithContext(command string, public []byte, inputs []InputHint, context
 	if err != nil {
 		return cliui.Document{}, err
 	}
+	projectProfileLabels(command, e, context.ProfileName)
 	if context.BundleExplicit {
 		// Annotate only decoded rendering scopes, never the public envelope.
 		markExplicitBundle(e.value, true)
@@ -143,10 +145,15 @@ func markExplicitBundle(value any, explicit bool) {
 }
 
 func BuildGeneric(public []byte) (cliui.Document, error) {
+	return BuildGenericWithContext("", public, DisplayContext{})
+}
+
+func BuildGenericWithContext(command string, public []byte, context DisplayContext) (cliui.Document, error) {
 	e, err := decode(public)
 	if err != nil {
 		return cliui.Document{}, err
 	}
+	projectProfileLabels(command, e, context.ProfileName)
 	return generic(e), nil
 }
 

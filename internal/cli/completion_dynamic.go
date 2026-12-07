@@ -243,7 +243,10 @@ func (a *App) completionCandidates(ctx context.Context, words []string, all bool
 	}
 	source := completionSource("")
 	var choices []string
-	query := completionQuery{Context: ctx, Command: cmd, Options: selected, Arguments: arguments, Field: pending, Prefix: prefix, Descriptions: map[string]string{}}
+	query := completionQuery{Context: ctx, Command: cmd, Options: selected, Arguments: arguments, Field: pending, Prefix: prefix}
+	if all {
+		query.Descriptions = map[string]string{}
+	}
 	candidates := []completionCandidate{}
 	if all && pending == "" {
 		for _, option := range cmd.Options {
@@ -423,7 +426,12 @@ func (a *App) completionNames(source string, query completionQuery) []string {
 		names := []string{}
 		for _, item := range items {
 			names = append(names, item.ID)
-			query.Descriptions[item.ID] = fmt.Sprintf("%s (%s, %s; %s)", item.Command, item.Mode, item.State, item.Profile)
+		}
+		if query.Descriptions != nil && len(items) != 0 {
+			registry := a.profileNamesForDisplay()
+			for _, item := range items {
+				query.Descriptions[item.ID] = fmt.Sprintf("%s (%s, %s; %s)", item.Command, item.Mode, item.State, registry.Resolve(item.Profile).Name)
+			}
 		}
 		return names
 	}
@@ -466,7 +474,9 @@ func (a *App) completionNames(source string, query completionQuery) []string {
 		names := []string{}
 		for _, item := range items {
 			names = append(names, item.ID)
-			query.Descriptions[item.ID] = item.Host + " (" + item.State + ")"
+			if query.Descriptions != nil {
+				query.Descriptions[item.ID] = item.Host + " (" + item.State + ")"
+			}
 		}
 		return names
 	}

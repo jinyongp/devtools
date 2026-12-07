@@ -13,7 +13,7 @@ async function loadStorage(version) {
       // Preserve the exact inspected inputs; the next dialog applies this digest.
       const inspected=restoreInput;
       if(!inspected){notice("Open the restore preview again.");return;}
-      edit("Apply profile restore",p=>{for(const target of plan.targets)text("p",`${target.source} → ${target.profile}${target.exists?" · replaces existing profile":" · creates profile"}`,p);text("p","Existing profiles receive a safety backup before replacement.",p);return()=>null;},()=>({domain:"backup",profile:current,backup:{...inspected,digest:plan.digest,request_id:crypto.randomUUID()}}),()=>load(),true);
+      edit("Apply profile restore",p=>{for(const target of plan.targets)text("p",`${target.source} → ${current}${target.exists?" · replaces existing profile":" · creates profile"}`,p);text("p","Existing profiles receive a safety backup before replacement.",p);return()=>null;},()=>({domain:"backup",profile:current,backup:{...inspected,digest:plan.digest,request_id:crypto.randomUUID()}}),()=>load(),true);
     }));
   }
   button(toolbar,"Preview cleanup",async()=>{

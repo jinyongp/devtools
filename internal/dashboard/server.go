@@ -442,12 +442,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reply(status)
 			return
 		}
+		var profileName string
 		if query := r.URL.Query(); query.Get("profile") != "" {
 			profile, failure := profilekey.ResolveName(filepath.Dir(s.data), query.Get("profile"))
 			if failure != nil {
 				s.apiError(w, failure)
 				return
 			}
+			profileName = profile.Name
 			if profile.Storage != query.Get("profile") {
 				r = r.Clone(r.Context())
 				query.Set("profile", profile.Storage)
@@ -459,6 +461,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if e != nil {
 				s.apiError(w, e)
 				return
+			}
+			if profileName != "" {
+				result.Profile = profileName
 			}
 			reply(result)
 			return
@@ -562,6 +567,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				s.apiError(w, e)
 				return
 			}
+			names, _ := profilekey.ReadRegistry(filepath.Dir(s.data))
+			for i := range result.Items {
+				result.Items[i].Profile = names.Resolve(result.Items[i].Profile).Name
+			}
 			reply(result)
 			return
 		}
@@ -572,9 +581,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			profile := r.URL.Query().Get("profile")
+			names, _ := profilekey.ReadRegistry(filepath.Dir(s.data))
 			visible := items[:0]
 			for _, item := range items {
 				if profile == "" || item.Profile == "" || item.Profile == profile {
+					item.Profile = names.Resolve(item.Profile).Name
 					visible = append(visible, item)
 				}
 			}
@@ -608,7 +619,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				s.apiError(w, e)
 				return
 			}
-			reply(tasks.Object{"profiles": profiles})
+			result := tasks.Object{"profiles": profiles}
+			if profileName != "" {
+				result["profile"] = profileName
+			}
+			reply(result)
 			return
 		}
 		if r.URL.Path != "/api/query" {

@@ -667,17 +667,11 @@ window.addEventListener("hashchange", () => {
       } else rememberSession((await response.json()).token);
     }
     if (!sessionToken) throw Error("Open the full link printed by devtools dashboard to connect this tab.");
-    const result = await api("/api/profiles", undefined, AbortSignal.timeout(15000));
-    for (const p of result.profiles) {
-      const option = text("option", p, $("profile"));
-      option.value = p;
-    }
-    readNavigation(params.get("profile") || "");
-    if (profile && !result.profiles.includes(profile)) {
-      const option = text("option", profile, $("profile"));
-      option.value = profile;
-    }
-    $("profile").value = profile;
+    const fallbackProfile = params.get("profile") || "";
+    const requested = new URLSearchParams(location.search).get("profile") ?? fallbackProfile;
+    const profiles = await navigationProfiles(requested);
+    readNavigation(fallbackProfile);
+    showNavigationProfiles(profiles, requested);
     setAuthenticated(true);
     saveNavigation();
     await load();

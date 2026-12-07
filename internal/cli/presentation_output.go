@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"sync"
 
 	"github.com/jinyongp/devtools/internal/cli/presentation"
 	"github.com/jinyongp/devtools/internal/cliui"
@@ -93,6 +94,10 @@ func (o *outputController) publish(public []byte, exit int, failure bool) int {
 	data := public
 	if o.decision.Format == presentation.FormatText {
 		build, render := o.app.buildDocument, o.app.renderDocument
+		if o.invocation.RootSource != "" {
+			registry := sync.OnceValue(o.app.profileNamesForDisplay)
+			o.displayContext.ProfileName = func(profile string) string { return registry().Resolve(profile).Name }
+		}
 		if build == nil {
 			build = func(command string, public []byte) (cliui.Document, error) {
 				return presentation.BuildWithContext(command, public, o.app.presentationInputs(command), o.displayContext)
@@ -106,7 +111,7 @@ func (o *outputController) publish(public []byte, exit int, failure bool) int {
 			data, err = render(document, textOptions(o.environment, failure))
 		}
 		if err != nil {
-			document, err = presentation.BuildGeneric(public)
+			document, err = presentation.BuildGenericWithContext(o.operation, public, o.displayContext)
 			if err == nil {
 				data, err = render(document, textOptions(o.environment, failure))
 			}

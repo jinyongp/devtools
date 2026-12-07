@@ -32,6 +32,22 @@ function readNavigation(fallbackProfile = "") {
   navigationRoute = routeKey();
   navigationReady = true;
 }
+function navigationProfiles(requested) {
+  const query = requested ? "?" + new URLSearchParams({profile:requested}) : "";
+  return api("/api/profiles" + query, undefined, AbortSignal.timeout(15000), false);
+}
+function showNavigationProfiles(result, requested) {
+  if (profile === requested && result.profile && result.profile !== profile) {
+    profile = result.profile;
+    navigationRoute = routeKey();
+  }
+  const picker = $("profile");
+  picker.replaceChildren();
+  text("option", "All profiles", picker).value = "";
+  for (const name of result.profiles) text("option", name, picker).value = name;
+  if (profile && !result.profiles.includes(profile)) text("option", profile, picker).value = profile;
+  picker.value = profile;
+}
 function saveNavigation(push = false) {
   if (!navigationReady) return;
   const route = routeKey();
@@ -55,11 +71,23 @@ function saveNavigation(push = false) {
   const url = location.pathname + (p.size ? "?" + p : "");
   if (url !== location.pathname + location.search) history[push ? "pushState" : "replaceState"](null, "", url);
 }
-window.addEventListener("popstate", () => {
+window.addEventListener("popstate", async () => {
   if (!navigationReady || !sessionToken) return;
-  readNavigation();
-  $("profile").value = profile;
+  const version = ++generation;
+  const search = location.search;
+  const requested = new URLSearchParams(search).get("profile");
   $("editor").close();
+  let profiles;
+  if (requested) {
+    activeLoads++;
+    try { profiles = await navigationProfiles(requested); }
+    catch { /* Load the requested view so its existing error handling can report failures. */ }
+    finally { activeLoads--; }
+  }
+  if (version !== generation || location.search !== search || !sessionToken) return;
+  readNavigation();
+  if (profiles) showNavigationProfiles(profiles, requested);
+  else $("profile").value = profile;
   saveNavigation();
   load();
 });

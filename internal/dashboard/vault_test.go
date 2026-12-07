@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jinyongp/devtools/internal/profiles"
 	"github.com/jinyongp/devtools/internal/values"
 	"github.com/jinyongp/devtools/internal/vault"
 )
@@ -127,5 +128,21 @@ func TestDashboardProtectedValuesAndVaultActionsStayPrivate(t *testing.T) {
 	}
 	if response = call("GET", "/api/vault?passphrase=synthetic-dashboard-vault-passphrase", "", true, false); response.Code != 400 {
 		t.Fatal("vault query inputs accepted", response.Code)
+	}
+
+	if _, e := (profiles.Catalog{Data: root}).Rename(ctx, "app", "services"); e != nil {
+		t.Fatal(e)
+	}
+	for _, name := range []string{"app", "services"} {
+		response = call("GET", "/api/values?profile="+name, "", true, false)
+		if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &view) != nil ||
+			view.Profile != "services" || len(view.Items) != 1 || view.Items[0].Key != "VITE_TOKEN" {
+			t.Fatal("renamed values view", response.Code, response.Body)
+		}
+	}
+	value := "test"
+	body, _ = json.Marshal(actionRequest{Domain: "values", Profile: view.Profile, Change: &values.Change{Action: "variable.set", Key: "MODE", Value: &value, Revision: view.Revision, RequestID: "00000000-0000-4000-8000-000000000162"}})
+	if response = call("POST", "/api/actions", string(body), true, true); response.Code != 200 {
+		t.Fatal("write through displayed profile", response.Code, response.Body)
 	}
 }

@@ -38,14 +38,15 @@ func canReviewHosts(streams IO, request Request) bool {
 	return !request.Agent && request.OutputFormat == presentation.FormatText && hasTerminalStreams(streams)
 }
 
-func hostsRecoveryConfirmation(streams IO, request Request, continueWith string) func(context.Context, hosts.RecoveryStatus) *protocol.Error {
+func (a *App) hostsRecoveryConfirmation(streams IO, request Request, continueWith string) func(context.Context, hosts.RecoveryStatus) *protocol.Error {
 	if !canReviewHosts(streams, request) {
 		return nil
 	}
 	return func(ctx context.Context, status hosts.RecoveryStatus) *protocol.Error {
 		prompt := "A hosts change is pending.\n"
 		if ref := status.RouteRef; ref != nil && ref.Scope == "project" {
-			prompt = fmt.Sprintf("A hosts change for %s/%s is pending.\n", ref.Profile, ref.Proxy)
+			profile := a.profileNamesForDisplay().Resolve(ref.Profile).Name
+			prompt = fmt.Sprintf("A hosts change for %s/%s is pending.\n", profile, ref.Proxy)
 		}
 		if status.FileChanges != nil {
 			prompt += hostsFileChangesText(*status.FileChanges)
@@ -94,7 +95,7 @@ func (a *App) recoverHosts(ctx context.Context, streams IO, r Request) (any, *pr
 		}
 		return hm.Recover(ctx, r.Options["request-id"], token)
 	}
-	hm.ConfirmRecovery = hostsRecoveryConfirmation(streams, r, "")
+	hm.ConfirmRecovery = a.hostsRecoveryConfirmation(streams, r, "")
 	if hm.ConfirmRecovery == nil {
 		message := "Use a foreground terminal to confirm recovery, or use --apply from hosts status."
 		if r.Agent || r.OutputFormat == presentation.FormatJSON {

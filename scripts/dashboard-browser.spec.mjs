@@ -90,6 +90,19 @@ test("dashboard login, value mutation and navigation survive reload", async ({ p
     await expect(page.locator("#title")).toHaveText("Variables & secrets");
     await expect(page.getByRole("button", { name: "Edit MESSAGE" })).toHaveText("after");
 
+    runCLI(["profile", "rename", "browser-smoke", "browser-renamed"], project, env);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator("#profile")).toHaveValue("browser-renamed");
+    await expect(page).toHaveURL(/profile=browser-renamed/);
+    await expect(page.getByRole("button", { name: "Edit MESSAGE" })).toHaveText("after");
+
+    await page.goBack();
+    await expect(page.locator("#title")).toHaveText("Workstreams");
+    await expect(page.locator("#profile")).toHaveValue("browser-renamed");
+    await expect(page).toHaveURL(/profile=browser-renamed/);
+    await page.goForward();
+    await expect(page.locator("#title")).toHaveText("Variables & secrets");
+
     await page.getByRole("button", { name: "Create bundle", exact: true }).focus();
     await page.keyboard.press("Enter");
     await page.getByLabel("Bundle name", { exact: true }).fill("frontend");

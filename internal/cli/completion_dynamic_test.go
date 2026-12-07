@@ -240,6 +240,18 @@ func TestDynamicCompletion(t *testing.T) {
 	if !reflect.DeepEqual(before, snapshot()) {
 		t.Fatal("completion changed persistent data")
 	}
+	if code, _, diagnostic := invoke(t, a, "", "profile", "rename", "other", "services"); code != 0 {
+		t.Fatal(code, diagnostic)
+	}
+	input := "process\x00status\x00" + processID + "\x00"
+	code, described, diagnostic := invoke(t, a, input, "__complete", "--describe")
+	if code != 0 || diagnostic != "" || !strings.Contains(described, processID+"\t") || !strings.Contains(described, "services)") {
+		t.Fatal(code, described, diagnostic)
+	}
+	code, plain, diagnostic := invoke(t, a, input, "__complete")
+	if code != 0 || diagnostic != "" || plain != processID+"\n" {
+		t.Fatal(code, plain, diagnostic)
+	}
 	for _, input := range []string{"", "malformed", strings.Repeat("x", 65537)} {
 		code, out, stderr := invoke(t, a, input, "__complete")
 		if code != 0 || out != "" || stderr != "" {

@@ -100,7 +100,7 @@ func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ an
 		}
 	}
 	if needed {
-		foreground := &foregroundNetworkRun{command: command, confirmHostsRecovery: hostsRecoveryConfirmation(streams, request, fmt.Sprintf(" and start %q", command.Name))}
+		foreground := &foregroundNetworkRun{command: command, confirmHostsRecovery: a.hostsRecoveryConfirmation(streams, request, fmt.Sprintf(" and start %q", command.Name))}
 		defer func() {
 			if foreground.changed {
 				if replace {

@@ -44,18 +44,26 @@ func (a *App) resolveProfileOption(command string, r Request) *protocol.Error {
 	return nil
 }
 
+func (a *App) profileNamesForDisplay() profilekey.Registry {
+	profiles, failure := a.dataDirectory()
+	if failure != nil {
+		return profilekey.Registry{}
+	}
+	registry, failure := profilekey.ReadRegistry(filepath.Dir(profiles))
+	if failure != nil {
+		return profilekey.Registry{}
+	}
+	return registry
+}
+
 // Public results carry names even when older clients still use the backing key.
 // Limit the projection to result and row metadata; stored payloads remain opaque.
 func (a *App) displayProfileNames(command string, result any, alreadyPublic bool) any {
 	if command == "profile rename" || command == "profile list" || command == "profile inspect" || command == "init" || strings.HasPrefix(command, "config ") {
 		return result
 	}
-	profiles, failure := a.dataDirectory()
-	if failure != nil {
-		return result
-	}
-	registry, failure := profilekey.ReadRegistry(filepath.Dir(profiles))
-	if failure != nil || len(registry.Names) == 0 {
+	registry := a.profileNamesForDisplay()
+	if len(registry.Names) == 0 {
 		return result
 	}
 	var object map[string]any

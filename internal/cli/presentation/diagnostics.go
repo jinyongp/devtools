@@ -382,10 +382,16 @@ func diagnosticLocations(record map[string]any) []cliui.Block {
 	return result
 }
 
-// Only correction facts belong in text; parser offsets and unknown metadata
-// remain in the public JSON diagnostic.
+// Render facts that explain a correction or a directly observed blocker.
 func diagnosticFacts(facts map[string]any) []cliui.Block {
 	var result []cliui.Block
+	if listener, ok := facts["listener"].(map[string]any); ok && facts["owner"] == nil && facts["allocation"] == nil {
+		value := listenerDescription(listener)
+		if value == "" {
+			value = "Process could not be identified."
+		}
+		result = append(result, cliui.Fields(cliui.Field{Label: cliui.Literal("TCP listeners on this port"), Value: cliui.Literal(value)}))
+	}
 	expected, _ := facts["expected_type"].(string)
 	observed, _ := facts["observed_type"].(string)
 	if expected != "" && observed != "" {

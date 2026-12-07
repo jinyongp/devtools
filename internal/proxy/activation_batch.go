@@ -42,6 +42,19 @@ func (m Manager) ActivateProjectBatch(ctx context.Context, p project.Context, ac
 	m.hostSystem = hm.System
 	recovered := false
 	defer func() {
+		if failure != nil && failure.Details["remedies"] == nil {
+			switch failure.Code {
+			case "assignment_missing", "instance_conflict", "network_snapshot_changed", "request_conflict", "activation_required", "host_conflict", "host_invalid", "route_not_found":
+				if failure.Details == nil {
+					failure.Details = map[string]any{}
+				}
+				action := protocol.LocalAction(
+					[]string{"devtools", "proxy", "list", "--profile", p.Profile, "--dir", p.Root},
+					nil, "Inspect this project's routes and current backend assignments.", "read",
+				)
+				failure.Details["remedies"] = []protocol.Remedy{action.Remedy(protocol.InvocationContext{})}
+			}
+		}
 		if recovered && failure != nil {
 			failure = protocol.WithOutcomes(failure, "partial", map[string]any{"kind": "hosts", "name": "Hosts recovery", "state": "committed", "changed": true})
 		}

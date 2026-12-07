@@ -1,5 +1,6 @@
 """Installed listener partial-start rollback, retry, and live sibling isolation."""
 
+import os
 from pathlib import Path
 import socket
 import ssl
@@ -28,8 +29,12 @@ with fixture.network():
         with socket.socket() as busy:
             busy.bind(("127.0.0.1", tls_port))
             busy.listen()
-            fixture.api("proxy", "start", "--listener", "preview", "--request-id", operation,
-                        error="port_in_use")
+            failure = fixture.api("proxy", "start", "--listener", "preview", "--request-id", operation,
+                                  error="port_in_use")
+            facts = failure["details"]["facts"]
+            assert f"HTTPS address 127.0.0.1:{tls_port}" in failure["message"], failure
+            assert facts["port"] == tls_port, facts
+            assert any(process["pid"] == os.getpid() for process in facts["listener"]["processes"]), facts
             # Opening HTTP succeeded before TLS failed; that first socket must roll back.
             with socket.socket() as probe:
                 probe.bind(("127.0.0.1", http_port))

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -170,7 +171,27 @@ func (r *networkRuntime) start(ctx context.Context, t listenerTarget) (ListenerS
 			}
 		}
 		if err != nil {
-			return listenerBindFailure(err)
+			failure := listenerBindFailure(err)
+			scheme := "HTTP"
+			if secure {
+				scheme = "HTTPS"
+			}
+			address := net.JoinHostPort(host, strconv.Itoa(port))
+			if definition.LegacyLoopback && !secure {
+				address = fmt.Sprintf("loopback port %d", port)
+			}
+			message := failure.Message
+			switch failure.Code {
+			case "port_in_use":
+				message = "The address is already in use. Free that port or configure the listener to use a different port, then retry."
+			case "permission_required":
+				message = "The OS denied the bind. Check proxy setup or configure a higher local port, then retry."
+			case "proxy_start_failed":
+				message = "Check that the configured bind address is available on this machine."
+			}
+			failure.Message = fmt.Sprintf("Proxy listener %q could not bind its %s address %s. %s", definition.Name, scheme, address, message)
+			failure.Details = map[string]any{"phase": "prepare", "bind_port": port, "facts": map[string]any{"stage": "bind_listener"}}
+			return failure
 		}
 
 		for _, socket := range opened {

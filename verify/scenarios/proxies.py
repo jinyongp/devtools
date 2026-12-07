@@ -276,5 +276,47 @@ for expected in inventory["items"][1:]:
 assert not continued["page"]["has_more"] and "Next" not in rendered_page, rendered_page
 assert text_api("proxy", "hosts", "status", cwd=home).strip() == "No pending hosts operation."
 
+ops = home / "listener-conflict"
+ops.mkdir()
+root = home / "listener-conflict-state"
+scope = ["--isolated-root", str(root)]
+(ops / "devtools.toml").write_text(
+    'profile="ops-fixture"\n[ports.ops]\nrange=[47000,55000]\n[proxies.ops]\n'
+    'host="ops.localhost"\nport="ops"\n[commands."serve:ops"]\n'
+    'exec=["python3","-c","print(\'ops-started\')"]\ninject=false\nserve=["ops"]\n'
+)
+with socket.socket() as probe:
+    probe.bind(("127.0.0.1", 0))
+    endpoint = probe.getsockname()
+address = f"{endpoint[0]}:{endpoint[1]}"
+try:
+    api(*scope, "proxy", "configure", "--http-address", address, "--disable-https",
+        "--request-id", str(uuid.uuid4()), cwd=ops)
+    with socket.socket() as occupied:
+        occupied.bind(endpoint)
+        occupied.listen()
+        failure = api(*scope, "run", "serve:ops", cwd=ops, expected=3)
+        assert failure["code"] == "port_in_use" and address in failure["message"], failure
+        assert failure["details"]["effects"] == "partial", failure
+        facts = failure["details"]["facts"]
+        assert facts["port"] == endpoint[1], facts
+        assert any(process["pid"] == os.getpid() and process["program"]
+                   for process in facts["listener"]["processes"]), facts
+        assert failure["details"]["remedies"] == [], failure
+        listener = api(*scope, "proxy", "status", "--listener", "default", cwd=ops)["item"]
+        assert not listener["running"] and listener["port"] == endpoint[1], listener
+        text = subprocess.run(["devtools", "--format", "text", *scope, "run", "serve:ops"],
+                              cwd=ops, env=env, text=True, capture_output=True, timeout=20)
+        assert text.returncode == 3 and not text.stdout, text
+        assert address in text.stderr and "Free that port" in text.stderr, text.stderr
+        assert "Port assignment for ops" in text.stderr and "not started" in text.stderr, text.stderr
+        assert f"PID {os.getpid()}" in text.stderr, text.stderr
+        assert "proxy status" not in text.stderr and "help command run" not in text.stderr, text.stderr
+        assignment = api(*scope, "port", "show", "ops", cwd=ops)["item"]
+    assert text_api(*scope, "run", "serve:ops", cwd=ops).strip() == "ops-started"
+    assert api(*scope, "port", "show", "ops", cwd=ops)["item"] == assignment
+finally:
+    api(*scope, "proxy", "stop", "--all", "--request-id", str(uuid.uuid4()), cwd=ops)
+
 print("Installed proxy routes, conflict and backend failures, WebSocket, dynamic assignments, restart and persistent reservation verified")
 print("Packaged proxy inventory labels, missing locations, scoping, pagination and empty hosts status verified")

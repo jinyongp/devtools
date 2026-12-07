@@ -173,7 +173,7 @@ func proxyFailure(code string) *protocol.Error {
 	if code == "canceled" {
 		exit = 130
 	}
-	message := "Proxy operation could not satisfy the requested condition."
+	message := fmt.Sprintf("Proxy operation failed (%s).", code)
 	switch code {
 	case "old_daemon_version":
 		message = "Stop the previous daemon with its installed CLI, or run proxy restart to replace it before using named listeners."
@@ -196,6 +196,26 @@ func proxyFailure(code string) *protocol.Error {
 		message = "The route needs current activation before it can serve requests. Inspect proxy list and prepare the route."
 	case "stale_preview":
 		message = "The network selection changed after preview. Refresh the preview before applying it."
+	case "port_in_use":
+		message = "The proxy listener's TCP port is already in use. Free the port or configure a different listener port before retrying."
+	case "proxy_pending":
+		message = "Devtools could not confirm that the proxy listener is ready. Inspect its status before retrying."
+	case "proxy_unavailable":
+		message = "Devtools could not reach the proxy controller. Inspect the listener and daemon status before retrying."
+	case "proxy_start_failed":
+		message = "The proxy could not start. Inspect the listener and daemon status before retrying."
+	case "proxy_conflict":
+		message = "The requested listener settings conflict with the current proxy. Inspect the running listener before changing its settings."
+	case "network_snapshot_changed", "request_conflict":
+		message = "The saved request no longer matches the current proxy state. Inspect the current settings before retrying."
+	case "assignment_missing":
+		message = "The route's backend port assignment is missing. Inspect the project route and its port assignment before retrying."
+	case "instance_conflict":
+		message = "The route's saved instance no longer matches this project. Inspect the project route and registered directory before retrying."
+	case "host_invalid":
+		message = "The route has an invalid hostname. Check the host in the project proxy configuration."
+	case "canceled":
+		message = "Proxy operation canceled."
 	}
 	return protocol.NewError(code, message, exit, nil)
 }

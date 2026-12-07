@@ -386,7 +386,11 @@ func (m Manager) NetworkApply(ctx context.Context, action, name string, all bool
 		}
 		if action != "stop" {
 			if e := m.bootNetwork(ctx, j); e != nil {
-				return nil, e
+				listener := name
+				if all {
+					listener = ""
+				}
+				return nil, listenerStatusGuidance(e, listener)
 			}
 		}
 		results := []ListenerStatus{}
@@ -456,7 +460,8 @@ func (m Manager) NetworkApply(ctx context.Context, action, name string, all bool
 	})
 }
 
-func (m Manager) networkRPC(ctx context.Context, q networkControlRequest) (ListenerStatus, *protocol.Error) {
+func (m Manager) networkRPC(ctx context.Context, q networkControlRequest) (_ ListenerStatus, failure *protocol.Error) {
+	defer func() { failure = listenerStatusGuidance(failure, q.Target.Definition.Name) }()
 	var control proxyControl
 	if tasks.ReadPrivate(m.path("control.json"), &control) != nil || control.Protocol != networkControlVersion || len(control.Token) != 64 {
 		return ListenerStatus{}, proxyFailure("old_daemon_version")
@@ -497,8 +502,49 @@ func (m Manager) networkRPC(ctx context.Context, q networkControlRequest) (Liste
 		if result.Error.ExitCode == 0 {
 			result.Error.ExitCode = 3
 		}
+		// A daemon left running by an earlier CLI may return only the code.
+		if result.Error.Message == "Proxy operation could not satisfy the requested condition." {
+			result.Error.Message = proxyFailure(result.Error.Code).Message
+		}
+		observeBindConflict(ctx, q.Target, result.Error)
 	}
 	return result.Item, result.Error
+}
+
+func observeBindConflict(ctx context.Context, target listenerTarget, failure *protocol.Error) {
+	if failure.Code != "port_in_use" {
+		return
+	}
+	facts, _ := failure.Details["facts"].(map[string]any)
+	port, _ := failure.Details["bind_port"].(float64)
+	if facts["stage"] != "bind_listener" || port < 1 || (port != float64(target.HTTPPort) && port != float64(target.HTTPSPort)) {
+		return
+	}
+	// Inspect after the daemon has rolled back its sockets and released its listener lock.
+	facts["listener"] = ports.ObserveListener(ctx, int(port))
+	facts["port"] = int(port)
+	facts["port_observation"] = map[string]any{"status": "in_use"}
+	failure.Details["remedies"] = []protocol.Remedy{}
+}
+
+func listenerStatusGuidance(failure *protocol.Error, name string) *protocol.Error {
+	if failure == nil || failure.Details["remedies"] != nil {
+		return failure
+	}
+	switch failure.Code {
+	case "port_in_use", "permission_required", "proxy_pending", "proxy_unavailable", "proxy_start_failed", "proxy_conflict", "request_conflict":
+		if failure.Details == nil {
+			failure.Details = map[string]any{}
+		}
+		argv := []string{"devtools", "proxy", "status", "--all"}
+		if name != "" {
+			argv = []string{"devtools", "proxy", "status", "--listener", name}
+		}
+		failure.Details["remedies"] = []protocol.Remedy{
+			protocol.LocalAction(argv, nil, "Inspect the configured listener ports and current proxy status.", "read").Remedy(protocol.InvocationContext{}),
+		}
+	}
+	return failure
 }
 
 // NetworkStatuses is a read-only snapshot of configured listener diagnostics.

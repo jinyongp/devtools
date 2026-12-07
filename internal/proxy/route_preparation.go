@@ -58,7 +58,8 @@ type listenerPreparation struct {
 	Generation string
 }
 
-func (m Manager) prepareRouteListener(ctx context.Context, name string, attempt *string, save func() *protocol.Error) (listenerPreparation, *protocol.Error) {
+func (m Manager) prepareRouteListener(ctx context.Context, name string, attempt *string, save func() *protocol.Error) (_ listenerPreparation, failure *protocol.Error) {
+	defer func() { failure = listenerStatusGuidance(failure, name) }()
 	status, e := m.NetworkStatus(ctx, name)
 	if e != nil {
 		return listenerPreparation{}, e

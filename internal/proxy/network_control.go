@@ -38,7 +38,7 @@ func (m Manager) NetworkStatus(ctx context.Context, name string) (map[string]any
 	}
 	definition := st.Listener(name)
 	if definition == nil {
-		return nil, proxyFailure("listener_not_found")
+		return nil, ports.MissingListener(name)
 	}
 	httpPort, httpsPort, e := st.ListenerPorts(name)
 	if e != nil {
@@ -300,7 +300,7 @@ func (m Manager) NetworkApply(ctx context.Context, action, name string, all bool
 		if port != 0 {
 			definition := st.Listener(name)
 			if definition == nil {
-				return nil, proxyFailure("listener_not_found")
+				return nil, ports.MissingListener(name)
 			}
 			currentPort, _, e := st.ListenerPorts(name)
 			if e != nil {
@@ -369,7 +369,10 @@ func (m Manager) NetworkApply(ctx context.Context, action, name string, all bool
 				targets = append(targets, listenerTarget{Definition: definition, HTTPPort: h, HTTPSPort: tls, AttemptID: attempt, Create: create})
 			}
 			if len(targets) == 0 {
-				return nil, proxyFailure("listener_not_found")
+				if all {
+					return nil, proxyFailure("listener_not_found")
+				}
+				return nil, ports.MissingListener(name)
 			}
 			if e := j.Set("targets", targets); e != nil {
 				return nil, e

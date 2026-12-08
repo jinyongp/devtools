@@ -98,8 +98,11 @@ worker를 함께 선택할 수 있다. 여러 route가 같은 served port를 참
 
 listener는 HTTP/HTTPS 주소 묶음의 이름이다. 프로젝트 `listener` 생략은 이름이
 `default`인 묶음을 선택한다. `listener = "default"`를 쓸 필요는 없다.
-다른 이름은 먼저 `proxy configure --listener preview`처럼 등록한다.
-초기 HTTP 주소는 loopback `:20200`이다. HTTPS는 명시적으로 설정한다.
+초기 HTTP 주소는 loopback `:20200`이다. 프로젝트 또는 global route가 등록되지 않은
+listener를 선택하면 `run`·`process start`·`project up`·`proxy up`이 그 listener를
+loopback `20201`-`20299` 중 비어 있는 첫 포트에 HTTP로 만들고, 터미널에 만든 주소를
+한 줄로 알린다. 주소를 직접 정하려면 먼저 `proxy configure --listener preview`로
+등록한다. HTTPS는 명시적으로 설정한다.
 
 앞 예시의 서버와 route를 실행한 상태에서 기본 listener에 HTTPS를 추가하는 예다.
 먼저 listener를 중지한 뒤 설정하고 다시 시작한다. listener 설정만으로 backend를

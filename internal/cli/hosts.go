@@ -10,6 +10,7 @@ import (
 	"github.com/jinyongp/devtools/internal/hosts"
 	"github.com/jinyongp/devtools/internal/netops"
 	"github.com/jinyongp/devtools/internal/network"
+	"github.com/jinyongp/devtools/internal/ports"
 	"github.com/jinyongp/devtools/internal/project"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/proxy"
@@ -232,7 +233,7 @@ func (a *App) registerHosts() {
 			}
 			listener := st.Listener(definition.Listener)
 			if listener == nil {
-				return nil, portFailure("listener_not_found")
+				return nil, ports.MissingListener(definition.Listener)
 			}
 			dns := definition.DNS
 			if dns == "" {

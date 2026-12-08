@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jinyongp/devtools/internal/network"
+	"github.com/jinyongp/devtools/internal/ports"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/tasks"
 )
@@ -56,7 +57,7 @@ func (m Manager) NetworkLogs(name string, all bool) ([]ListenerEvent, *protocol.
 		}
 	}
 	if !found && !all {
-		return nil, proxyFailure("listener_not_found")
+		return nil, ports.MissingListener(name)
 	}
 	return items, nil
 }

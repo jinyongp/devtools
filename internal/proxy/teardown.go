@@ -66,7 +66,7 @@ func (m Manager) TeardownPreview(ctx context.Context, selection TeardownSelectio
 	}
 	if len(selected) == 0 {
 		if !selection.All && network.ListenerName(selection.Listener) != "default" {
-			return plan, proxyFailure("listener_not_found")
+			return plan, ports.MissingListener(selection.Listener)
 		}
 		selected["default"] = true
 		record, e := m.readRecord()

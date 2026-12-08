@@ -101,7 +101,7 @@ func (m Manager) ActivateProjectBatch(ctx context.Context, p project.Context, ac
 				}
 				listener := st.Listener(a.Listener)
 				if listener == nil {
-					return nil, proxyFailure("listener_not_found")
+					return nil, ports.MissingListener(a.Listener)
 				}
 				if listener.HTTPSReservation != "" {
 					if e := j.ReferenceTLS(listener.ID); e != nil {

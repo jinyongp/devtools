@@ -54,7 +54,7 @@ func (a *App) registerGlobalRun() {
 		if e != nil {
 			return nil, e
 		}
-		activation, e := m.RouteUp(ctx, ref, project.Context{}, parent, hm, tasks.ID())
+		activation, e := routeUp(ctx, streams, m, ref, project.Context{}, parent, hm, tasks.ID())
 		if e != nil {
 			return nil, e
 		}

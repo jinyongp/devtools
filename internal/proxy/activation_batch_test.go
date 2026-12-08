@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/jinyongp/devtools/internal/hosts"
@@ -95,5 +96,58 @@ func TestBatchPreparationPreservesPinnedImplicitRoute(t *testing.T) {
 	st, e = m.portStore().Read()
 	if e != nil || st.Activation(ref) != nil || !st.ActivationMatches(a) {
 		t.Fatal(st, e)
+	}
+}
+
+// proxy up prepares a route the same way a run does: a missing named listener
+// is created on a free loopback port instead of failing the request.
+func TestRouteUpCreatesMissingNamedListener(t *testing.T) {
+	m := liveNetworkManager(t)
+	ctx := context.Background()
+	p, ref := networkRoute(t, m, "auto.localhost", "preview", 31004)
+	hm := hosts.Manager{Data: m.Data, Isolated: true}
+	if _, e := m.RouteUp(ctx, ref, p, nil, hm, tasks.ID()); e != nil {
+		t.Fatal(e)
+	}
+	st, e := m.portStore().Read()
+	if e != nil {
+		t.Fatal(e)
+	}
+	l := st.Listener("preview")
+	if l == nil || l.HTTPHost != "127.0.0.1" || l.HTTPSReservation != "" {
+		t.Fatalf("listener = %#v", l)
+	}
+	if a := st.Activation(ref); a == nil || a.Listener != "preview" {
+		t.Fatalf("activation = %#v", a)
+	}
+}
+
+// Operations outside project preparation do not create listeners. Their failure
+// must name the missing listener and the command that registers it, and that
+// registration must let the same route prepare.
+func TestMissingNamedListenerNamesRegistration(t *testing.T) {
+	m := liveNetworkManager(t)
+	ctx := context.Background()
+	p, ref := networkRoute(t, m, "named.localhost", "preview", 31003)
+	source, e := p.NetworkSources()
+	if e != nil {
+		t.Fatal(e)
+	}
+	st, e := m.portStore().Read()
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, e = BuildProjectActivation(st, ref, p.Proxies["app"], "named.localhost", source, false)
+	if e == nil || e.Code != "listener_not_found" || !strings.Contains(e.Message, `"preview"`) || !strings.Contains(e.Message, "devtools proxy configure --listener preview --http-address") {
+		t.Fatalf("missing listener failure = %#v", e)
+	}
+	if _, e := m.Configure(ctx, "preview", fmt.Sprintf("127.0.0.1:%d", freeNetworkPort(t)), "", false, tasks.ID()); e != nil {
+		t.Fatal(e)
+	}
+	if st, e = m.portStore().Read(); e != nil {
+		t.Fatal(e)
+	}
+	if a, e := BuildProjectActivation(st, ref, p.Proxies["app"], "named.localhost", source, false); e != nil || a.Listener != "preview" {
+		t.Fatal(a, e)
 	}
 }

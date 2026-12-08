@@ -3,11 +3,13 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"time"
 
+	"github.com/jinyongp/devtools/internal/cli/presentation"
 	"github.com/jinyongp/devtools/internal/doctor"
 	"github.com/jinyongp/devtools/internal/execution"
 	"github.com/jinyongp/devtools/internal/hosts"
@@ -32,9 +34,12 @@ type networkCandidateFields struct {
 	SourceDigest                               string
 	Alias                                      string
 	DefaultID, DefaultGeneration, ActivationID string
-	SnapshotIDs                                map[string]string
-	Routes                                     []string
-	Disabled                                   []network.Activation
+	// ListenerIDs fixes the identity of each named listener this request may
+	// create, so a replayed journal creates the same listener.
+	ListenerIDs map[string][2]string
+	SnapshotIDs map[string]string
+	Routes      []string
+	Disabled    []network.Activation
 }
 
 type foregroundNetworkRun struct {
@@ -193,6 +198,13 @@ func (a *App) prepareNetworkForExecution(ctx context.Context, p project.Context,
 			}
 			for _, name := range selectedProxies {
 				fields.Proxies[name] = resolved.Context.Proxies[name]
+				listener := network.ListenerName(resolved.Context.Proxies[name].Listener)
+				if _, ok := fields.ListenerIDs[listener]; !ok && listener != network.DefaultListener {
+					if fields.ListenerIDs == nil {
+						fields.ListenerIDs = map[string][2]string{}
+					}
+					fields.ListenerIDs[listener] = [2]string{tasks.ID(), tasks.ID()}
+				}
 			}
 			for _, name := range names {
 				fields.SnapshotIDs[name] = tasks.ID()
@@ -271,6 +283,7 @@ func (a *App) prepareNetworkForExecution(ctx context.Context, p project.Context,
 			}
 			snapshots = map[string]*network.ExecutionSnapshot{}
 			var missing *execution.Prepared
+			var createdListeners map[string]int
 			_, allocated, e := managerPortStore(m).AllocateUnion(ctx, resolvedProject, commands, defaults, func(st *ports.State) *protocol.Error {
 				instance := st.Find(p.Profile, "", p.Root)
 				if instance == nil {
@@ -346,15 +359,29 @@ func (a *App) prepareNetworkForExecution(ctx context.Context, p project.Context,
 				}
 				return nil
 			}, func(st *ports.State) (bool, *protocol.Error) {
-				if st.Listener(network.DefaultListener) != nil {
-					return false, nil
-				}
+				createdListeners = map[string]int{}
+				created := false
 				for _, name := range selectedProxies {
-					if network.ListenerName(p.Proxies[name].Listener) == network.DefaultListener {
-						return true, st.EnsureDefaultListener(fields.DefaultID, fields.DefaultGeneration)
+					listener := network.ListenerName(p.Proxies[name].Listener)
+					id, generation := fields.DefaultID, fields.DefaultGeneration
+					if listener != network.DefaultListener {
+						identity, ok := fields.ListenerIDs[listener]
+						if !ok {
+							// Journals saved before named creation keep their original contract.
+							continue
+						}
+						id, generation = identity[0], identity[1]
 					}
+					made, e := managerPortStore(m).EnsureListener(st, listener, id, generation, resolvedProject.Ports)
+					if e != nil {
+						return false, e
+					}
+					if made && listener != network.DefaultListener {
+						createdListeners[listener], _, _ = st.ListenerPorts(listener)
+					}
+					created = created || made
 				}
-				return false, nil
+				return created, nil
 			})
 			if e != nil {
 				if missing != nil {
@@ -366,6 +393,7 @@ func (a *App) prepareNetworkForExecution(ctx context.Context, p project.Context,
 				return nil, e
 			}
 			changed = changed || allocated
+			reportCreatedListeners(ctx, streams, createdListeners)
 			for _, name := range names {
 				prepared := invocations[name]
 				checks := prepared.Checks(ctx, parent, true)
@@ -574,4 +602,45 @@ func (a *App) preflightSelectedNetworkSnapshot(ctx context.Context, p project.Co
 		return execution.Validate(ctx, command, dependencies, os.Environ())
 	}
 	return execution.Preflight(ctx, command, dependencies, os.Environ())
+}
+
+// routeUp activates a route and reports a listener that the activation created.
+func routeUp(ctx context.Context, streams IO, m proxy.Manager, ref network.RouteRef, p project.Context, parent []string, hm hosts.Manager, id string) (any, *protocol.Error) {
+	store := managerPortStore(m)
+	before, e := store.Read()
+	if e != nil {
+		return nil, e
+	}
+	result, e := m.RouteUp(ctx, ref, p, parent, hm, id)
+	if e != nil {
+		return result, e
+	}
+	if after, e := store.Read(); e == nil && after.Network != nil {
+		created := map[string]int{}
+		for _, l := range after.Network.Listeners {
+			if l.Name != network.DefaultListener && before.Listener(l.Name) == nil {
+				created[l.Name], _, _ = after.ListenerPorts(l.Name)
+			}
+		}
+		reportCreatedListeners(ctx, streams, created)
+	}
+	return result, nil
+}
+
+// reportCreatedListeners tells a terminal reader once where an automatically
+// created listener serves. Machine output already exposes it through proxy status.
+func reportCreatedListeners(ctx context.Context, streams IO, created map[string]int) {
+	response, _ := ctx.Value(responseContextKey{}).(responseContext)
+	if len(created) == 0 || response.agent || response.format == presentation.FormatJSON || streams.Err == nil {
+		return
+	}
+	names := make([]string, 0, len(created))
+	for name := range created {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	defer progress.Suspend(ctx)()
+	for _, name := range names {
+		fmt.Fprintf(streams.Err, "Created listener %q at http://127.0.0.1:%d.\n", name, created[name])
+	}
 }

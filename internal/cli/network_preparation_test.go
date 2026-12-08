@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jinyongp/devtools/internal/cli/presentation"
 	"github.com/jinyongp/devtools/internal/execution"
 	"github.com/jinyongp/devtools/internal/lifecycle"
 	"github.com/jinyongp/devtools/internal/network"
@@ -134,6 +135,58 @@ func TestProjectAutoPreparationUsesWholeFreshUnionAndFreezesMode(t *testing.T) {
 	reused := outputData(t, app, []string{"project", "up", "worker", "web", "db", "--request-id", tasks.ID()})
 	if reused["changed"] != false || len(processes.records) != 3 {
 		t.Fatal("active batch was replaced", reused)
+	}
+}
+
+// A route that names an unregistered listener must not stop the run: preparation
+// creates the listener and the server starts with its route. Only a text reader
+// is told where a new listener serves; JSON output stays clean.
+func TestProjectAutoPreparationCreatesNamedListener(t *testing.T) {
+	for _, variable := range presentation.AgentVariables {
+		t.Setenv(variable, "")
+	}
+	root := privateTempDir(t)
+	t.Chdir(root)
+	config := "profile='app'\n[ports.web]\n[proxies.front]\nhost='named.localhost'\nport='web'\nlistener='preview'\n[commands.web]\nexec=" + fixtureExec(t, "true") + "\nserve=['web']\n"
+	if e := os.WriteFile("devtools.toml", []byte(config), 0600); e != nil {
+		t.Fatal(e)
+	}
+	app, _ := preparationTestApp(t)
+	processes := &cliLifecycleProcesses{}
+	app.lifecycleManager = func(data string) lifecycle.Manager { return lifecycle.Manager{Data: data, Processes: processes} }
+	result := outputData(t, app, []string{"project", "up", "web", "--request-id", tasks.ID()})
+	if result["changed"] != true || len(processes.calls) != 1 || !processes.calls[0].ProxyMode {
+		t.Fatal(result, processes.calls)
+	}
+	activations := processes.calls[0].Network.Activations
+	if len(activations) != 1 || activations[0].Listener != "preview" {
+		t.Fatalf("activations = %#v", activations)
+	}
+	store, e := app.portStore()
+	if e != nil {
+		t.Fatal(e)
+	}
+	st, e := store.Read()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if l := st.Listener("preview"); l == nil || l.HTTPHost != "127.0.0.1" || l.HTTPSReservation != "" {
+		t.Fatalf("listener = %#v", l)
+	}
+	if h, _, e := st.ListenerPorts("preview"); e != nil || h < 20201 || h > 20299 {
+		t.Fatal(h, e)
+	}
+	config += "[proxies.extra]\nhost='extra.localhost'\nport='web'\nlistener='beta'\n"
+	if e := os.WriteFile("devtools.toml", []byte(config), 0600); e != nil {
+		t.Fatal(e)
+	}
+	code, _, diagnostic := invoke(t, app, "", "--format", "text", "proxy", "up", "extra", "--request-id", tasks.ID())
+	if st, e = store.Read(); e != nil {
+		t.Fatal(e)
+	}
+	port, _, e := st.ListenerPorts("beta")
+	if code != 0 || e != nil || strings.TrimSpace(diagnostic) != fmt.Sprintf("Created listener \"beta\" at http://127.0.0.1:%d.", port) {
+		t.Fatalf("proxy up: %d %q %v", code, diagnostic, e)
 	}
 }
 

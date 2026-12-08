@@ -96,7 +96,7 @@ func (m Manager) exposureIdentity(ctx context.Context, ref network.RouteRef) (It
 	}
 	l := st.Listener(network.ListenerName(selected.Listener))
 	if l == nil {
-		return selected, network.Listener{}, "", proxyFailure("listener_not_found")
+		return selected, network.Listener{}, "", ports.MissingListener(selected.Listener)
 	}
 	h, t, e := st.ListenerPorts(l.Name)
 	if e != nil {

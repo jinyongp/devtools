@@ -188,3 +188,48 @@ func TestSelectedPeerUnionResolvesFreshBindingsAndFailureSavesNothing(t *testing
 		t.Fatal(st, e)
 	}
 }
+
+// A project route that names an unregistered listener should just work: the
+// listener is created on the first loopback port that neither the registry, the
+// OS, nor the project's own port declarations hold, HTTP only, and an existing
+// listener is never changed.
+func TestEnsureListenerCreatesNamedListenerOnFreePort(t *testing.T) {
+	s := testPortStore(t)
+	s.Probe = func(port int) (bool, *protocol.Error) { return port != 20202, nil }
+	ctx := context.Background()
+	if _, _, e := s.Reserve(ctx, "other", 20201); e != nil {
+		t.Fatal(e)
+	}
+	fixed := 20203
+	declared := map[string]project.Port{"web": {Port: &fixed, Strict: true}, "api": {Range: []int{20204, 20205}}}
+	id, generation := tasks.ID(), tasks.ID()
+	ensure := func() bool {
+		t.Helper()
+		var created bool
+		if e := s.Update(ctx, func(st *State) (bool, *protocol.Error) {
+			made, e := s.EnsureListener(st, "preview", id, generation, declared)
+			created = made
+			return made, e
+		}); e != nil {
+			t.Fatal(e)
+		}
+		return created
+	}
+	if !ensure() {
+		t.Fatal("missing listener was not created")
+	}
+	st, e := s.Read()
+	if e != nil {
+		t.Fatal(e)
+	}
+	l := st.Listener("preview")
+	if l == nil || l.ID != id || l.HTTPHost != "127.0.0.1" || l.HTTPSReservation != "" || !l.Valid() {
+		t.Fatalf("listener = %#v", l)
+	}
+	if h, tls, e := st.ListenerPorts("preview"); e != nil || h != 20206 || tls != 0 {
+		t.Fatal(h, tls, e)
+	}
+	if ensure() {
+		t.Fatal("existing listener was recreated")
+	}
+}

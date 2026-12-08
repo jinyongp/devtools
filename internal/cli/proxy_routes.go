@@ -147,7 +147,7 @@ func (a *App) registerProxyRoutes() {
 			}
 			if !all {
 				if action == "up" {
-					return m.RouteUp(ctx, refs[0], p, os.Environ(), hm, r.Options["request-id"])
+					return routeUp(ctx, streams, m, refs[0], p, os.Environ(), hm, r.Options["request-id"])
 				}
 				return m.RouteDown(ctx, refs[0], hm, r.Options["request-id"])
 			}
@@ -180,7 +180,7 @@ func (a *App) registerProxyRoutes() {
 					var result any
 					var e *protocol.Error
 					if action == "up" {
-						result, e = m.RouteUp(ctx, child.Ref, p, os.Environ(), hm, child.ID)
+						result, e = routeUp(ctx, streams, m, child.Ref, p, os.Environ(), hm, child.ID)
 					} else {
 						result, e = m.RouteDown(ctx, child.Ref, hm, child.ID)
 					}

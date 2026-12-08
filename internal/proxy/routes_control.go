@@ -120,7 +120,7 @@ func BuildProjectActivation(st *ports.State, ref network.RouteRef, definition pr
 	listenerName := network.ListenerName(definition.Listener)
 	listener := st.Listener(listenerName)
 	if listener == nil {
-		return network.Activation{}, proxyFailure("listener_not_found")
+		return network.Activation{}, ports.MissingListener(listenerName)
 	}
 	assignment := st.Get(ref.InstanceID, definition.Port)
 	if assignment == nil {
@@ -239,9 +239,35 @@ func (m Manager) RouteUp(ctx context.Context, ref network.RouteRef, p project.Co
 					return nil, e
 				}
 			}
+			if st.Listener(listener) == nil {
+				// A named listener is created in one registry transaction, so a
+				// concurrent request reuses it instead of reconfiguring it. The
+				// journaled identity makes a retry create the same listener.
+				var identity [2]string
+				found, e := j.Get("listener_identity", &identity)
+				if e != nil {
+					return nil, e
+				}
+				if !found {
+					identity = [2]string{tasks.ID(), tasks.ID()}
+					if e := j.Set("listener_identity", identity); e != nil {
+						return nil, e
+					}
+				}
+				store := m.portStore()
+				if e := store.Update(ctx, func(current *ports.State) (bool, *protocol.Error) {
+					return store.EnsureListener(current, listener, identity[0], identity[1], p.Ports)
+				}); e != nil {
+					return nil, e
+				}
+				st, e = store.Read()
+				if e != nil {
+					return nil, e
+				}
+			}
 			definition := st.Listener(listener)
 			if definition == nil {
-				return nil, proxyFailure("listener_not_found")
+				return nil, ports.MissingListener(listener)
 			}
 			httpPort, httpsPort, e := st.ListenerPorts(listener)
 			if e != nil {

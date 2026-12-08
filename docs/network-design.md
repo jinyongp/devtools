@@ -20,7 +20,7 @@ user registry and are not copied into project files.
 | `ports.NAME.strict` | Existing exact-port policy; incompatible with automatic allocation |
 | `proxies.NAME.port` | Project port key |
 | `proxies.NAME.host` | Complete hostname; existing reserved templates remain supported |
-| `proxies.NAME.listener` | Registered listener name; omitted means `default` |
+| `proxies.NAME.listener` | Listener name; omitted means `default`. A missing name is created as loopback HTTP on the first free port in 20201-20299 when the route is prepared |
 | `proxies.NAME.dns` | `auto` by default, or `hosts` / `external` |
 | `proxies.NAME.host_policy` | `rewrite` by default; `preserve` forwards the validated public authority |
 | `bind.KEY.port` | Numeric binding, or loopback URL with `format = "url"` |

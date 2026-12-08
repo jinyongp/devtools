@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -161,11 +162,92 @@ func (st *State) pinConflict(matches func(network.Pin) bool) *protocol.Error {
 	return err
 }
 
+// MissingListener names the unregistered listener and the one command that
+// registers it. Project preparation creates missing listeners itself, so this
+// remains for operations that select a listener directly.
+func MissingListener(name string) *protocol.Error {
+	name = network.ListenerName(name)
+	e := fail("listener_not_found")
+	if name == network.DefaultListener {
+		e.Message = `Listener "default" is not configured. Create it with devtools proxy configure.`
+		return e
+	}
+	e.Message = fmt.Sprintf("Listener %q is not configured. Create it with devtools proxy configure --listener %s --http-address 127.0.0.1:PORT.", name, name)
+	return e
+}
+
+// Named listeners created for a route take the first free loopback port after
+// the default listener's 20200.
+const autoListenerFirstPort, autoListenerLastPort = 20201, 20299
+
+// EnsureListener runs inside a registry transaction and creates the listener a
+// route selects when it is missing. Default keeps its fixed address; a named
+// listener gets HTTP on a free loopback port. HTTPS stays opt-in. declared holds
+// the project's port definitions, whose numbers stay free for its services even
+// before they are allocated in the same transaction.
+func (s Store) EnsureListener(st *State, name, id, generation string, declared map[string]project.Port) (bool, *protocol.Error) {
+	name = network.ListenerName(name)
+	if st.Listener(name) != nil {
+		return false, nil
+	}
+	if name == network.DefaultListener {
+		return true, st.EnsureDefaultListener(id, generation)
+	}
+	st.UpgradeNetwork()
+	port := 0
+	for candidate := autoListenerFirstPort; candidate <= autoListenerLastPort && port == 0; candidate++ {
+		if st.portRecorded(candidate) || portDeclared(declared, candidate) {
+			continue
+		}
+		free, e := s.Available(candidate)
+		if e != nil {
+			return false, e
+		}
+		if free {
+			port = candidate
+		}
+	}
+	if port == 0 {
+		e := fail("port_in_use")
+		e.Message = fmt.Sprintf("No free port in %d-%d for listener %q. Create it with devtools proxy configure --listener %s --http-address 127.0.0.1:PORT.", autoListenerFirstPort, autoListenerLastPort, name, name)
+		return false, e
+	}
+	key := "listener." + name + ".http"
+	if _, e := st.Reference(key, port); e != nil {
+		return false, e
+	}
+	st.Network.Listeners = append(st.Network.Listeners, network.Listener{ID: id, Name: name, Generation: generation, HTTPReservation: key, HTTPHost: "127.0.0.1"})
+	return true, nil
+}
+
+func portDeclared(declared map[string]project.Port, port int) bool {
+	for _, p := range declared {
+		if p.Port != nil && *p.Port == port || len(p.Range) == 2 && p.Range[0] <= port && port <= p.Range[1] {
+			return true
+		}
+	}
+	return false
+}
+
+func (st *State) portRecorded(port int) bool {
+	for _, a := range st.Assignments {
+		if a.Port == port {
+			return true
+		}
+	}
+	for _, r := range st.Reservations {
+		if r.Port == port {
+			return true
+		}
+	}
+	return false
+}
+
 func (st *State) ListenerPorts(name string) (int, int, *protocol.Error) {
 	l := st.Listener(name)
 	if l == nil {
 		if network.ListenerName(name) != network.DefaultListener {
-			return 0, 0, fail("listener_not_found")
+			return 0, 0, MissingListener(name)
 		}
 		if p := st.Reservation("proxy"); p != nil {
 			return p.Port, 0, nil

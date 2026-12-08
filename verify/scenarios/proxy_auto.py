@@ -65,7 +65,7 @@ class Backend(http.server.HTTPServer):
   self.server_name,self.server_port=self.server_address[:2]
 class Handler(http.server.BaseHTTPRequestHandler):
  def do_GET(self):
-  body=json.dumps({'pid':os.getpid(),'port':os.environ['PORT'],'peer':os.environ.get('PEER')}).encode()
+  body=json.dumps({'pid':os.getpid(),'port':os.environ['PORT'],'peer':os.environ.get('PEER'),'host':self.headers['Host']}).encode()
   self.send_response(200);self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
  def log_message(self,*args):pass
 Backend(('127.0.0.1',int(os.environ['PORT'])),Handler).serve_forever()
@@ -83,6 +83,8 @@ port='web'
 [proxies.alternate]
 host='alt.${{instance.alias}}.auto.localhost'
 port='web'
+dns='external'
+host_policy='preserve'
 [commands.probe]
 exec={json.dumps([sys.executable, '-c', 'import json,os,sys;print(json.dumps([os.environ["PORT"],sys.argv[1:]]))'])}
 serve=['web']
@@ -149,6 +151,8 @@ try:
     assert api("proxy", "status")["item"]["running"]
     api("proxy", "ca", "export", "--output", str(home / "auto-ca.pem"))
     assert request("main.auto.localhost", True)[0] == 502  # Listener exists before backend.
+    result = command("run", "probe")
+    assert result.returncode == 0, result.stderr
 
     # Disabled routes do not expand missing network variables, even when all are disabled.
     for route in ("front", "alternate"):
@@ -174,14 +178,19 @@ try:
     web = json.loads(request("main.auto.localhost", True)[1])
     assert web["peer"] == f"http://127.0.0.1:{api('port', 'show', 'db')['item']['port']}"
     assert request("alt.main.auto.localhost")[0] in (301, 302, 307, 308)
-    assert json.loads(request("alt.main.auto.localhost", True)[1])["pid"] == web["pid"]
+    alternate = json.loads(request("alt.main.auto.localhost", True)[1])
+    assert alternate["pid"] == web["pid"] and alternate["host"] == f"alt.main.auto.localhost:{tls_port}", alternate
+    assert web["host"] == f"127.0.0.1:{web['port']}", web
+    mutate("proxy", "up", "alternate")
+    assert json.loads(request("alt.main.auto.localhost", True)[1])["host"] == alternate["host"]
 
     # This checks partial readiness and replay, not a subsecond startup SLA.
     # A fresh Python/TLS probe needs scheduling time on native Intel macOS.
     # delayed cannot become ready until ready.flag is created below.
     partial_args = ["project", "up", "web", "delayed", "--timeout", "3s", "--request-id", str(uuid.uuid4())]
-    partial = api(*partial_args, error="project_operation_failed")["details"]["facts"]["outcomes"]
-    assert [item["state"] for item in partial] == ["ready", "pending"], partial
+    failure = api(*partial_args, error="project_operation_failed")
+    partial = failure["details"]["facts"]["outcomes"]
+    assert [item["state"] for item in partial] == ["ready", "pending"], failure
     (root / "ready.flag").touch()
     resumed = api(*partial_args)
     assert resumed["replayed"] and [item["item"]["id"] for item in resumed["items"]] == [item["id"] for item in partial]

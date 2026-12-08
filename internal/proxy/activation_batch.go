@@ -112,7 +112,7 @@ func (m Manager) ActivateProjectBatch(ctx context.Context, p project.Context, ac
 				if assignment == nil {
 					return nil, proxyFailure("assignment_missing")
 				}
-				candidate := routeCandidate{Activation: a, Listener: *listener, Port: assignment.Port, Service: definition.Port}
+				candidate := routeCandidate{Activation: a, Listener: *listener, Port: assignment.Port, Service: definition.Port, HostPolicy: definition.HostPolicy.Canonical()}
 				if e := m.validateCandidate(st, candidate, p); e != nil {
 					return nil, e
 				}

@@ -35,7 +35,7 @@ func TestProfileLabelsInNestedNetworkAndDiagnosticOutput(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s, err := cliui.Render(doc, cliui.Options{Width: 120})
+		s, err := cliui.Render(doc, cliui.Options{Width: 120, CommandShells: []cliui.Shell{cliui.POSIX}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -63,8 +63,14 @@ func TestProfileLabelsInNestedNetworkAndDiagnosticOutput(t *testing.T) {
 		"details": map[string]any{
 			"target": map[string]any{"kind": "command", "name": "payment", "profile": "arbiter"},
 			"facts":  map[string]any{"owner_profile": "arbiter", "owner_directory": "/work/arbiter"},
-			"remedies": []any{map[string]any{"state": "ready", "message": "Inspect the owner.",
-				"argv": []string{"devtools", "profile", "inspect", "arbiter"}, "effect": "read"}},
+			"remedies": []any{
+				map[string]any{"state": "ready", "message": "Inspect the owner.", "required_inputs": []string{},
+					"argv": []string{"devtools", "profile", "inspect", "arbiter"}, "effect": "read"},
+				map[string]any{"state": "ready", "message": "Inspect the project routes.", "required_inputs": []string{},
+					"argv": []string{"devtools", "--isolated-root", "/state/arbiter", "proxy", "list", "--profile", "arbiter", "--dir", "/work/arbiter"}, "effect": "read"},
+				map[string]any{"state": "ready", "message": "Inspect the execution.", "required_inputs": []string{},
+					"argv": []string{"devtools", "project", "status", "payment", "--profile=arbiter"}, "effect": "read"},
+			},
 		},
 	})
 	projected, err := decode(public)
@@ -76,7 +82,13 @@ func TestProfileLabelsInNestedNetworkAndDiagnosticOutput(t *testing.T) {
 	if details["target"].(map[string]any)["profile"] != "services" ||
 		details["facts"].(map[string]any)["owner_profile"] != "services" ||
 		details["facts"].(map[string]any)["owner_directory"] != "/work/arbiter" ||
-		details["remedies"].([]any)[0].(map[string]any)["argv"].([]any)[3] != "arbiter" {
+		details["remedies"].([]any)[0].(map[string]any)["argv"].([]any)[3] != "services" {
 		t.Fatal(details)
+	}
+	text := render("project status", public)
+	if !strings.Contains(text, "--isolated-root /state/arbiter proxy list --profile services --dir /work/arbiter") ||
+		!strings.Contains(text, "project status payment '--profile=services'") ||
+		!strings.Contains(string(public), `"proxy","list","--profile","arbiter"`) {
+		t.Fatal(text)
 	}
 }

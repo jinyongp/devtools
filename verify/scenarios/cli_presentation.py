@@ -204,7 +204,7 @@ code, output, error = call('--format', 'text', 'cleanup', 'maintain', '--dry-run
 assert code == 0 and not error and output.startswith('Preview: Retention maintenance.'), (code, output, error)
 assert 'Artifacts examined' in output and 'dry_run' not in output, output
 code, output, error = call('--format', 'text', 'profile', 'rename', 'layout-fixture', 'layout-renamed')
-assert code == 0 and not error and output.startswith('Renamed profile "layout-fixture" to "layout-renamed".'), (code, output, error)
+assert code == 0 and not error and output.startswith('The current profile name is "layout-renamed".') and 'layout-fixture' not in output, (code, output, error)
 code, output, error = call('--format', 'json', 'profile', 'inspect', 'layout-renamed')
 assert code == 0 and not error and json.loads(output)['data']['item']['profile'] == 'layout-renamed', (code, output, error)
 

@@ -6,15 +6,15 @@ import (
 	"github.com/jinyongp/devtools/internal/network"
 )
 
-// Resolve names on the decoded text view. The envelope, recovery identities and
-// executable guidance still carry the original values.
+// Resolve names on the decoded text view. The public envelope and recovery
+// identities still carry the original values.
 func projectProfileLabels(command string, e envelope, name func(string) string) {
-	if name == nil || command == "profile rename" || strings.HasPrefix(command, "config ") {
+	if name == nil || strings.HasPrefix(command, "config ") {
 		return
 	}
 	if e.ok {
 		// These commands report configuration or backup contents as recorded.
-		if command == "init" || command == "backup create" || command == "backup inspect" {
+		if command == "backup create" || command == "backup inspect" {
 			return
 		}
 	}
@@ -25,6 +25,8 @@ func projectProfileLabels(command string, e envelope, name func(string) string) 
 	data, _ := e.value.(map[string]any)
 	item, _ := data["item"].(map[string]any)
 	switch command {
+	case "profile rename":
+		delete(data, "previous_profile")
 	case "diagnostics":
 		projectProfileMetadata(data["profiles"], name)
 	case "backup restore":
@@ -55,18 +57,73 @@ func projectProfileMetadata(value any, name func(string) string) {
 				value[field] = name(profile)
 			}
 		}
+		if value["kind"] == "profile" {
+			if profile, ok := value["name"].(string); ok && profile != "" {
+				value["name"] = name(profile)
+			}
+		}
+		projectProfileActions(value["remedies"], name)
+		projectProfileActions(value["next_actions"], name)
 		// Follow public metadata containers only. User payloads, paths, source
-		// names and action arguments are opaque to this projection.
+		// names and other action arguments are opaque to this projection.
 		for _, field := range []string{
-			"item", "items", "selection", "scope", "target", "route_ref", "routes", "exposures",
+			"item", "items", "instance", "instances", "selection", "scope", "target", "route_ref", "routes", "exposures",
 			"network", "observations", "owner", "allocation", "condition", "diagnostic", "diagnostics", "archives", "retention",
-			"details", "facts", "hosts", "causes", "report", "checks", "commands", "issues",
+			"details", "facts", "hosts", "causes", "report", "checks", "commands", "issues", "records", "processes",
 		} {
 			projectProfileMetadata(value[field], name)
 		}
 	case []any:
 		for _, row := range value {
 			projectProfileMetadata(row, name)
+		}
+	}
+}
+
+func projectProfileActions(value any, name func(string) string) {
+	rows, _ := value.([]any)
+	for _, row := range rows {
+		action, _ := row.(map[string]any)
+		projectProfileActions(action["input_steps"], name)
+		argv, _ := action["argv"].([]any)
+		if len(argv) < 3 || argv[0] != "devtools" {
+			continue
+		}
+		args := argv[1:]
+		for len(args) > 0 {
+			option, _ := args[0].(string)
+			if len(args) >= 2 && (option == "--isolated-root" || option == "--format") {
+				args = args[2:]
+				continue
+			}
+			if strings.HasPrefix(option, "--isolated-root=") || strings.HasPrefix(option, "--format=") {
+				args = args[1:]
+				continue
+			}
+			break
+		}
+		if len(args) < 2 || args[0] == "config" || args[0] == "init" || (args[0] == "profile" && (args[1] == "import" || args[1] == "rename")) || (args[0] == "backup" && args[1] == "restore") {
+			continue
+		}
+		if args[0] == "profile" && args[1] == "inspect" && len(args) == 3 {
+			if profile, ok := args[2].(string); ok {
+				args[2] = name(profile)
+			}
+		}
+		for i := 1; i < len(args); i++ {
+			option, _ := args[i].(string)
+			if option == "--" {
+				break
+			}
+			if strings.HasPrefix(option, "--profile=") {
+				args[i] = "--profile=" + name(strings.TrimPrefix(option, "--profile="))
+			}
+			if option == "--profile" && i+1 < len(args) {
+				i++
+				if profile, ok := args[i].(string); ok {
+					args[i] = name(profile)
+				}
+			}
 		}
 	}
 }

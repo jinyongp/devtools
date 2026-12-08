@@ -175,13 +175,14 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request) {
 		s.invalidAction(w)
 		return
 	}
+	var profileName string
 	if req.Profile != "" {
 		profile, failure := profilekey.ResolveName(filepath.Dir(s.data), req.Profile)
 		if failure != nil {
 			s.apiError(w, failure)
 			return
 		}
-		req.Profile = profile.Storage
+		profileName, req.Profile = profile.Name, profile.Storage
 	}
 	var result any
 	var err *protocol.Error
@@ -349,6 +350,16 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.apiError(w, err)
 		return
+	}
+	switch data := result.(type) {
+	case services.Record:
+		data.Profile = profileName
+		result = data
+	case services.Result:
+		if data.Item.Profile != "" {
+			data.Item.Profile = profileName
+		}
+		result = data
 	}
 	if req.Domain == "network" || req.Domain == "process" && req.Process != nil && req.Process.Action != "check" {
 		bounded, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)

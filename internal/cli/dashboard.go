@@ -40,7 +40,7 @@ func (a *App) registerDashboard() {
 			if action == "start" {
 				p, err := a.resolveStoredProject(".", profile)
 				if err == nil {
-					profile = p.Profile
+					profile = a.profileNamesForDisplay().Resolve(p.Profile).Name
 				} else if profile != "" || err.Code != "project_not_found" {
 					return nil, err
 				}

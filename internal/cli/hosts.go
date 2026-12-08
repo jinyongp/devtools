@@ -43,26 +43,7 @@ func (a *App) hostsRecoveryConfirmation(streams IO, request Request, continueWit
 		return nil
 	}
 	return func(ctx context.Context, status hosts.RecoveryStatus) *protocol.Error {
-		prompt := "A hosts change is pending.\n"
-		if ref := status.RouteRef; ref != nil && ref.Scope == "project" {
-			profile := a.profileNamesForDisplay().Resolve(ref.Profile).Name
-			prompt = fmt.Sprintf("A hosts change for %s/%s is pending.\n", profile, ref.Proxy)
-		}
-		if status.FileChanges != nil {
-			prompt += hostsFileChangesText(*status.FileChanges)
-		} else {
-			changes := make([]hosts.FileMappingChange, 0, len(status.Changes))
-			for _, change := range status.Changes {
-				changes = append(changes, change.FileMappingChange)
-			}
-			prompt += hostsChangesText(changes)
-		}
-		if status.RecoveryAction == "finalize" {
-			prompt += "The hosts file already reflects this change. Record recovery" + continueWith + "? [y/N] "
-		} else {
-			prompt += "Administrator approval may be required. Apply this change" + continueWith + "? [y/N] "
-		}
-		answer, e := readTerminalLine(ctx, streams, prompt)
+		answer, e := readTerminalLine(ctx, streams, a.hostsRecoveryPrompt(status, continueWith))
 		if e != nil {
 			return e
 		}
@@ -73,6 +54,27 @@ func (a *App) hostsRecoveryConfirmation(streams IO, request Request, continueWit
 			return protocol.NewError("canceled", "Hosts recovery declined. Run the command again to review the pending change.", 130, nil)
 		}
 	}
+}
+
+func (a *App) hostsRecoveryPrompt(status hosts.RecoveryStatus, continueWith string) string {
+	prompt := "A hosts change is pending.\n"
+	if ref := status.RouteRef; ref != nil && ref.Scope == "project" {
+		profile := a.profileNamesForDisplay().Resolve(ref.Profile).Name
+		prompt = fmt.Sprintf("A hosts change for %s/%s is pending.\n", profile, ref.Proxy)
+	}
+	if status.FileChanges != nil {
+		prompt += hostsFileChangesText(*status.FileChanges)
+	} else {
+		changes := make([]hosts.FileMappingChange, 0, len(status.Changes))
+		for _, change := range status.Changes {
+			changes = append(changes, change.FileMappingChange)
+		}
+		prompt += hostsChangesText(changes)
+	}
+	if status.RecoveryAction == "finalize" {
+		return prompt + "The hosts file already reflects this change. Record recovery" + continueWith + "? [y/N] "
+	}
+	return prompt + "Administrator approval may be required. Apply this change" + continueWith + "? [y/N] "
 }
 
 func hostsStatusGuidance(e *protocol.Error, invocation protocol.InvocationContext) *protocol.Error {

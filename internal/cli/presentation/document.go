@@ -111,6 +111,9 @@ func BuildWithContext(command string, public []byte, inputs []InputHint, context
 	}
 	definition := DefinitionFor(command)
 	definition.Target, definition.Destination = context.Target, context.Destination
+	if command == "cleanup maintain" && context.ProfileName != nil && definition.Target != "" {
+		definition.Target = context.ProfileName(definition.Target)
+	}
 	definition.MembersKnown, definition.MemberNames = context.MembersKnown, append([]string(nil), context.MemberNames...)
 	if data, ok := e.value.(map[string]any); ok && context.EnvironmentKnown {
 		if _, exists := data["env"]; !exists {

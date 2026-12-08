@@ -88,6 +88,9 @@ func (a *App) initDirectory(ctx context.Context, streams IO, r Request, director
 	if failure != nil {
 		return nil, failure
 	}
+	if !selected.Existing && explicit {
+		selected.Profile = a.profileNamesForDisplay().Resolve(selected.Profile).Name
+	}
 	result := selected
 	if !selected.Existing && explicit {
 		result, failure = project.PublishInit(directory, selected, true)
@@ -132,6 +135,7 @@ func (a *App) initDirectory(ctx context.Context, streams IO, r Request, director
 				}
 				invalid = 0
 			}
+			selected.Profile = a.profileNamesForDisplay().Resolve(selected.Profile).Name
 			collision := false
 			failure = catalog.WithPresence(ctx, selected.Profile, func(present bool) *protocol.Error {
 				if present && !share {

@@ -55,6 +55,19 @@ func TestRenamedProfileHostsLabelsPreserveRecoveryIdentity(t *testing.T) {
 	if inventory := call("--format", "json", "proxy", "list", "--all-profiles"); !strings.Contains(inventory, `"profile":"services"`) {
 		t.Fatal(inventory)
 	}
+	directory, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inventory := call("--format", "json", "proxy", "list", "--profile", "services", "--dir", directory); !strings.Contains(inventory, `"proxy":"payment"`) {
+		t.Fatal(inventory)
+	}
+	for _, continuation := range []string{"", ` and start "serve:ops"`} {
+		prompt := app.hostsRecoveryPrompt(m.RecoveryStatus(), continuation)
+		if !strings.Contains(prompt, "A hosts change for services/payment is pending.") || strings.Contains(prompt, "arbiter") {
+			t.Fatal(prompt)
+		}
+	}
 	status := call("--format", "text", "proxy", "hosts", "status")
 	if !strings.Contains(status, "services/"+ref.InstanceID+"/payment") || strings.Contains(status, "arbiter") {
 		t.Fatal(status)

@@ -61,6 +61,7 @@ func (s *Server) networkView(ctx context.Context, profile string) (any, *protoco
 	if e != nil {
 		return nil, e
 	}
+	names, _ := profilekey.ReadRegistry(filepath.Dir(s.data))
 	routes := []map[string]any{}
 	for _, route := range state.Routes {
 		if route.Kind != "route" || route.Scope != "global" && route.Profile != profile {
@@ -86,6 +87,8 @@ func (s *Server) networkView(ctx context.Context, profile string) (any, *protoco
 				endpoint, err = st.ProjectEndpoint(p, *instance, *route.Proxy)
 			}
 		}
+		route.Profile = names.Resolve(route.Profile).Name
+		endpoint.Ref.Profile = names.Resolve(endpoint.Ref.Profile).Name
 		item := map[string]any{"route": route, "endpoint": endpoint}
 		if err != nil {
 			item["error_code"] = err.Code
@@ -96,6 +99,7 @@ func (s *Server) networkView(ctx context.Context, profile string) (any, *protoco
 	selected := state.Exposures[:0]
 	for _, item := range state.Exposures {
 		if item.Route.Scope == "global" || item.Route.Profile == profile {
+			item.Route.Profile = names.Resolve(item.Route.Profile).Name
 			selected = append(selected, item)
 		}
 	}

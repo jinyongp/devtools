@@ -443,6 +443,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var profileName string
+		profileNames := sync.OnceValue(func() profilekey.Registry {
+			registry, _ := profilekey.ReadRegistry(filepath.Dir(s.data))
+			return registry
+		})
 		if query := r.URL.Query(); query.Get("profile") != "" {
 			profile, failure := profilekey.ResolveName(filepath.Dir(s.data), query.Get("profile"))
 			if failure != nil {
@@ -477,6 +481,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				collection, e = s.collection(r.Context(), "process list", filepath.Dir(s.data), s.cache, r.URL.Query())
 			} else {
 				rows, condition := manager.Navigation(r.Context(), services.NavigationSelection{Profile: profile, Mode: r.URL.Query().Get("mode")}, nil)
+				for i := range rows {
+					rows[i].Profile = profileNames().Resolve(rows[i].Profile).Name
+				}
 				collection = map[string]any{"items": rows}
 				e = condition
 			}
@@ -492,6 +499,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			instances := []ports.Instance{}
 			for _, i := range st.Instances {
 				if i.Profile == profile {
+					i.Profile = profileNames().Resolve(i.Profile).Name
 					instances = append(instances, i)
 				}
 			}
@@ -510,7 +518,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				s.invalidAction(w)
 				return
 			}
-			reply(map[string]any{"item": item, "values": manager.InspectRecordValues(r.Context(), item)})
+			values := manager.InspectRecordValues(r.Context(), item)
+			item.Profile = profileName
+			reply(map[string]any{"item": item, "values": values})
 			return
 		}
 		if r.URL.Path == "/api/network" {
@@ -555,10 +565,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			assignments := []ports.Assignment{}
 			for _, a := range st.Assignments {
 				if a.ID == i.ID {
+					a.Profile = profileNames().Resolve(a.Profile).Name
 					assignments = append(assignments, a)
 				}
 			}
-			reply(map[string]any{"instance": i, "commands": commands, "ports": assignments})
+			instance := *i
+			instance.Profile = profileName
+			reply(map[string]any{"instance": instance, "commands": commands, "ports": assignments})
 			return
 		}
 		if r.URL.Path == "/api/cleanup-preview" {
@@ -567,9 +580,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				s.apiError(w, e)
 				return
 			}
-			names, _ := profilekey.ReadRegistry(filepath.Dir(s.data))
 			for i := range result.Items {
-				result.Items[i].Profile = names.Resolve(result.Items[i].Profile).Name
+				result.Items[i].Profile = profileNames().Resolve(result.Items[i].Profile).Name
 			}
 			reply(result)
 			return
@@ -581,11 +593,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			profile := r.URL.Query().Get("profile")
-			names, _ := profilekey.ReadRegistry(filepath.Dir(s.data))
 			visible := items[:0]
 			for _, item := range items {
 				if profile == "" || item.Profile == "" || item.Profile == profile {
-					item.Profile = names.Resolve(item.Profile).Name
+					item.Profile = profileNames().Resolve(item.Profile).Name
 					visible = append(visible, item)
 				}
 			}

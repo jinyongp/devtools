@@ -116,11 +116,17 @@ func writeRecordHeldContext(ctx context.Context, path string, r Record) error {
 }
 
 func readDiskRecord(path string) (diskRecord, error) {
+	return readDiskRecordFrom(path, func(v any) error {
+		return tasks.ReadPrivate(path, v)
+	})
+}
+
+func readDiskRecordFrom(path string, read func(any) error) (diskRecord, error) {
 	var d diskRecord
-	err := tasks.ReadPrivate(path, &d)
+	err := read(&d)
 	if err != nil {
 		// Old records are decoded only by the explicit storage adapter.
-		if legacyProcessHeader(path) {
+		if !errors.Is(err, os.ErrNotExist) && legacyProcessHeader(path) {
 			return d, storageupgrade.Required("processes")
 		}
 		return d, err

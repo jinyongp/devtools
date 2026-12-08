@@ -268,8 +268,14 @@ func markerMatchesRecord(m archiveMarker, r Record) bool {
 }
 
 func (s Store) readMarker(id string) (archiveMarker, bool, *protocol.Error) {
+	return readExecutionMarker(func(v any) error {
+		return tasks.ReadPrivate(s.path(id, "record.archive.json"), v)
+	})
+}
+
+func readExecutionMarker(read func(any) error) (archiveMarker, bool, *protocol.Error) {
 	var marker archiveMarker
-	err := tasks.ReadPrivate(s.path(id, "record.archive.json"), &marker)
+	err := read(&marker)
 	if errors.Is(err, os.ErrNotExist) {
 		return marker, false, nil
 	}
@@ -309,10 +315,17 @@ func (s Store) inspectLocalRecord(ctx context.Context, id string, metadataOnly b
 	} else {
 		record, recordErr = s.recordAtContext(ctx, path)
 	}
+	return classifyStoredExecution(id, record, recordErr, func() (archiveMarker, bool, *protocol.Error) {
+		return s.readMarker(id)
+	})
+}
+
+func classifyStoredExecution(id string, record Record, recordErr error, readMarker func() (archiveMarker, bool, *protocol.Error)) (storedExecution, *protocol.Error) {
+	var stored storedExecution
 	if recordErr != nil && !errors.Is(recordErr, os.ErrNotExist) {
 		return stored, storageErrorAt("read_execution_record", recordErr)
 	}
-	marker, hasMarker, markerErr := s.readMarker(id)
+	marker, hasMarker, markerErr := readMarker()
 	if markerErr != nil {
 		return stored, markerErr
 	}
@@ -664,7 +677,7 @@ func (s Store) leaseFree(ctx context.Context, id string) bool {
 
 func (s Store) storedRecords(ctx context.Context) ([]Record, *protocol.Error) {
 	items := []Record{}
-	if err := s.scanRecords(ctx, false, func(r Record) {
+	if err := s.scanRecords(ctx, func(r Record) {
 		items = append(items, r)
 	}); err != nil {
 		return nil, err
@@ -673,7 +686,7 @@ func (s Store) storedRecords(ctx context.Context) ([]Record, *protocol.Error) {
 	return items, nil
 }
 
-func (s Store) scanRecords(ctx context.Context, metadataOnly bool, visit func(Record)) *protocol.Error {
+func (s Store) scanRecords(ctx context.Context, visit func(Record)) *protocol.Error {
 	entries, err := os.ReadDir(s.root())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -681,14 +694,18 @@ func (s Store) scanRecords(ctx context.Context, metadataOnly bool, visit func(Re
 	if err != nil {
 		return storageErrorAt("enumerate_execution_records", err)
 	}
-	holes, condition := s.scanRecordEntries(ctx, entries, metadataOnly, visit)
+	holes, condition := scanRecordEntries(ctx, entries, func(id string) (storedExecution, *protocol.Error) {
+		return s.inspectLocalContext(ctx, id)
+	}, visit)
 	if condition != nil {
 		return condition
 	}
 	return s.verifyArchiveHoles(ctx, holes)
 }
 
-func (s Store) scanRecordEntries(ctx context.Context, entries []os.DirEntry, metadataOnly bool, visit func(Record)) ([]string, *protocol.Error) {
+type recordInspector func(string) (storedExecution, *protocol.Error)
+
+func scanRecordEntries(ctx context.Context, entries []os.DirEntry, inspect recordInspector, visit func(Record)) ([]string, *protocol.Error) {
 	holes := []string{}
 	for _, entry := range entries {
 		id := entry.Name()
@@ -698,7 +715,7 @@ func (s Store) scanRecordEntries(ctx context.Context, entries []os.DirEntry, met
 		if err := protocol.ContextError(ctx.Err()); err != nil {
 			return nil, err
 		}
-		stored, inspectErr := s.inspectLocalRecord(ctx, id, metadataOnly)
+		stored, inspectErr := inspect(id)
 		if inspectErr != nil {
 			return nil, inspectErr
 		}

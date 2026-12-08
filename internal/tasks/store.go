@@ -77,7 +77,13 @@ func ReadPrivate(path string, v any) error {
 	if platformfs.CheckFile(f.File) != nil {
 		return errors.New("private file required")
 	}
-	d := json.NewDecoder(f)
+	return DecodeDocument(f, v)
+}
+
+// DecodeDocument decodes one strict document after the caller has checked
+// access to the storage object.
+func DecodeDocument(reader io.Reader, v any) error {
+	d := json.NewDecoder(reader)
 	d.DisallowUnknownFields()
 	if e := d.Decode(v); e != nil {
 		return storageerr.Decode("decode_document", "private_document", e)

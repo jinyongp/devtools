@@ -3,6 +3,7 @@ package platformfs
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,54 @@ import (
 
 	"golang.org/x/sys/windows"
 )
+
+func TestWindowsChildReadChecksPrivateStorage(t *testing.T) {
+	root := testRoot(t)
+	if err := root.MkdirAll("execution"); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.WriteFile(t.Context(), filepath.Join("execution", "record"), []byte("record"), false); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := root.OpenChildDirectory("execution")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	file, err := dir.OpenChildRead("record")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(file)
+	file.Close()
+	if err != nil || string(body) != "record" {
+		t.Fatalf("relative record read = %q, %v", body, err)
+	}
+	if _, err := dir.OpenChildRead("missing"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing record: %v", err)
+	}
+	if _, err := dir.OpenChildRead("..\\record"); !errors.Is(err, ErrUnsafe) {
+		t.Fatalf("parent-relative path: %v", err)
+	}
+	if err := os.Link(filepath.Join(dir.path, "record"), filepath.Join(dir.path, "hardlink")); err != nil {
+		t.Fatal(err)
+	}
+	if file, err := dir.OpenChildRead("record"); !errors.Is(err, ErrUnsafe) {
+		if file != nil {
+			file.Close()
+		}
+		t.Fatalf("hard-linked record accepted: %v", err)
+	}
+	if err := os.Mkdir(filepath.Join(root.path, "unprotected"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if child, err := root.OpenChildDirectory("unprotected"); !errors.Is(err, ErrUnsafe) {
+		if child != nil {
+			child.Close()
+		}
+		t.Fatalf("unprotected child accepted: %v", err)
+	}
+}
 
 func TestWindowsRejectsAmbiguousPaths(t *testing.T) {
 	for _, path := range []string{`C:private`, `\\server\share\private`, `\\?\C:\private`, `C:\private:stream`, `C:\private.`, `C:\private `, `C:\NUL`, `C:\CON.txt`} {

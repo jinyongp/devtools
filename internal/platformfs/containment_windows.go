@@ -91,8 +91,12 @@ func openRelativeMetadataAccess(parent windows.Handle, name string, directory bo
 	}
 	var handle windows.Handle
 	var status windows.IO_STATUS_BLOCK
+	options := uint32(windows.FILE_OPEN_REPARSE_POINT)
+	if access&windows.SYNCHRONIZE != 0 {
+		options |= windows.FILE_SYNCHRONOUS_IO_NONALERT
+	}
 	err = windows.NtCreateFile(&handle, access, &attributes, &status,
-		nil, 0, share, windows.FILE_OPEN, windows.FILE_OPEN_REPARSE_POINT, 0, 0)
+		nil, 0, share, windows.FILE_OPEN, options, 0, 0)
 	if err != nil {
 		var nt windows.NTStatus
 		if errors.As(err, &nt) {

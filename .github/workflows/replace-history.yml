@@ -15,6 +15,8 @@ on:
     paths:
       - .github/workflows/replace-history.yml
       - internal/services/**
+      - internal/platformfs/**
+      - internal/tasks/store.go
       - internal/cli/run.go
       - internal/cli/install_storage.go
       - internal/cli/preparation.go
@@ -25,6 +27,8 @@ on:
     paths:
       - .github/workflows/replace-history.yml
       - internal/services/**
+      - internal/platformfs/**
+      - internal/tasks/store.go
       - internal/cli/run.go
       - internal/cli/install_storage.go
       - internal/cli/preparation.go
@@ -65,16 +69,18 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/prepare-windows-validation.ps1
-      - name: Set fixture tools
+      - name: Set Windows fixture tools
+        if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            printf 'DVT_TEST_BINARY=%s/devtools-replace.exe\nDVT_TEST_PYTHON=python\n' "$TEMP" >> "$GITHUB_ENV"
-          else
-            printf 'DVT_TEST_BINARY=%s/devtools-replace\nDVT_TEST_PYTHON=python3\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
-          fi
+          $binary = Join-Path $env:TEMP 'devtools-replace.exe'
+          @("DVT_TEST_BINARY=$binary", "DVT_TEST_PYTHON=python", "DVT_FIXTURE_TEMP=$env:TEMP") >> $env:GITHUB_ENV
+      - name: Set Unix fixture tools
+        if: runner.os != 'Windows'
+        run: printf 'DVT_TEST_BINARY=%s/devtools-replace\nDVT_TEST_PYTHON=python3\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Verify scope selection and lifecycle recovery
         if: ${{ !inputs.reproduce_baseline }}
-        run: go test ./internal/services -run 'TestSingletonIndex|TestForeground'
+        run: go test ./internal/platformfs ./internal/services -run 'TestWindowsChildRead|TestSingletonIndex|TestForeground'
       - name: Build the candidate CLI
         if: ${{ !inputs.reproduce_baseline }}
         run: go build -o "$DVT_TEST_BINARY" ./cmd/devtools
@@ -89,9 +95,9 @@ jobs:
         run: |
           baseline=3ce68f9e203db76bc16fc3124d58863e59b46e03
           git fetch --no-tags --depth=1 origin "$baseline"
-          mkdir "${RUNNER_TEMP}/baseline"
-          git archive "$baseline" | tar -x -C "${RUNNER_TEMP}/baseline"
-          cd "${RUNNER_TEMP}/baseline"
+          baseline_dir="$(mktemp -d)"
+          git archive "$baseline" | (cd "$baseline_dir" && tar -x)
+          cd "$baseline_dir"
           go build -o "$DVT_TEST_BINARY" ./cmd/devtools
       - name: Observe replacement on v0.53.3
         if: inputs.reproduce_baseline

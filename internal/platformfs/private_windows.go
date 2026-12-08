@@ -179,10 +179,16 @@ func openPrivateFile(path string, flags int) (*os.File, error) {
 	if flags != os.O_RDONLY {
 		return openPrivateFileWithShare(path, flags, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE)
 	}
+	return retryPrivateRead(func() (*os.File, error) {
+		return openPrivateFileWithShare(path, flags, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE)
+	})
+}
+
+func retryPrivateRead(open func() (*os.File, error)) (*os.File, error) {
 	deadline := time.Now().Add(2 * time.Second)
 	delay := 10 * time.Millisecond
 	for {
-		file, err := openPrivateFileWithShare(path, flags, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE)
+		file, err := open()
 		if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
 			return file, err
 		}

@@ -112,6 +112,11 @@ func (s Store) indexExistingExecutions(ctx context.Context, index *singletonInde
 	if err != nil {
 		return storageErrorAt("enumerate_execution_records", err)
 	}
+	inspect, closeInspector, condition := s.openIndexInspector(ctx)
+	if condition != nil {
+		return condition
+	}
+	defer closeInspector()
 	const maxWorkers = 12
 	const minBatch = 256
 	batchSize := max(minBatch, (len(entries)+maxWorkers-1)/maxWorkers)
@@ -120,11 +125,10 @@ func (s Store) indexExistingExecutions(ctx context.Context, index *singletonInde
 	var workers sync.WaitGroup
 	var mu sync.Mutex
 	var holes []string
-	var condition *protocol.Error
 	for batch := range slices.Chunk(entries, batchSize) {
 		workers.Go(func() {
 			var candidates []Record
-			missing, err := s.scanRecordEntries(ctx, batch, true, func(r Record) {
+			missing, err := scanRecordEntries(ctx, batch, inspect, func(r Record) {
 				if singletonCandidate(r) {
 					candidates = append(candidates, r)
 				}

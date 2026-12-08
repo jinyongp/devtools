@@ -11,12 +11,17 @@ import time
 import uuid
 
 
-def private_directory_factory(template):
+def private_history_writers(template):
     if os.name != "nt":
-        return lambda path: path.mkdir(mode=0o700)
+        def write(path, body):
+            path.write_bytes(body)
+            path.chmod(0o600)
+
+        return lambda path: path.mkdir(mode=0o700), write
 
     import ctypes
     from ctypes import wintypes
+    import msvcrt
 
     class SecurityAttributes(ctypes.Structure):
         _fields_ = [("length", wintypes.DWORD), ("descriptor", ctypes.c_void_p),
@@ -33,16 +38,39 @@ def private_directory_factory(template):
     descriptor = ctypes.create_string_buffer(required.value)
     if not get_security(str(template), owner_and_dacl, descriptor, required.value, ctypes.byref(required)):
         raise ctypes.WinError(ctypes.get_last_error())
-    create = ctypes.WinDLL("kernel32", use_last_error=True).CreateDirectoryW
-    create.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(SecurityAttributes)]
-    create.restype = wintypes.BOOL
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create_directory = kernel.CreateDirectoryW
+    create_directory.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(SecurityAttributes)]
+    create_directory.restype = wintypes.BOOL
+    create_file = kernel.CreateFileW
+    create_file.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(SecurityAttributes),
+                            wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    create_file.restype = wintypes.HANDLE
+    close = kernel.CloseHandle
+    close.argtypes = [wintypes.HANDLE]
+    close.restype = wintypes.BOOL
 
-    def mkdir(path, descriptor=descriptor):
-        security = SecurityAttributes(ctypes.sizeof(SecurityAttributes), ctypes.addressof(descriptor), False)
-        if not create(str(path), ctypes.byref(security)):
+    def attributes():
+        return SecurityAttributes(ctypes.sizeof(SecurityAttributes), ctypes.addressof(descriptor), False)
+
+    def mkdir(path):
+        if not create_directory(str(path), ctypes.byref(attributes())):
             raise ctypes.WinError(ctypes.get_last_error())
 
-    return mkdir
+    def write(path, body):
+        generic_write, create_new, normal_file = 0x40000000, 1, 0x80
+        handle = create_file(str(path), generic_write, 0, ctypes.byref(attributes()), create_new, normal_file, None)
+        if handle == ctypes.c_void_p(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            fd = msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_BINARY)
+        except OSError:
+            close(handle)
+            raise
+        with os.fdopen(fd, "wb") as file:
+            file.write(body)
+
+    return mkdir, write
 
 
 def seed_history(data, project, count, predecessor):
@@ -55,7 +83,8 @@ def seed_history(data, project, count, predecessor):
         (project.parent / profile).mkdir()
     records = data / "processes"
     bodies = data / "retained-bodies"
-    private_mkdir = private_directory_factory(records / predecessor)
+    private_mkdir, private_write = private_history_writers(records / predecessor)
+    scope = "windows_job" if os.name == "nt" else "process_group"
     for number in range(1, count + 1):
         execution = str(uuid.UUID(int=number, version=4))
         profile = profiles[number % len(profiles)]
@@ -63,21 +92,16 @@ def seed_history(data, project, count, predecessor):
             "id": execution, "profile": profile, "directory": str(project.parent / profile),
             "command": "web", "mode": "managed", "state": "exited", "exit_code": 0,
             "created_at": ended, "started_at": ended, "ended_at": ended,
-            "cleanup": {"state": "complete", "scope": "process_group"},
+            "cleanup": {"state": "complete", "scope": scope},
         }
         body = json.dumps(record).encode()
         digest = hashlib.sha256(b"process_record\0" + body).hexdigest()
         reference = {"version": 1, "kind": "process_record", "digest": digest, "bytes": len(body)}
-        body_file = bodies / digest
-        body_file.write_bytes(b"DTRBODY1" + gzip.compress(body, compresslevel=1))
-        if os.name != "nt":
-            body_file.chmod(0o600)
+        private_write(bodies / digest, b"DTRBODY1" + gzip.compress(body, compresslevel=1))
         directory = records / execution
         private_mkdir(directory)
-        metadata = directory / "record.json"
-        metadata.write_text(json.dumps({"storage_version": 2, "metadata": record, "body": reference}))
-        if os.name != "nt":
-            metadata.chmod(0o600)
+        metadata = {"storage_version": 2, "metadata": record, "body": reference}
+        private_write(directory / "record.json", json.dumps(metadata).encode())
 
 
 def exercise(binary, root, count, observe_baseline):
@@ -181,5 +205,5 @@ if __name__ == "__main__":
     parser.add_argument("--records", type=int, default=64000)
     parser.add_argument("--observe-baseline", action="store_true")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="dvt-replace-history-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="dvt-replace-history-", dir=os.environ.get("DVT_FIXTURE_TEMP")) as temporary:
         exercise(args.binary.resolve(), Path(temporary).resolve(), args.records, args.observe_baseline)

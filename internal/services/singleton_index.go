@@ -7,7 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
+	"sort"
 
 	"github.com/jinyongp/devtools/internal/progress"
 	"github.com/jinyongp/devtools/internal/protocol"
@@ -119,7 +119,6 @@ func (s Store) singletonMetadata(ctx context.Context, profile, directory, comman
 	}
 	key := singletonIdentity(profile, directory, command)
 	ids := index.Scopes[key]
-	slices.Sort(ids)
 	records := make([]Record, 0, len(ids))
 	remaining := make([]string, 0, len(ids))
 	for _, id := range ids {
@@ -159,6 +158,9 @@ func (s Store) singletonMetadata(ctx context.Context, profile, directory, comman
 		}
 		_ = tasks.WritePrivateContext(ctx, s.singletonIndexPath(), index)
 	}
+	sort.SliceStable(records, func(i, j int) bool {
+		return records[i].CreatedAt.Before(records[j].CreatedAt)
+	})
 	return records, nil
 }
 

@@ -1136,7 +1136,7 @@ func (s Store) start(ctx context.Context, q Request, previous string) (result Re
 	}
 	capture := q.Capture != nil && *q.Capture
 	if q.BeforeStart != nil {
-		list, listErr := s.singletonRecords(ctx, p.Profile, p.Root, q.Command)
+		list, listErr := s.CommandCandidates(ctx, p.Profile, p.Root, q.Command)
 		if listErr != nil {
 			return out, listErr
 		}
@@ -1174,7 +1174,7 @@ func (s Store) start(ctx context.Context, q Request, previous string) (result Re
 		return out, e
 	}
 	if q.BeforeStart == nil {
-		list, listErr := s.singletonRecords(ctx, p.Profile, p.Root, q.Command)
+		list, listErr := s.CommandCandidates(ctx, p.Profile, p.Root, q.Command)
 		if listErr != nil {
 			return out, listErr
 		}

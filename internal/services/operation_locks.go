@@ -61,7 +61,8 @@ func (s Store) operationIdentity(ctx context.Context, q Request) (string, *proto
 	return singletonIdentity(p.Profile, p.Root, q.Command), nil
 }
 
-func (s Store) singletonRecords(ctx context.Context, profile, directory, command string) ([]Record, *protocol.Error) {
+// CommandCandidates observes unfinished and interrupted executions of one command.
+func (s Store) CommandCandidates(ctx context.Context, profile, directory, command string) ([]Record, *protocol.Error) {
 	stored, e := s.singletonMetadata(ctx, profile, directory, command)
 	if e != nil {
 		return nil, e

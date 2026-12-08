@@ -17,6 +17,7 @@ on:
       - internal/services/**
       - internal/cli/run.go
       - internal/cli/install_storage.go
+      - internal/cli/preparation.go
       - internal/execution/**
       - verify/fixtures/replace_history.py
   push:
@@ -26,6 +27,7 @@ on:
       - internal/services/**
       - internal/cli/run.go
       - internal/cli/install_storage.go
+      - internal/cli/preparation.go
       - internal/execution/**
       - verify/fixtures/replace_history.py
 

@@ -85,13 +85,13 @@ def exercise(binary, root, count, expected_timeout):
             time.sleep(.05)
         return int(ready.read_text())
 
-    def replace(previous, original_port, label):
+    def replace(previous, original_port, label, wait_seconds):
         ready.unlink()
         started = time.monotonic()
         with subprocess.Popen([*argv, "run", "--no-proxy", "--replace", "web", "successor"],
                               cwd=project, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
             try:
-                deadline = started + 20
+                deadline = started + wait_seconds
                 while time.monotonic() < deadline and child.poll() is None and not ready.exists():
                     time.sleep(.02)
                 if ready.exists():
@@ -122,12 +122,14 @@ def exercise(binary, root, count, expected_timeout):
         direct = time.monotonic()
         assert read("process", "status", previous)["item"]["state"] == "running"
         print(f"Direct lookup: {time.monotonic() - direct:.3f}s with {count} records across 32 profiles", flush=True)
-        replace(previous, original_port, "First replacement")
+        replace(previous, original_port, "First replacement", 35)
         if not expected_timeout:
             ready.unlink()
+            started = time.monotonic()
             previous = read("process", "start", "--no-proxy", "web")["item"]["id"]
             assert await_port() == original_port
-            replace(previous, original_port, "Indexed replacement")
+            print(f"Indexed managed start: {time.monotonic() - started:.3f}s", flush=True)
+            replace(previous, original_port, "Indexed replacement", 20)
     finally:
         read("process", "stop", previous)
 

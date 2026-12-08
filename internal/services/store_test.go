@@ -98,7 +98,7 @@ func TestFilteredListSkipsUnrelatedSupervisorRPC(t *testing.T) {
 	}
 	sameProfileHit := make(chan struct{}, 1)
 	_ = addRunning("wanted", sameProfileHit)
-	items, err = s.singletonRecords(context.Background(), "wanted", wanted.Directory, wanted.Command)
+	items, err = s.CommandCandidates(context.Background(), "wanted", wanted.Directory, wanted.Command)
 	if err != nil || len(items) != 1 || items[0].ID != wanted.ID {
 		t.Fatal("singleton lookup lost its execution", err)
 	}

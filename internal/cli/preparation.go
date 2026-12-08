@@ -222,12 +222,12 @@ func (a *App) prepareManagedNetwork(ctx context.Context, p project.Context, q *s
 			}
 		}
 		// An existing execution keeps its recorded mode when auto is omitted.
-		records, e := s.List(ctx, p.Profile)
+		records, e := s.CommandCandidates(ctx, p.Profile, p.Root, name)
 		if e != nil {
 			return netops.ExecutionPlan{}, e
 		}
 		for _, record := range records {
-			if record.Directory == p.Root && record.Command == name && record.EndedAt == nil && record.State != "interrupted" {
+			if record.EndedAt == nil && record.State != "interrupted" {
 				if mode != network.PrepareAuto && record.ProxyMode != (mode == network.PrepareOn) {
 					return netops.ExecutionPlan{}, protocol.NewError("process_conflict", "Stop the existing execution before changing its network mode.", 3, nil)
 				}

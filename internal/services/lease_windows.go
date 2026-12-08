@@ -118,8 +118,14 @@ func (s Store) readLaunchMarker(id string) (launchMarker, bool, *protocol.Error)
 	if errors.Is(err, os.ErrNotExist) {
 		return marker, false, nil
 	}
-	if err != nil || json.Unmarshal(body, &marker) != nil || !validLaunchMarker(marker) {
+	if err != nil {
 		return marker, false, storageErrorAt("read_launch_marker", err)
+	}
+	if json.Unmarshal(body, &marker) != nil {
+		return marker, false, corruptStorage("decode_launch_marker")
+	}
+	if !validLaunchMarker(marker) {
+		return marker, false, corruptStorage("validate_launch_marker")
 	}
 	return marker, true, nil
 }
@@ -139,8 +145,12 @@ func (s Store) prepareLaunchUnlocked(ctx context.Context, record Record, snapsho
 		return nil, storageErrorAt("create_lease_root", err)
 	}
 	lease, acquired, err := tryLease(s.leasePath(record.ID), true)
-	if err != nil || !acquired {
+	if err != nil {
 		return nil, storageErrorAt("acquire_launch_lease", err)
+	}
+	if !acquired {
+		// A new execution ID has no other owner for its lease.
+		return nil, invariantStorage("acquire_launch_lease")
 	}
 	keepLease := false
 	defer func() {

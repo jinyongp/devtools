@@ -79,8 +79,11 @@ func (s Store) UpgradeRecord(ctx context.Context, id string) (Record, bool, *pro
 	}
 	// Only the upgrade path can read the old format while its owner is still
 	// present. The storage adapter remains responsible for conversion.
-	if err := tasks.ReadPrivate(s.path(id, "record.json"), &r); err != nil || !validRecord(id, r) {
+	if err := tasks.ReadPrivate(s.path(id, "record.json"), &r); err != nil {
 		return Record{}, false, storageErrorAt("read_previous_execution_record", err)
+	}
+	if !validRecord(id, r) {
+		return Record{}, false, corruptStorage("validate_previous_execution_record")
 	}
 	return r, true, nil
 }

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jinyongp/devtools/internal/platformfs"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/tasks"
 )
@@ -39,10 +40,32 @@ func TestLogicalStorageFailuresNameTheRejectingOperation(t *testing.T) {
 	t.Run("execution directory without record or archive proof", func(t *testing.T) {
 		s := Store{Data: privateTempDir(t)}
 		id := tasks.ID()
-		if err := os.MkdirAll(filepath.Join(s.root(), id), 0o700); err != nil {
+		// Private creation keeps the fixture valid under Windows ACL checks,
+		// so the failure under test is the missing record, not the directory.
+		if err := tasks.PrivateDir(s.root()); err != nil {
+			t.Fatal(err)
+		}
+		if err := platformfs.MkdirPrivate(filepath.Join(s.root(), id)); err != nil {
 			t.Fatal(err)
 		}
 		_, e := s.read(id)
 		assertDetails(t, e, "resolve_missing_execution_record")
+	})
+
+	t.Run("execution directory that is not private", func(t *testing.T) {
+		s := Store{Data: privateTempDir(t)}
+		id := tasks.ID()
+		if err := tasks.PrivateDir(s.root()); err != nil {
+			t.Fatal(err)
+		}
+		// An ordinary directory is public on Unix and carries inherited ACLs on
+		// Windows; either way the platform check must name its reason.
+		if err := os.Mkdir(filepath.Join(s.root(), id), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_, e := s.read(id)
+		if e == nil || e.Code != "io_error" || e.Details["operation"] != "check_security" || e.Details["reason"] == "unknown" || e.Details["reason"] == nil {
+			t.Fatal("unsafe directory lost its security reason", e)
+		}
 	})
 }

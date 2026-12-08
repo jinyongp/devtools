@@ -150,8 +150,11 @@ func (s Store) completionMetadata(ctx context.Context, selection CompletionSelec
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		if err != nil || !validRecord(id, record.Metadata) {
+		if err != nil {
 			return nil, storageErrorAt("read_execution_metadata", err)
+		}
+		if !validRecord(id, record.Metadata) {
+			return nil, corruptStorage("validate_execution_record")
 		}
 		if record.RetiredAt == nil && (!selection.ActiveOnly || record.Metadata.EndedAt == nil) {
 			records = append(records, record.Metadata)

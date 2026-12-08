@@ -68,9 +68,12 @@ func (s Store) readExecutionBinding(requestID string) (executionBinding, bool, *
 	if errors.Is(err, os.ErrNotExist) {
 		return binding, false, nil
 	}
-	if err != nil || !validID(binding.ID) || !idref.UUID.Valid(binding.Prefix) ||
-		idref.UUID.Exact(binding.Prefix) || !idref.Matches(binding.ID, binding.Prefix) || len(binding.Signature) != sha256.Size*2 {
+	if err != nil {
 		return binding, false, storageErrorAt("read_execution_binding", err)
+	}
+	if !validID(binding.ID) || !idref.UUID.Valid(binding.Prefix) ||
+		idref.UUID.Exact(binding.Prefix) || !idref.Matches(binding.ID, binding.Prefix) || len(binding.Signature) != sha256.Size*2 {
+		return binding, false, corruptStorage("validate_execution_binding")
 	}
 	return binding, true, nil
 }

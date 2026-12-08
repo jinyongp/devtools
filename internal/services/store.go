@@ -292,8 +292,11 @@ func readExecutionMarker(read func(any) error) (archiveMarker, bool, *protocol.E
 	if errors.Is(err, os.ErrNotExist) {
 		return marker, false, nil
 	}
-	if err != nil || !validMarker(marker) {
+	if err != nil {
 		return marker, false, storageErrorAt("read_archive_marker", err)
+	}
+	if !validMarker(marker) {
+		return marker, false, corruptStorage("validate_archive_marker")
 	}
 	return marker, true, nil
 }
@@ -313,8 +316,16 @@ func (s Store) inspectLocalRecord(ctx context.Context, id string, metadataOnly b
 		stored.State = executionMissing
 		return stored, nil
 	}
-	if err != nil || !platformfs.DirectoryPrivate(dir, info) {
+	if err != nil {
 		return stored, storageErrorAt("inspect_execution_directory", err)
+	}
+	if !platformfs.DirectoryPrivate(dir, info) {
+		// CheckDirectory supplies the platform's safe reason for the rejection.
+		cause := platformfs.CheckDirectory(dir)
+		if cause == nil {
+			cause = storageerr.Wrap("check_security", "private_directory", "public_or_non_directory", platformfs.ErrUnsafe)
+		}
+		return stored, storageErrorAt("inspect_execution_directory", cause)
 	}
 
 	path := s.path(id, "record.json")

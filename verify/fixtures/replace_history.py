@@ -60,7 +60,6 @@ def exercise(binary, root, count, expected_timeout):
         "    marker.write_text(str(server.getsockname()[1]))\n"
         "    if len(sys.argv) > 1:\n"
         "        print('replacement-ready', flush=True)\n"
-        "    server.settimeout(75)\n"
         "    connection, _ = server.accept()\n"
         "    connection.close()\n"
     )
@@ -85,6 +84,7 @@ def exercise(binary, root, count, expected_timeout):
         while time.monotonic() < deadline and not ready.exists():
             time.sleep(.05)
         original_port = int(ready.read_text())
+        print(f"Seeding {count} completed execution records", flush=True)
         records = seed_history(state / "data", project, count)
         direct = time.monotonic()
         assert read("process", "status", previous)["item"]["state"] == "running"
@@ -107,8 +107,9 @@ def exercise(binary, root, count, expected_timeout):
                     child.communicate(timeout=5)
         print(f"Replacement: {time.monotonic() - started:.3f}s, exit {child.returncode}", flush=True)
         if expected_timeout:
+            assert child.returncode == 3, (stdout, stderr)
             error = json.loads(stderr)["error"]
-            assert child.returncode == 3 and error["code"] == "deadline_exceeded", (stdout, stderr)
+            assert error["code"] == "deadline_exceeded", error
             assert "finding the execution to replace" in error["message"], error
             assert error["details"]["effects"] == "none", error
             assert read("process", "status", previous)["item"]["state"] == "running"

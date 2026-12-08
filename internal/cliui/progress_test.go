@@ -25,7 +25,7 @@ func TestProgressRestoresEnclosingActivityAndClearsBeforeResult(t *testing.T) {
 	p.Close()
 	output := out.String()
 	plain := strings.NewReplacer("\x1b[2m", "", "\x1b[0m", "").Replace(output)
-	if !strings.Contains(plain, "Waiting for storage access\\n\\u001b[2J") || !strings.Contains(plain, "Upgrading storage (3s)") || !strings.HasSuffix(output, clearProgressLine+showCursor) || strings.Contains(output, "\x1b[2J") {
+	if !strings.Contains(plain, "Waiting for storage access\\n\\u001b[2J") || !strings.Contains(plain, "Upgrading storage (3s elapsed)") || !strings.HasSuffix(output, clearProgressLine+showCursor) || strings.Contains(output, "\x1b[2J") {
 		t.Fatalf("unsafe or unrestored progress: %q", output)
 	}
 	if strings.Count(output, hideCursor) != 1 || strings.Count(output, showCursor) != 1 {

@@ -110,6 +110,54 @@ func TestForegroundReplacementDoesNotRetargetAnInterveningSuccessor(t *testing.T
 	}
 }
 
+func TestReplacementIgnoresRetainedBodiesOutsideItsExecution(t *testing.T) {
+	store := Store{Data: privateTempDir(t)}
+	command := execution.Command{Project: project.Context{Profile: "app", Root: privateTempDir(t)}, Name: "web"}
+	_, finish := publishReplacementExecution(t, t.Context(), store, command, true)
+	finish()
+	other := command
+	other.Name = "worker"
+	publishReplacementExecution(t, t.Context(), store, other, false)
+	release, err := maintenance.LockExclusive(t.Context(), filepath.Join(store.Data, ".retained-bodies.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	selection, condition := store.ObserveForegroundReplacement(ctx, command)
+	if condition != nil || selection == nil || selection.previous != "" {
+		t.Fatalf("unrelated or completed executions blocked a cold replacement: %+v %v", selection, condition)
+	}
+	if _, condition := store.recheckForegroundReplacement(ctx, execution.Prepared{Command: command}, selection); condition != nil {
+		t.Fatal(condition)
+	}
+}
+
+func TestReplacementVerificationTimeoutIdentifiesThePinnedExecution(t *testing.T) {
+	store := Store{Data: privateTempDir(t)}
+	command := execution.Command{Project: project.Context{Profile: "app", Root: privateTempDir(t)}, Name: "web"}
+	id, _ := publishReplacementExecution(t, t.Context(), store, command, true)
+	selection, condition := store.ObserveForegroundReplacement(t.Context(), command)
+	if condition != nil || selection == nil || selection.previous != id {
+		t.Fatal(selection, condition)
+	}
+	release, err := maintenance.LockExclusive(t.Context(), filepath.Join(store.Data, ".retained-bodies.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancel()
+	_, condition = store.recheckForegroundReplacement(ctx, execution.Prepared{Command: command}, selection)
+	if condition == nil || condition.Code != "deadline_exceeded" || condition.Details["effects"] != "none" || condition.Details["remedies"] == nil {
+		t.Fatalf("missing timeout diagnosis: %#v", condition)
+	}
+	if condition.Details["facts"].(map[string]any)["previous_id"] != id {
+		t.Fatal(condition.Details)
+	}
+}
+
 func TestForegroundReplacementSelectsLiveExecutionAlongsideLostController(t *testing.T) {
 	store := Store{Data: privateTempDir(t)}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

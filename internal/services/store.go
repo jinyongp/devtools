@@ -280,6 +280,10 @@ func (s Store) readMarker(id string) (archiveMarker, bool, *protocol.Error) {
 }
 
 func (s Store) inspectLocalContext(ctx context.Context, id string) (storedExecution, *protocol.Error) {
+	return s.inspectLocalRecord(ctx, id, false)
+}
+
+func (s Store) inspectLocalRecord(ctx context.Context, id string, metadataOnly bool) (storedExecution, *protocol.Error) {
 	var stored storedExecution
 	if !validID(id) {
 		return stored, failure("invalid_argument")
@@ -294,7 +298,17 @@ func (s Store) inspectLocalContext(ctx context.Context, id string) (storedExecut
 		return stored, storageErrorAt("inspect_execution_directory", err)
 	}
 
-	record, recordErr := s.recordAtContext(ctx, s.path(id, "record.json"))
+	path := s.path(id, "record.json")
+	var record Record
+	var recordErr error
+	if metadataOnly {
+		var disk diskRecord
+		disk, recordErr = readDiskRecord(path)
+		record = disk.Metadata
+		record.DetailRetired = disk.RetiredAt != nil
+	} else {
+		record, recordErr = s.recordAtContext(ctx, path)
+	}
 	if recordErr != nil && !errors.Is(recordErr, os.ErrNotExist) {
 		return stored, storageErrorAt("read_execution_record", recordErr)
 	}
@@ -649,6 +663,10 @@ func (s Store) leaseFree(ctx context.Context, id string) bool {
 }
 
 func (s Store) storedRecords(ctx context.Context) ([]Record, *protocol.Error) {
+	return s.scanRecords(ctx, false)
+}
+
+func (s Store) scanRecords(ctx context.Context, metadataOnly bool) ([]Record, *protocol.Error) {
 	items := []Record{}
 	entries, err := os.ReadDir(s.root())
 	if errors.Is(err, os.ErrNotExist) {
@@ -666,7 +684,7 @@ func (s Store) storedRecords(ctx context.Context) ([]Record, *protocol.Error) {
 		if err := protocol.ContextError(ctx.Err()); err != nil {
 			return nil, err
 		}
-		stored, inspectErr := s.inspectLocalContext(ctx, id)
+		stored, inspectErr := s.inspectLocalRecord(ctx, id, metadataOnly)
 		if inspectErr != nil {
 			return nil, inspectErr
 		}

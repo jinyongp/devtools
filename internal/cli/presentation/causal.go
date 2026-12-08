@@ -23,7 +23,7 @@ func causalErrorView(e map[string]any) (cliui.Document, bool) {
 		return cliui.NewDocument(append([]cliui.Block{errorLine(text(e["message"]))}, formattingReviewBlocks(report)...)...), true
 	}
 	lastReadiness, _ := facts["last_readiness"].(map[string]any)
-	if len(causes) == 0 && facts["owner"] == nil && facts["related_items"] == nil && lastReadiness == nil && report == nil && details["reason"] != "output_exists" {
+	if len(causes) == 0 && facts["owner"] == nil && facts["related_items"] == nil && facts["previous_id"] == nil && lastReadiness == nil && report == nil && details["reason"] != "output_exists" {
 		return cliui.Document{}, false
 	}
 	target, _ := details["target"].(map[string]any)

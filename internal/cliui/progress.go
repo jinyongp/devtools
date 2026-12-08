@@ -137,9 +137,6 @@ func (p *Progress) render(now time.Time) {
 	if p.options.Animate {
 		prefix = progressFrames[p.frame%len(progressFrames)] + "  "
 		p.frame++
-		if suffix != "" {
-			suffix = " (" + elapsed.String() + ")"
-		}
 	}
 	width := p.options.Width
 	if width <= 0 {

@@ -231,7 +231,7 @@ with (progress_root / 'data/.maintenance/lock').open('r+b') as lock:
             assert re.findall(r'\r\x1b\[2K([\u2800-\u28ff])', ansi.sub('', error))[:1] == ['⠁'], error
             assert error.count(hide_cursor) == error.count(show_cursor) == 1, error
             assert error.index(hide_cursor) < error.index('Waiting for storage access') < error.index(show_cursor) < error.index('Error:'), error
-            assert '(1s)' in error, error
+            assert '(1s elapsed)' in error, error
         elif not tty or extra.get('TERM') == 'dumb':
             assert '\x1b' not in error and '\r' not in error, error
         else:

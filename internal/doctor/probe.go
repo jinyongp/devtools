@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jinyongp/devtools/internal/process"
+	"github.com/jinyongp/devtools/internal/progress"
 	"github.com/jinyongp/devtools/internal/project"
 	"github.com/jinyongp/devtools/internal/protocol"
 )
@@ -54,6 +55,7 @@ func probe(ctx context.Context, path, name string, tool project.Tool, dir string
 	}
 	bounded, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
+	defer progress.Begin(ctx, "Checking the version of "+name)()
 	output := &limitedOutput{}
 	code, e := process.Execute(bounded, append([]string{path}, tool.VersionArgs...), dir, environment, nil,
 		probeStream{output, &output.stdout}, probeStream{output, &output.stderr})

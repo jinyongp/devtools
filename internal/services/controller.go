@@ -304,6 +304,9 @@ func (s Store) RunForeground(ctx context.Context, prepared execution.Prepared, r
 	}
 	startupCtx, cancelStartup := context.WithDeadline(ctx, deadline)
 	defer cancelStartup()
+	if replacement != nil && startupCtx.Err() != nil {
+		return 0, foregroundVerificationFailure(startupCtx, command, replacement.previous, nil, "preparing the replacement")
+	}
 	var releaseLaunch func()
 	if len(prepared.Assignments) > 0 {
 		var err *protocol.Error
@@ -320,7 +323,7 @@ func (s Store) RunForeground(ctx context.Context, prepared execution.Prepared, r
 		previous, err = s.recheckForegroundReplacement(startupCtx, prepared, replacement)
 		finish()
 		if err != nil {
-			return 0, foregroundWaitFailure(startupCtx, err, "verifying the execution to replace")
+			return 0, err
 		}
 	}
 	r := Record{ID: command.ExecutionID, Mode: "foreground", Profile: command.Project.Profile, Directory: command.Project.Root, Command: command.Name, Env: command.Env, Inject: &command.Inject, Selection: command.Selection, IsolatedRoot: s.IsolatedRoot, CreatedAt: time.Now().UTC(), State: "starting"}

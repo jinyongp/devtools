@@ -4,12 +4,15 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/jinyongp/devtools/internal/execution"
 	"github.com/jinyongp/devtools/internal/ports"
 	"github.com/jinyongp/devtools/internal/progress"
 	"github.com/jinyongp/devtools/internal/protocol"
 )
+
+const foregroundVerificationTimeout = 3 * time.Second
 
 // ForegroundReplacement freezes the target before prompts or input preparation.
 // A non-nil selection with no predecessor permits a cold start only.
@@ -20,13 +23,15 @@ type ForegroundReplacement struct {
 
 func (s Store) ObserveForegroundReplacement(ctx context.Context, command execution.Command) (*ForegroundReplacement, *protocol.Error) {
 	defer progress.Begin(ctx, "Finding the execution to replace")()
+	ctx, cancel := context.WithTimeout(ctx, foregroundVerificationTimeout)
+	defer cancel()
 	previous, failure := s.foregroundPredecessor(ctx, command, "", nil)
 	if failure != nil {
 		if failure.Code == "process_cleanup_unknown" {
 			// The initial observation precedes network and port preparation.
 			failure.Details["effects"] = "none"
 		}
-		return nil, foregroundWaitFailure(ctx, failure, "finding the execution to replace")
+		return nil, foregroundVerificationFailure(ctx, command, "", failure, "finding the execution to replace")
 	}
 	return &ForegroundReplacement{previous: previous.ID, recovery: previous.recovery}, nil
 }
@@ -189,9 +194,11 @@ func foregroundWaitFailure(ctx context.Context, failure *protocol.Error, activit
 
 func (s Store) recheckForegroundReplacement(ctx context.Context, prepared execution.Prepared, selection *ForegroundReplacement) (Record, *protocol.Error) {
 	command := prepared.Command
+	ctx, cancel := context.WithTimeout(ctx, foregroundVerificationTimeout)
+	defer cancel()
 	previous, err := s.foregroundPredecessor(ctx, command, selection.previous, selection.recovery)
 	if err != nil {
-		return Record{}, err
+		return Record{}, foregroundVerificationFailure(ctx, command, selection.previous, err, "verifying the execution to replace")
 	}
 	if previous.ID != selection.previous {
 		return Record{}, foregroundSelectionError(command, "process_conflict", "The matching execution changed while preparing the replacement. Inspect the current execution before trying again.")
@@ -202,6 +209,22 @@ func (s Store) recheckForegroundReplacement(ctx context.Context, prepared execut
 		}
 	}
 	return previous, nil
+}
+
+func foregroundVerificationFailure(ctx context.Context, command execution.Command, previous string, failure *protocol.Error, activity string) *protocol.Error {
+	condition := protocol.ContextError(ctx.Err())
+	if condition == nil || failure != nil && failure.Code != condition.Code {
+		return failure
+	}
+	condition = foregroundWaitFailure(ctx, nil, activity)
+	message := fmt.Sprintf("Cannot replace %q. %s This replacement did not request a stop.", command.Name, condition.Message)
+	diagnostic := foregroundSelectionError(command, condition.Code, message)
+	condition.Message, condition.Details = diagnostic.Message, diagnostic.Details
+	condition.Details["effects"] = "none"
+	if previous != "" {
+		condition.Details["facts"] = map[string]any{"previous_id": previous}
+	}
+	return condition
 }
 
 func (s Store) stopForegroundPredecessor(ctx context.Context, previous Record, portStore ports.Store, assignments []ports.Assignment) (bool, *protocol.Error) {

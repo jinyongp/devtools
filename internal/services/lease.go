@@ -48,7 +48,7 @@ func validLaunchMarker(marker launchMarker) bool {
 
 func (s Store) leaseAvailable(ctx context.Context, id string, allowMissing bool) (bool, *protocol.Error) {
 	if !validID(id) {
-		return false, storageError()
+		return false, invariantStorage("validate_execution_id")
 	}
 	if ctx.Err() != nil {
 		return false, protocol.ContextError(ctx.Err())
@@ -73,7 +73,7 @@ func (s Store) leaseAvailable(ctx context.Context, id string, allowMissing bool)
 
 func (s Store) claimLease(ctx context.Context, id string, allowCreate bool) (*lockedLease, bool, *protocol.Error) {
 	if !validID(id) {
-		return nil, false, storageError()
+		return nil, false, invariantStorage("validate_execution_id")
 	}
 	if ctx.Err() != nil {
 		return nil, false, protocol.ContextError(ctx.Err())

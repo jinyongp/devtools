@@ -32,6 +32,7 @@ import (
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/redact"
 	"github.com/jinyongp/devtools/internal/retention"
+	"github.com/jinyongp/devtools/internal/storageerr"
 	"github.com/jinyongp/devtools/internal/tasks"
 	"github.com/jinyongp/devtools/internal/values"
 	"github.com/jinyongp/devtools/internal/vault"
@@ -239,6 +240,18 @@ func storageErrorAt(operation string, cause error) *protocol.Error {
 	}
 	return condition
 }
+
+// Failures without an OS error still name the operation that rejected them:
+// a stored document that fails validation, or a state devtools produced
+// itself that fails its own consistency check.
+func corruptStorage(operation string) *protocol.Error {
+	return storageErrorAt(operation, storageerr.ErrCorrupt)
+}
+
+func invariantStorage(operation string) *protocol.Error {
+	return storageErrorAt(operation, storageerr.ErrInvariant)
+}
+
 func validID(s string) bool {
 	return protocol.ValidUUID(s)
 }
@@ -331,7 +344,7 @@ func classifyStoredExecution(id string, record Record, recordErr error, readMark
 	}
 	if recordErr == nil {
 		if !validRecord(id, record) || hasMarker && !markerMatchesRecord(marker, record) {
-			return stored, storageError()
+			return stored, corruptStorage("validate_execution_record")
 		}
 		stored.State = executionActive
 		stored.Record = record
@@ -379,9 +392,9 @@ func (s Store) readContext(ctx context.Context, id string) (Record, *protocol.Er
 		if _, ok := proofs[id]; ok {
 			return Record{}, failure("process_not_found")
 		}
-		return Record{}, storageError()
+		return Record{}, corruptStorage("resolve_missing_execution_record")
 	default:
-		return Record{}, storageError()
+		return Record{}, invariantStorage("classify_execution")
 	}
 }
 
@@ -404,7 +417,7 @@ func (s Store) ArchivedOwner(ctx context.Context, id string) (ArchivedOwner, *pr
 		if proof, ok := proofs[id]; ok {
 			return legacyOwner(proof), nil
 		}
-		return ArchivedOwner{}, storageError()
+		return ArchivedOwner{}, corruptStorage("resolve_missing_execution_record")
 	case executionMissing:
 		return ArchivedOwner{}, failure("process_not_found")
 	default:
@@ -438,11 +451,11 @@ func (s Store) LogOwner(ctx context.Context, id string) (ArchivedOwner, *protoco
 		if proof, ok := proofs[id]; ok {
 			return legacyOwner(proof), nil
 		}
-		return ArchivedOwner{}, storageError()
+		return ArchivedOwner{}, corruptStorage("resolve_missing_execution_record")
 	case executionMissing:
 		return ArchivedOwner{}, failure("process_not_found")
 	default:
-		return ArchivedOwner{}, storageError()
+		return ArchivedOwner{}, invariantStorage("classify_execution")
 	}
 }
 
@@ -483,7 +496,7 @@ func (s Store) ArchivedExecutions(ctx context.Context, profile string) ([]Archiv
 		case executionHole:
 			holes = append(holes, id)
 		default:
-			return nil, storageError()
+			return nil, invariantStorage("classify_execution")
 		}
 	}
 	if len(holes) > 0 {
@@ -494,7 +507,7 @@ func (s Store) ArchivedExecutions(ctx context.Context, profile string) ([]Archiv
 		for _, id := range holes {
 			proof, ok := proofs[id]
 			if !ok {
-				return nil, storageError()
+				return nil, corruptStorage("resolve_missing_execution_record")
 			}
 			owner := legacyOwner(proof)
 			if profile == "" || owner.Profile == profile {
@@ -727,7 +740,7 @@ func scanRecordEntries(ctx context.Context, entries []os.DirEntry, inspect recor
 		case executionHole:
 			holes = append(holes, id)
 		default:
-			return nil, storageError()
+			return nil, invariantStorage("classify_execution")
 		}
 	}
 	return holes, nil
@@ -741,7 +754,7 @@ func (s Store) verifyArchiveHoles(ctx context.Context, holes []string) *protocol
 		}
 		for _, id := range holes {
 			if _, ok := proofs[id]; !ok {
-				return storageError()
+				return corruptStorage("resolve_missing_execution_record")
 			}
 		}
 	}

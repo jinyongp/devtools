@@ -473,7 +473,7 @@ task·저장소 잠금의 기한 초과는 `deadline_exceeded`/3으로 통일하
 | `domain` | 실패가 발생한 기능 영역: `tasks`, `values`, `services` 등 |
 | `operation` | 최초 확인된 실패 작업: `create_directory`, `open_file`, `validate_wal_checksum` 등 |
 | `resource` | 경로 대신 대상 역할: `data_root`, `task_store`, `query_cache` 등 |
-| `reason` | 원인 분류: `access_denied`, `invalid_storage`, `unexpected_acl`, `disk_full` 등. 분류 근거가 없으면 `unknown` |
+| `reason` | 원인 분류: `access_denied`, `invalid_storage`, `unexpected_acl`, `disk_full` 등. devtools가 만든 상태가 자체 일관성 검사를 통과하지 못하면 저장소 손상과 구분해 `internal_invariant`. 분류 근거가 없으면 `unknown` |
 | `os_error`, `os_error_domain` | 원본 OS 오류가 있는 경우에만 숫자와 `win32`/`errno`를 제공 |
 
 예를 들어 유지보수 잠금을 준비하다 data 폴더 생성이 거부되면 다음처럼 반환합니다.

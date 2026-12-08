@@ -11,6 +11,10 @@ import (
 
 var ErrCorrupt = errors.New("stored document failed validation")
 
+// ErrInvariant marks state that devtools produced or selected itself and that
+// failed its own consistency check. It is not evidence of damaged stored data.
+var ErrInvariant = errors.New("storage state failed an internal consistency check")
+
 // Error describes the first failed storage operation. Cause remains available
 // to errors.Is/As; callers must serialize Details, never Cause.Error().
 type Error struct {
@@ -68,6 +72,8 @@ func Details(cause error, domain, operation, resource string) map[string]any {
 		switch {
 		case errors.Is(osCause, ErrCorrupt):
 			reason = "invalid_storage"
+		case errors.Is(osCause, ErrInvariant):
+			reason = "internal_invariant"
 		case errors.Is(osCause, fs.ErrPermission):
 			reason = "access_denied"
 		case errors.Is(osCause, fs.ErrNotExist):

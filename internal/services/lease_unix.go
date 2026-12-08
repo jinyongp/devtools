@@ -34,19 +34,22 @@ func (s Store) readLaunchMarker(id string) (launchMarker, bool, *protocol.Error)
 	if errors.Is(err, os.ErrNotExist) {
 		return marker, false, nil
 	}
-	if err != nil || !validLaunchMarker(marker) {
-		return marker, false, storageError()
+	if err != nil {
+		return marker, false, storageErrorAt("read_launch_marker", err)
+	}
+	if !validLaunchMarker(marker) {
+		return marker, false, corruptStorage("validate_launch_marker")
 	}
 	return marker, true, nil
 }
 
 func (s Store) prepareLaunchUnlocked(ctx context.Context, record Record, snapshots ...*network.ExecutionSnapshot) (*lockedLease, *protocol.Error) {
 	if err := tasks.PrivateDir(s.root()); err != nil {
-		return nil, storageError()
+		return nil, storageErrorAt("create_process_root", err)
 	}
 	staging, err := os.MkdirTemp(s.root(), launchStagingName(record.ID))
 	if err != nil {
-		return nil, storageError()
+		return nil, storageErrorAt("create_launch_staging", err)
 	}
 	published := false
 	defer func() {
@@ -57,8 +60,13 @@ func (s Store) prepareLaunchUnlocked(ctx context.Context, record Record, snapsho
 	}()
 
 	lease, acquired, err := tryLease(filepath.Join(staging, "lease.lock"), true)
-	if err != nil || !acquired {
-		return nil, storageError()
+	if err != nil {
+		return nil, storageErrorAt("lock_launch_lease", err)
+	}
+	if !acquired {
+		// The staging directory was just created privately, so no other
+		// process can hold its lease.
+		return nil, invariantStorage("lock_launch_lease")
 	}
 	keepLease := false
 	defer func() {
@@ -82,34 +90,34 @@ func (s Store) prepareLaunchUnlocked(ctx context.Context, record Record, snapsho
 			return nil, failure("network_snapshot_required")
 		}
 		if err := writePrivate(filepath.Join(staging, "network.json"), snapshots[0]); err != nil {
-			return nil, storageError()
+			return nil, storageErrorAt("write_network_snapshot", err)
 		}
 	}
 	if err := writePrivate(filepath.Join(staging, "launch.json"), launchMarker{Version: 1, LeaseHandoff: "inherited-fd"}); err != nil {
-		return nil, storageError()
+		return nil, storageErrorAt("write_launch_marker", err)
 	}
 	if err := syncDirectory(staging); err != nil {
-		return nil, storageError()
+		return nil, storageErrorAt("sync_launch_staging", err)
 	}
 
 	target := filepath.Join(s.root(), record.ID)
 	if _, err := os.Lstat(target); err == nil {
 		return nil, failure("request_conflict")
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, storageError()
+		return nil, storageErrorAt("inspect_execution_directory", err)
 	}
 	if condition := protocol.ContextError(ctx.Err()); condition != nil {
 		return nil, condition
 	}
 	if err := os.Rename(staging, target); err != nil {
-		return nil, storageError()
+		return nil, storageErrorAt("publish_execution_directory", err)
 	}
 	published = true
 	if err := syncDirectory(s.root()); err != nil {
-		return nil, storageError()
+		return nil, storageErrorAt("sync_process_root", err)
 	}
 	if err := validateLeaseIdentity(lease.file, s.path(record.ID, "lease.lock")); err != nil {
-		return nil, storageError()
+		return nil, storageErrorAt("validate_lease_identity", err)
 	}
 	keepLease = true
 	return lease, nil

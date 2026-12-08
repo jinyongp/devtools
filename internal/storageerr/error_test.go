@@ -31,6 +31,11 @@ func TestLogicalFailureDoesNotInventOSCode(t *testing.T) {
 	if details["reason"] != "invalid_storage" || details["os_error"] != nil {
 		t.Fatal(details)
 	}
+	// A self-produced inconsistency must not be reported as damaged storage.
+	details = Details(ErrInvariant, "services", "validate_attempt_update", "process_store")
+	if details["reason"] != "internal_invariant" || details["operation"] != "validate_attempt_update" || details["os_error"] != nil {
+		t.Fatal(details)
+	}
 	if Wrap("read", "task_store", "", nil) != nil {
 		t.Fatal("nil became a failure")
 	}

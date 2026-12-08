@@ -195,7 +195,7 @@ func (s Store) navigationRecordsContext(ctx context.Context) ([]Record, *protoco
 			return nil, storageError(err)
 		}
 		if !validRecord(entry.Name(), d.Metadata) {
-			return nil, storageError()
+			return nil, corruptStorage("validate_execution_record")
 		}
 		r := d.Metadata
 		r.DetailRetired = d.RetiredAt != nil

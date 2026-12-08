@@ -46,7 +46,7 @@ func (s Store) prepareAttempt(ctx context.Context, q Request) (Attempt, *protoco
 	err := tasks.ReadPrivate(s.attemptPath(q.RequestID), &a)
 	if err == nil {
 		if !validAttempt(a) {
-			return a, storageError()
+			return a, corruptStorage("validate_attempt")
 		}
 		return a, nil
 	}
@@ -115,7 +115,7 @@ func (s Store) saveAttempt(a Attempt, out Result, condition *protocol.Error) *pr
 		}
 	}
 	if !validAttempt(a) {
-		return storageError()
+		return invariantStorage("validate_attempt_update")
 	}
 	if err := writePrivate(s.attemptPath(a.ID), a); err != nil {
 		return storageErrorAt("write_attempt", err)
@@ -166,7 +166,7 @@ func (s Store) navigationAttempts() ([]Attempt, *protocol.Error) {
 			return nil, storageErrorAt("read_attempt", err)
 		}
 		if !validAttempt(a) || a.ID != id {
-			return nil, storageError()
+			return nil, corruptStorage("validate_attempt")
 		}
 		items = append(items, a)
 	}

@@ -108,7 +108,9 @@ def seed_history(data, project, count, predecessor, completion_snapshot=False):
         completion = records / ".completion"
         if not completion.exists():
             private_mkdir(completion)
-        private_write(completion / "ended.json", json.dumps({"version": 1, "ended": executions}).encode())
+        staged = completion / f".fixture-{uuid.uuid4()}.json"
+        private_write(staged, json.dumps({"version": 1, "ended": executions}).encode())
+        staged.replace(completion / "ended.json")
 
 
 def exercise(binary, root, count, observe_baseline, completion_snapshot=False):

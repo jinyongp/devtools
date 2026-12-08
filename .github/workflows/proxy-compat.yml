@@ -50,14 +50,14 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.23.5'
       - name: Install frozen test dependencies
         run: |
           corepack pnpm install --frozen-lockfile --ignore-scripts
           corepack pnpm --dir verify/fixtures/proxy-compat install --frozen-lockfile --ignore-scripts
-          docker build -t devtools-proxy-browser:1.65.1 verify/proxy-browser
+          docker build -t devtools-proxy-browser:1.65.2 verify/proxy-browser
       - name: Package and extract this exact candidate
         env:
           VERSION: 0.0.0-proxy-compat
@@ -114,7 +114,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.23.5'
       - name: Prepare local NTFS checkout and temporary storage
@@ -169,7 +169,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.23.5'
       - name: Prepare the explicit live test
@@ -181,7 +181,7 @@ jobs:
         run: |
           corepack pnpm install --frozen-lockfile --ignore-scripts
           corepack pnpm --dir verify/fixtures/proxy-compat install --frozen-lockfile --ignore-scripts
-          docker build -t devtools-proxy-browser:1.65.1 verify/proxy-browser
+          docker build -t devtools-proxy-browser:1.65.2 verify/proxy-browser
           gh release download 2026.11.2 --repo cloudflare/cloudflared --pattern cloudflared-linux-amd64 --dir bin/providers
           chmod +x bin/providers/cloudflared-linux-amd64
           ln -s cloudflared-linux-amd64 bin/providers/cloudflared
@@ -237,7 +237,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.23.5'
       - name: Prepare the candidate and peer image
@@ -248,7 +248,7 @@ jobs:
         run: |
           corepack pnpm install --frozen-lockfile --ignore-scripts
           corepack pnpm --dir verify/fixtures/proxy-compat install --frozen-lockfile --ignore-scripts
-          docker build -t devtools-proxy-browser:1.65.1 verify/proxy-browser
+          docker build -t devtools-proxy-browser:1.65.2 verify/proxy-browser
           docker pull tailscale/tailscale:v1.104.7@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4
           python3 -B scripts/package.py
           mkdir -p bin/candidate
@@ -309,7 +309,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.23.5'
       - name: Prepare local NTFS checkout and temporary storage

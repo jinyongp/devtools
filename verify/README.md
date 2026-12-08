@@ -80,7 +80,7 @@ WSL2에서 실행한 뒤 기존 Windows browser DNS·trust 경계를 검증한�
 현재 commit의 native 실행 결과가 있어야 해당 플랫폼의 통과로 인정한다.
 
 Host 정책은 `check:proxy-compat`로 실제 개발 서버·브라우저를 연결해 검사한다.
-Node 22.23.5, pnpm 12.25.1, root의 Playwright 1.65.1과 fixture lockfile이 필요하다.
+Node 22.23.5, pnpm 12.26.0, root의 Playwright 1.65.2와 fixture lockfile이 필요하다.
 직접 의존성 버전은 [fixture manifest](fixtures/proxy-compat/package.json)에 고정되어 있다.
 pnpm 12의 fixture 설치 정책은 [pnpm-workspace.yaml](fixtures/proxy-compat/pnpm-workspace.yaml)에 있다.
 esbuild는 잠긴 플랫폼 바이너리를 사용하며 설치 스크립트를 실행하지 않는다.
@@ -93,7 +93,7 @@ hosts 파일은 변경하지 않는다. HTTPS 검증을 끄는 옵션은 사용�
 ```sh
 corepack pnpm install --frozen-lockfile --ignore-scripts
 corepack pnpm --dir verify/fixtures/proxy-compat install --frozen-lockfile --ignore-scripts
-docker build -t devtools-proxy-browser:1.65.1 verify/proxy-browser
+docker build -t devtools-proxy-browser:1.65.2 verify/proxy-browser
 devtools run check:proxy-compat --binary /absolute/candidate/devtools --baseline /absolute/baseline/devtools --client-mode docker --artifacts /tmp/proxy-evidence
 ```
 

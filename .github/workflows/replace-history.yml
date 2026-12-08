@@ -3,17 +3,38 @@ name: macOS replacement history
 on:
   workflow_dispatch:
     inputs:
+      reproduce_baseline:
+        description: Reproduce the timeout using the released v0.53.3 code
+        type: boolean
+        default: false
       records:
         description: Completed execution records to seed
         type: number
-        default: 144000
+        default: 64000
+  pull_request:
+    paths:
+      - .github/workflows/replace-history.yml
+      - internal/services/**
+      - internal/cli/run.go
+      - internal/cli/install_storage.go
+      - internal/execution/**
+      - verify/fixtures/replace_history.py
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/replace-history.yml
+      - internal/services/**
+      - internal/cli/run.go
+      - internal/cli/install_storage.go
+      - internal/execution/**
+      - verify/fixtures/replace_history.py
 
 permissions:
   contents: read
 
 jobs:
-  reproduce:
-    name: Reproduce lookup timeout on macOS ARM64
+  replacement:
+    name: Replace an existing service on macOS ARM64
     runs-on: macos-15
     timeout-minutes: 12
     steps:
@@ -21,9 +42,30 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Build the v0.53.3 replacement path
+      - name: Verify native architecture
+        run: test "$(go env GOHOSTARCH)" = arm64
+      - name: Verify scope selection and lifecycle recovery
+        if: ${{ !inputs.reproduce_baseline }}
+        run: go test ./internal/services -run 'TestSingletonIndex|TestForeground'
+      - name: Build the candidate CLI
+        if: ${{ !inputs.reproduce_baseline }}
         run: go build -o "${RUNNER_TEMP}/devtools" ./cmd/devtools
-      - name: Reproduce with completed executions from 32 profiles
+      - name: Verify large histories on the candidate
+        if: ${{ !inputs.reproduce_baseline }}
+        env:
+          RECORDS: ${{ inputs.records || 64000 }}
+        run: python3 -B verify/fixtures/replace_history.py "${RUNNER_TEMP}/devtools" --records "$RECORDS"
+      - name: Build the released v0.53.3 CLI
+        if: inputs.reproduce_baseline
+        run: |
+          baseline=3ce68f9e203db76bc16fc3124d58863e59b46e03
+          git fetch --no-tags --depth=1 origin "$baseline"
+          mkdir "${RUNNER_TEMP}/baseline"
+          git archive "$baseline" | tar -x -C "${RUNNER_TEMP}/baseline"
+          cd "${RUNNER_TEMP}/baseline"
+          go build -o "${RUNNER_TEMP}/devtools" ./cmd/devtools
+      - name: Reproduce the timeout on v0.53.3
+        if: inputs.reproduce_baseline
         env:
           RECORDS: ${{ inputs.records }}
         run: python3 -B verify/fixtures/replace_history.py "${RUNNER_TEMP}/devtools" --records "$RECORDS" --expect-timeout

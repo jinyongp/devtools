@@ -106,7 +106,9 @@ func (a *App) upgradeInstallation(ctx context.Context, streams IO) installstorag
 		}
 	}
 	if result.Ready {
-		_ = (services.Store{Data: directories.Data}).PrepareCompletionIndex(ctx)
+		store := services.Store{Data: directories.Data}
+		_ = store.PrepareSingletonIndex(ctx)
+		_ = store.PrepareCompletionIndex(ctx)
 	}
 	for _, failure := range []*protocol.Error{networkFailure, processFailure} {
 		if failure != nil {

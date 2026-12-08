@@ -182,6 +182,18 @@ func (s Store) recordBytes(ctx context.Context, id string) ([]byte, error) {
 }
 
 func (s Store) RestoreRecord(ctx context.Context, r Record) error {
+	if singletonCandidate(r) {
+		release, condition := s.LockPublication(ctx)
+		if condition != nil {
+			return condition
+		}
+		defer release()
+		// Restoring an interrupted record may reuse an archive directory.
+		// Its execution ID can reappear as a candidate without changing membership.
+		if err := removePrivateImage(ctx, s.singletonIndexPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
 	return writePrivateContext(ctx, s.path(r.ID, "record.json"), r)
 }
 

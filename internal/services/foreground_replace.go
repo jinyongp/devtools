@@ -23,21 +23,35 @@ type ForegroundReplacement struct {
 
 func (s Store) ObserveForegroundReplacement(ctx context.Context, command execution.Command) (*ForegroundReplacement, *protocol.Error) {
 	defer progress.Begin(ctx, "Finding the execution to replace")()
-	ctx, cancel := context.WithTimeout(ctx, foregroundVerificationTimeout)
-	defer cancel()
-	previous, failure := s.foregroundPredecessor(ctx, command, "", nil)
+	previous, failure := s.foregroundPredecessor(ctx, command, "", nil, "finding the execution to replace")
 	if failure != nil {
 		if failure.Code == "process_cleanup_unknown" {
 			// The initial observation precedes network and port preparation.
 			failure.Details["effects"] = "none"
 		}
-		return nil, foregroundVerificationFailure(ctx, command, "", failure, "finding the execution to replace")
+		return nil, failure
 	}
 	return &ForegroundReplacement{previous: previous.ID, recovery: previous.recovery}, nil
 }
 
-func (s Store) foregroundPredecessor(ctx context.Context, command execution.Command, pinned string, recovery []recoveryTarget) (Record, *protocol.Error) {
-	records, err := s.singletonRecords(ctx, command.Project.Profile, command.Project.Root, command.Name)
+func (s Store) foregroundPredecessor(ctx context.Context, command execution.Command, pinned string, recovery []recoveryTarget, activity string) (Record, *protocol.Error) {
+	// Existing installations may need to build the lookup from local metadata
+	// once. The short verification deadline covers contacting the candidates.
+	metadata, err := s.singletonMetadata(ctx, command.Project.Profile, command.Project.Root, command.Name)
+	if err != nil {
+		return Record{}, foregroundVerificationFailure(ctx, command, pinned, err, activity)
+	}
+	ctx, cancel := context.WithTimeout(ctx, foregroundVerificationTimeout)
+	defer cancel()
+	previous, err := s.verifyForegroundPredecessor(ctx, command, pinned, recovery, metadata)
+	if err != nil {
+		return Record{}, foregroundVerificationFailure(ctx, command, pinned, err, activity)
+	}
+	return previous, nil
+}
+
+func (s Store) verifyForegroundPredecessor(ctx context.Context, command execution.Command, pinned string, recovery []recoveryTarget, metadata []Record) (Record, *protocol.Error) {
+	records, err := s.verifySingletonRecords(ctx, command.Project.Profile, command.Project.Root, command.Name, metadata)
 	if err != nil {
 		return Record{}, err
 	}
@@ -196,9 +210,9 @@ func (s Store) recheckForegroundReplacement(ctx context.Context, prepared execut
 	command := prepared.Command
 	ctx, cancel := context.WithTimeout(ctx, foregroundVerificationTimeout)
 	defer cancel()
-	previous, err := s.foregroundPredecessor(ctx, command, selection.previous, selection.recovery)
+	previous, err := s.foregroundPredecessor(ctx, command, selection.previous, selection.recovery, "verifying the execution to replace")
 	if err != nil {
-		return Record{}, foregroundVerificationFailure(ctx, command, selection.previous, err, "verifying the execution to replace")
+		return Record{}, err
 	}
 	if previous.ID != selection.previous {
 		return Record{}, foregroundSelectionError(command, "process_conflict", "The matching execution changed while preparing the replacement. Inspect the current execution before trying again.")

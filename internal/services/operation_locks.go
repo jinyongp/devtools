@@ -62,17 +62,16 @@ func (s Store) operationIdentity(ctx context.Context, q Request) (string, *proto
 }
 
 func (s Store) singletonRecords(ctx context.Context, profile, directory, command string) ([]Record, *protocol.Error) {
-	// Select by lifecycle metadata before opening retained bodies. Completed
-	// history and other commands cannot be a live replacement candidate.
-	stored, e := s.scanRecords(ctx, true)
+	stored, e := s.singletonMetadata(ctx, profile, directory, command)
 	if e != nil {
 		return nil, e
 	}
+	return s.verifySingletonRecords(ctx, profile, directory, command, stored)
+}
+
+func (s Store) verifySingletonRecords(ctx context.Context, profile, directory, command string, stored []Record) ([]Record, *protocol.Error) {
 	items := []Record{}
 	for _, r := range stored {
-		if r.Profile != profile || r.Directory != directory || r.Command != command || (r.EndedAt != nil && r.State != "interrupted") {
-			continue
-		}
 		live, e := s.Status(ctx, r.ID)
 		if e != nil && e.Code == "process_not_found" && r.EndedAt != nil {
 			// A previously terminal history row may have been archived.
@@ -110,7 +109,11 @@ func (s Store) prepareLaunchContext(ctx context.Context, r Record, snapshots ...
 	if failure := profilekey.CheckStorageAddress(ctx, s.Data, r.Profile); failure != nil {
 		return nil, failure
 	}
-	return s.prepareLaunchUnlocked(ctx, r, snapshots...)
+	lease, e := s.prepareLaunchUnlocked(ctx, r, snapshots...)
+	if e == nil {
+		s.indexPublishedExecution(ctx, r)
+	}
+	return lease, e
 }
 
 func (s Store) prepareLaunch(r Record, snapshots ...*network.ExecutionSnapshot) (*lockedLease, *protocol.Error) {

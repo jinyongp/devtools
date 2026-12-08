@@ -41,7 +41,6 @@ def seed_history(data, project, count):
         metadata = directory / "record.json"
         metadata.write_text(json.dumps({"storage_version": 2, "metadata": record, "body": reference}))
         metadata.chmod(0o600)
-    return records
 
 
 def exercise(binary, root, count, expected_timeout):
@@ -57,7 +56,9 @@ def exercise(binary, root, count, expected_timeout):
         "    server.bind(('127.0.0.1', int(os.environ['PORT'])))\n"
         "    server.listen()\n"
         "    marker = pathlib.Path('ready')\n"
-        "    marker.write_text(str(server.getsockname()[1]))\n"
+        "    temporary = marker.with_suffix('.new')\n"
+        "    temporary.write_text(str(server.getsockname()[1]))\n"
+        "    temporary.replace(marker)\n"
         "    if len(sys.argv) > 1:\n"
         "        print('replacement-ready', flush=True)\n"
         "    connection, _ = server.accept()\n"
@@ -78,17 +79,13 @@ def exercise(binary, root, count, expected_timeout):
         assert result.returncode == 0, (args, result.stdout, result.stderr)
         return json.loads(result.stdout)["data"]
 
-    previous = read("process", "start", "--no-proxy", "web")["item"]["id"]
-    try:
+    def await_port():
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline and not ready.exists():
             time.sleep(.05)
-        original_port = int(ready.read_text())
-        print(f"Seeding {count} completed execution records", flush=True)
-        records = seed_history(state / "data", project, count)
-        direct = time.monotonic()
-        assert read("process", "status", previous)["item"]["state"] == "running"
-        print(f"Direct lookup: {time.monotonic() - direct:.3f}s with {count} records across 32 profiles", flush=True)
+        return int(ready.read_text())
+
+    def replace(previous, original_port, label):
         ready.unlink()
         started = time.monotonic()
         with subprocess.Popen([*argv, "run", "--no-proxy", "--replace", "web", "successor"],
@@ -105,7 +102,7 @@ def exercise(binary, root, count, expected_timeout):
                 if child.poll() is None:
                     child.terminate()
                     child.communicate(timeout=5)
-        print(f"Replacement: {time.monotonic() - started:.3f}s, exit {child.returncode}", flush=True)
+        print(f"{label}: {time.monotonic() - started:.3f}s, exit {child.returncode}", flush=True)
         if expected_timeout:
             assert child.returncode == 3, (stdout, stderr)
             error = json.loads(stderr)["error"]
@@ -116,7 +113,21 @@ def exercise(binary, root, count, expected_timeout):
         else:
             assert (child.returncode, stdout, stderr) == (0, "replacement-ready\n", ""), (stdout, stderr)
             assert read("process", "status", previous)["item"]["cleanup"]["state"] == "complete"
-        assert records.is_dir()
+
+    previous = read("process", "start", "--no-proxy", "web")["item"]["id"]
+    try:
+        original_port = await_port()
+        print(f"Seeding {count} completed execution records", flush=True)
+        seed_history(state / "data", project, count)
+        direct = time.monotonic()
+        assert read("process", "status", previous)["item"]["state"] == "running"
+        print(f"Direct lookup: {time.monotonic() - direct:.3f}s with {count} records across 32 profiles", flush=True)
+        replace(previous, original_port, "First replacement")
+        if not expected_timeout:
+            ready.unlink()
+            previous = read("process", "start", "--no-proxy", "web")["item"]["id"]
+            assert await_port() == original_port
+            replace(previous, original_port, "Indexed replacement")
     finally:
         read("process", "stop", previous)
 

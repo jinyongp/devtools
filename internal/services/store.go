@@ -663,17 +663,23 @@ func (s Store) leaseFree(ctx context.Context, id string) bool {
 }
 
 func (s Store) storedRecords(ctx context.Context) ([]Record, *protocol.Error) {
-	return s.scanRecords(ctx, false)
+	items := []Record{}
+	if err := s.scanRecords(ctx, false, func(r Record) {
+		items = append(items, r)
+	}); err != nil {
+		return nil, err
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].CreatedAt.Before(items[j].CreatedAt) })
+	return items, nil
 }
 
-func (s Store) scanRecords(ctx context.Context, metadataOnly bool) ([]Record, *protocol.Error) {
-	items := []Record{}
+func (s Store) scanRecords(ctx context.Context, metadataOnly bool, visit func(Record)) *protocol.Error {
 	entries, err := os.ReadDir(s.root())
 	if errors.Is(err, os.ErrNotExist) {
-		return items, nil
+		return nil
 	}
 	if err != nil {
-		return nil, storageErrorAt("enumerate_execution_records", err)
+		return storageErrorAt("enumerate_execution_records", err)
 	}
 	holes := []string{}
 	for _, entry := range entries {
@@ -682,36 +688,35 @@ func (s Store) scanRecords(ctx context.Context, metadataOnly bool) ([]Record, *p
 			continue
 		}
 		if err := protocol.ContextError(ctx.Err()); err != nil {
-			return nil, err
+			return err
 		}
 		stored, inspectErr := s.inspectLocalRecord(ctx, id, metadataOnly)
 		if inspectErr != nil {
-			return nil, inspectErr
+			return inspectErr
 		}
 		switch stored.State {
 		case executionActive:
-			items = append(items, stored.Record)
+			visit(stored.Record)
 		case executionMissing, executionArchived:
 			continue
 		case executionHole:
 			holes = append(holes, id)
 		default:
-			return nil, storageError()
+			return storageError()
 		}
 	}
 	if len(holes) > 0 {
 		proofs, proofErr := s.legacyProofs(ctx, holes)
 		if proofErr != nil {
-			return nil, proofErr
+			return proofErr
 		}
 		for _, id := range holes {
 			if _, ok := proofs[id]; !ok {
-				return nil, storageError()
+				return storageError()
 			}
 		}
 	}
-	sort.Slice(items, func(i, j int) bool { return items[i].CreatedAt.Before(items[j].CreatedAt) })
-	return items, nil
+	return nil
 }
 
 func (s Store) List(ctx context.Context, profile string) ([]Record, *protocol.Error) {

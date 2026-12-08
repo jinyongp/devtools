@@ -1,10 +1,10 @@
-name: macOS replacement history
+name: Replacement history
 
 on:
   workflow_dispatch:
     inputs:
       reproduce_baseline:
-        description: Reproduce the timeout using the released v0.53.3 code
+        description: Compare with the released v0.53.3 code
         type: boolean
         default: false
       records:
@@ -36,27 +36,54 @@ permissions:
 
 jobs:
   replacement:
-    name: Replace an existing service on macOS ARM64
-    runs-on: macos-15
-    timeout-minutes: 12
+    name: Replace an existing service on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, arch: amd64}
+          - {runner: ubuntu-24.04-arm, arch: arm64}
+          - {runner: macos-15, arch: arm64}
+          - {runner: macos-15-intel, arch: amd64}
+          - {runner: windows-2025, arch: amd64}
+          - {runner: windows-11-arm, arch: arm64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: Verify native architecture
-        run: test "$(go env GOHOSTARCH)" = arm64
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: test "$(go env GOHOSTARCH | tr -d '\r')" = "$EXPECTED_ARCH"
+      - name: Prepare local NTFS temporary storage
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/prepare-windows-validation.ps1
+      - name: Set fixture tools
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            printf 'DVT_TEST_BINARY=%s/devtools-replace.exe\nDVT_TEST_PYTHON=python\n' "$TEMP" >> "$GITHUB_ENV"
+          else
+            printf 'DVT_TEST_BINARY=%s/devtools-replace\nDVT_TEST_PYTHON=python3\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          fi
       - name: Verify scope selection and lifecycle recovery
         if: ${{ !inputs.reproduce_baseline }}
         run: go test ./internal/services -run 'TestSingletonIndex|TestForeground'
       - name: Build the candidate CLI
         if: ${{ !inputs.reproduce_baseline }}
-        run: go build -o "${RUNNER_TEMP}/devtools" ./cmd/devtools
+        run: go build -o "$DVT_TEST_BINARY" ./cmd/devtools
       - name: Verify large histories on the candidate
         if: ${{ !inputs.reproduce_baseline }}
         env:
           RECORDS: ${{ inputs.records || 64000 }}
-        run: python3 -B verify/fixtures/replace_history.py "${RUNNER_TEMP}/devtools" --records "$RECORDS"
+        run: |
+          "$DVT_TEST_PYTHON" -B verify/fixtures/replace_history.py "$DVT_TEST_BINARY" --records "$RECORDS"
       - name: Build the released v0.53.3 CLI
         if: inputs.reproduce_baseline
         run: |
@@ -65,9 +92,10 @@ jobs:
           mkdir "${RUNNER_TEMP}/baseline"
           git archive "$baseline" | tar -x -C "${RUNNER_TEMP}/baseline"
           cd "${RUNNER_TEMP}/baseline"
-          go build -o "${RUNNER_TEMP}/devtools" ./cmd/devtools
-      - name: Reproduce the timeout on v0.53.3
+          go build -o "$DVT_TEST_BINARY" ./cmd/devtools
+      - name: Observe replacement on v0.53.3
         if: inputs.reproduce_baseline
         env:
           RECORDS: ${{ inputs.records }}
-        run: python3 -B verify/fixtures/replace_history.py "${RUNNER_TEMP}/devtools" --records "$RECORDS" --expect-timeout
+        run: |
+          "$DVT_TEST_PYTHON" -B verify/fixtures/replace_history.py "$DVT_TEST_BINARY" --records "$RECORDS" --observe-baseline

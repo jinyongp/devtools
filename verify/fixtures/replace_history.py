@@ -11,7 +11,41 @@ import time
 import uuid
 
 
-def seed_history(data, project, count):
+def private_directory_factory(template):
+    if os.name != "nt":
+        return lambda path: path.mkdir(mode=0o700)
+
+    import ctypes
+    from ctypes import wintypes
+
+    class SecurityAttributes(ctypes.Structure):
+        _fields_ = [("length", wintypes.DWORD), ("descriptor", ctypes.c_void_p),
+                    ("inherit_handle", wintypes.BOOL)]
+
+    # Copy the ACL from the real execution created by the installed CLI.
+    get_security = ctypes.WinDLL("advapi32", use_last_error=True).GetFileSecurityW
+    get_security.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p,
+                             wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    get_security.restype = wintypes.BOOL
+    owner_and_dacl = 0x1 | 0x4
+    required = wintypes.DWORD()
+    get_security(str(template), owner_and_dacl, None, 0, ctypes.byref(required))
+    descriptor = ctypes.create_string_buffer(required.value)
+    if not get_security(str(template), owner_and_dacl, descriptor, required.value, ctypes.byref(required)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    create = ctypes.WinDLL("kernel32", use_last_error=True).CreateDirectoryW
+    create.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(SecurityAttributes)]
+    create.restype = wintypes.BOOL
+
+    def mkdir(path, descriptor=descriptor):
+        security = SecurityAttributes(ctypes.sizeof(SecurityAttributes), ctypes.addressof(descriptor), False)
+        if not create(str(path), ctypes.byref(security)):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    return mkdir
+
+
+def seed_history(data, project, count, predecessor):
     # Generate the same versioned metadata and content-addressed bodies that a
     # completed run writes. Starting thousands of child processes would test
     # fixture setup time rather than execution discovery.
@@ -21,6 +55,7 @@ def seed_history(data, project, count):
         (project.parent / profile).mkdir()
     records = data / "processes"
     bodies = data / "retained-bodies"
+    private_mkdir = private_directory_factory(records / predecessor)
     for number in range(1, count + 1):
         execution = str(uuid.UUID(int=number, version=4))
         profile = profiles[number % len(profiles)]
@@ -35,15 +70,17 @@ def seed_history(data, project, count):
         reference = {"version": 1, "kind": "process_record", "digest": digest, "bytes": len(body)}
         body_file = bodies / digest
         body_file.write_bytes(b"DTRBODY1" + gzip.compress(body, compresslevel=1))
-        body_file.chmod(0o600)
+        if os.name != "nt":
+            body_file.chmod(0o600)
         directory = records / execution
-        directory.mkdir(mode=0o700)
+        private_mkdir(directory)
         metadata = directory / "record.json"
         metadata.write_text(json.dumps({"storage_version": 2, "metadata": record, "body": reference}))
-        metadata.chmod(0o600)
+        if os.name != "nt":
+            metadata.chmod(0o600)
 
 
-def exercise(binary, root, count, expected_timeout):
+def exercise(binary, root, count, observe_baseline):
     project = root / "project"
     project.mkdir()
     state = root / "state"
@@ -103,11 +140,12 @@ def exercise(binary, root, count, expected_timeout):
                     child.terminate()
                     child.communicate(timeout=5)
         print(f"{label}: {time.monotonic() - started:.3f}s, exit {child.returncode}", flush=True)
-        if expected_timeout:
+        if observe_baseline and child.returncode != 0:
             assert child.returncode == 3, (stdout, stderr)
             error = json.loads(stderr)["error"]
             assert error["code"] == "deadline_exceeded", error
-            assert "finding the execution to replace" in error["message"], error
+            assert any(f"{stage} the execution to replace" in error["message"]
+                       for stage in ("finding", "verifying")), error
             assert error["details"]["effects"] == "none", error
             assert read("process", "status", previous)["item"]["state"] == "running"
         else:
@@ -118,12 +156,12 @@ def exercise(binary, root, count, expected_timeout):
     try:
         original_port = await_port()
         print(f"Seeding {count} completed execution records", flush=True)
-        seed_history(state / "data", project, count)
+        seed_history(state / "data", project, count, previous)
         direct = time.monotonic()
         assert read("process", "status", previous)["item"]["state"] == "running"
         print(f"Direct lookup: {time.monotonic() - direct:.3f}s with {count} records across 32 profiles", flush=True)
         replace(previous, original_port, "First replacement", 35)
-        if not expected_timeout:
+        if not observe_baseline:
             ready.unlink()
             started = time.monotonic()
             previous = read("process", "start", "--no-proxy", "web")["item"]["id"]
@@ -141,7 +179,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("binary", type=Path)
     parser.add_argument("--records", type=int, default=64000)
-    parser.add_argument("--expect-timeout", action="store_true")
+    parser.add_argument("--observe-baseline", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="dvt-replace-history-") as temporary:
-        exercise(args.binary.resolve(), Path(temporary).resolve(), args.records, args.expect_timeout)
+        exercise(args.binary.resolve(), Path(temporary).resolve(), args.records, args.observe_baseline)

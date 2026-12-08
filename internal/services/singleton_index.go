@@ -7,7 +7,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"sync"
 
 	"github.com/jinyongp/devtools/internal/progress"
 	"github.com/jinyongp/devtools/internal/protocol"
@@ -91,11 +93,7 @@ func (s Store) singletonIndexHeld(ctx context.Context) (singletonIndex, *protoco
 	}
 	defer progress.Begin(ctx, "Indexing existing execution records")()
 	index = singletonIndex{Version: 1, Membership: membership, Scopes: map[string][]string{}}
-	if err := s.scanRecords(ctx, true, func(r Record) {
-		if singletonCandidate(r) {
-			index.add(r)
-		}
-	}); err != nil {
+	if err := s.indexExistingExecutions(ctx, &index); err != nil {
 		return singletonIndex{}, err
 	}
 	if err := tasks.WritePrivateContext(ctx, s.singletonIndexPath(), index); err != nil {
@@ -105,6 +103,49 @@ func (s Store) singletonIndexHeld(ctx context.Context) (singletonIndex, *protoco
 		return singletonIndex{}, storageErrorAt("publish_execution_index", err)
 	}
 	return index, nil
+}
+
+// Legacy records are independent. Keep file I/O bounded and publish only a
+// complete result after all records and archive proofs have been checked.
+func (s Store) indexExistingExecutions(ctx context.Context, index *singletonIndex) *protocol.Error {
+	entries, err := os.ReadDir(s.root())
+	if err != nil {
+		return storageErrorAt("enumerate_execution_records", err)
+	}
+	const maxWorkers = 12
+	const minBatch = 256
+	batchSize := max(minBatch, (len(entries)+maxWorkers-1)/maxWorkers)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var workers sync.WaitGroup
+	var mu sync.Mutex
+	var holes []string
+	var condition *protocol.Error
+	for batch := range slices.Chunk(entries, batchSize) {
+		workers.Go(func() {
+			var candidates []Record
+			missing, err := s.scanRecordEntries(ctx, batch, true, func(r Record) {
+				if singletonCandidate(r) {
+					candidates = append(candidates, r)
+				}
+			})
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil && condition == nil {
+				condition = err
+				cancel()
+			}
+			holes = append(holes, missing...)
+			for _, r := range candidates {
+				index.add(r)
+			}
+		})
+	}
+	workers.Wait()
+	if condition != nil {
+		return condition
+	}
+	return s.verifyArchiveHoles(ctx, holes)
 }
 
 func (s Store) singletonMetadata(ctx context.Context, profile, directory, command string) ([]Record, *protocol.Error) {
@@ -158,8 +199,12 @@ func (s Store) singletonMetadata(ctx context.Context, profile, directory, comman
 		}
 		_ = tasks.WritePrivateContext(ctx, s.singletonIndexPath(), index)
 	}
-	sort.SliceStable(records, func(i, j int) bool {
-		return records[i].CreatedAt.Before(records[j].CreatedAt)
+	sort.Slice(records, func(i, j int) bool {
+		a, b := records[i], records[j]
+		if a.CreatedAt.Equal(b.CreatedAt) {
+			return a.ID < b.ID
+		}
+		return a.CreatedAt.Before(b.CreatedAt)
 	})
 	return records, nil
 }

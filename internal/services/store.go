@@ -681,6 +681,14 @@ func (s Store) scanRecords(ctx context.Context, metadataOnly bool, visit func(Re
 	if err != nil {
 		return storageErrorAt("enumerate_execution_records", err)
 	}
+	holes, condition := s.scanRecordEntries(ctx, entries, metadataOnly, visit)
+	if condition != nil {
+		return condition
+	}
+	return s.verifyArchiveHoles(ctx, holes)
+}
+
+func (s Store) scanRecordEntries(ctx context.Context, entries []os.DirEntry, metadataOnly bool, visit func(Record)) ([]string, *protocol.Error) {
 	holes := []string{}
 	for _, entry := range entries {
 		id := entry.Name()
@@ -688,11 +696,11 @@ func (s Store) scanRecords(ctx context.Context, metadataOnly bool, visit func(Re
 			continue
 		}
 		if err := protocol.ContextError(ctx.Err()); err != nil {
-			return err
+			return nil, err
 		}
 		stored, inspectErr := s.inspectLocalRecord(ctx, id, metadataOnly)
 		if inspectErr != nil {
-			return inspectErr
+			return nil, inspectErr
 		}
 		switch stored.State {
 		case executionActive:
@@ -702,9 +710,13 @@ func (s Store) scanRecords(ctx context.Context, metadataOnly bool, visit func(Re
 		case executionHole:
 			holes = append(holes, id)
 		default:
-			return storageError()
+			return nil, storageError()
 		}
 	}
+	return holes, nil
+}
+
+func (s Store) verifyArchiveHoles(ctx context.Context, holes []string) *protocol.Error {
 	if len(holes) > 0 {
 		proofs, proofErr := s.legacyProofs(ctx, holes)
 		if proofErr != nil {

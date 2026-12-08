@@ -90,7 +90,13 @@ func (s Store) saveAttempt(a Attempt, out Result, condition *protocol.Error) *pr
 	if a.ID == "" {
 		return nil
 	}
+	// Wall time can step backwards between creation and this update (NTP or
+	// host clock sync). Keep the record's own timeline ordered instead of
+	// rejecting a valid update as damaged storage.
 	a.UpdatedAt = time.Now().UTC()
+	if a.UpdatedAt.Before(a.CreatedAt) {
+		a.UpdatedAt = a.CreatedAt
+	}
 	if out.Item.ID != "" {
 		a.ExecutionID = out.Item.ID
 		a.Instance = out.Item.Instance

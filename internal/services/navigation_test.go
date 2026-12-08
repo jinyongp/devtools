@@ -84,3 +84,31 @@ func TestFailedRestartPreparationPersistsBesideExistingExecution(t *testing.T) {
 		t.Fatal(current)
 	}
 }
+
+func TestRestartOutcomeSurvivesWallClockSteppingBackwards(t *testing.T) {
+	root, dir := privateTempDir(t), privateTempDir(t)
+	s := Store{Data: root}
+	id := tasks.ID()
+	r := Record{ID: id, Profile: "app-a", Directory: dir, Command: "web", State: "running", CreatedAt: time.Now().UTC().Add(-time.Hour)}
+	if e := writePrivate(s.path(id, "record.json"), r); e != nil {
+		t.Fatal(e)
+	}
+	request := tasks.ID()
+	// The attempt was recorded before a host clock correction, so its stored
+	// creation time is later than the wall clock when the request is retried.
+	created := time.Now().UTC().Add(time.Minute)
+	earlier := Attempt{Version: 1, ID: request, Action: "restart", Profile: "app-a", Directory: dir, Command: "web", State: "starting", Previous: id, CreatedAt: created, UpdatedAt: created}
+	if e := writePrivate(s.attemptPath(request), earlier); e != nil {
+		t.Fatal(e)
+	}
+	_, condition := s.Apply(context.Background(), Request{Action: "restart", ID: id, RequestID: request, RestartPreflight: func(context.Context, Record, RestartPhase) *protocol.Error {
+		return protocol.NewError("requirements_failed", "Fixture preflight failure.", 3, nil)
+	}})
+	if condition == nil || condition.Code != "requirements_failed" {
+		t.Fatal("clock correction replaced the operation outcome", condition)
+	}
+	attempts, e := s.StoredAttempts()
+	if e != nil || len(attempts) != 1 || attempts[0].State != "failed" || attempts[0].Reason != "requirements_failed" || !attempts[0].CreatedAt.Equal(created) || attempts[0].UpdatedAt.Before(attempts[0].CreatedAt) {
+		t.Fatal(attempts, e)
+	}
+}

@@ -110,7 +110,7 @@ CLI address 응답만 받아 socket을 만들고 내부 listener·wire helper �
 아래 disposable native peer 작업에서 별도로 실행하며 비특권 로컬 검사로 대체하지 않는다.
 
 main의 Unix validation은 기존 전체 race 작업에 더해 Ubuntu 24.04 x64·ARM64,
-macOS 15 ARM64·Intel에서 설치 시나리오와 전달·실행기 race 검사를 실행한다.
+macOS 26 ARM64·macOS 15 Intel에서 설치 시나리오와 전달·실행기 race 검사를 실행한다.
 disposable 호스트의 sudo 검사는 실제 다른 UID를 사용하며 skip을 통과로 인정하지 않는다.
 Windows x64·ARM64의 native product 작업도 같은 설치 시나리오를 사용한다.
 실제 다른 SID의 새 runner 채널 접근 거절은 vault preflight에서 필수로 확인한다.
@@ -118,7 +118,7 @@ runner 이미지별 아키텍처는 [GitHub 공식 표](https://docs.github.com/
 기준으로 선택하고, 작업 안에서도 `GOHOSTARCH`를 확인한다. Windows ARM64의 일반 검사는
 x64 race 결과나 교차 컴파일로 대체하지 않는다. 각 커밋의 전체 Actions가 통과해야 통합 검증이 완료된다.
 
-Release 검증은 macOS 15, Ubuntu 24.04, Windows Server 2025 x64(테스트 호스트),
+Release 검증은 macOS 26 ARM64·macOS 15 Intel, Ubuntu 24.04, Windows Server 2025 x64(테스트 호스트),
 Windows 11 ARM64와 `go.mod`에 고정된 Go 버전을 사용한다. 지원 범위와 실제 PC 미검증 한계는
 [Windows 안내](windows.md)를 따른다. 실행별 결과는 해당 커밋의 Actions run과
 artifact에서 확인한다.
@@ -459,15 +459,15 @@ Pull Request와 관련 파일의 main push에서는 `.github/workflows/homebrew.
 검증과 게시를 같은 시도에서 실행한다.
 
 러너 라벨을 바꾸려면 게시된 immutable 안정 릴리스의 태그로 `main`에서 Homebrew를 새로 실행한다.
-아래 예시는 macOS ARM64에 `macos-15`를 지정한다. `vX.Y.Z`는 복구할 실제 태그로 바꾼다.
+아래 예시는 macOS ARM64에 `macos-26`을 지정한다. `vX.Y.Z`는 복구할 실제 태그로 바꾼다.
 
 ```sh
 gh workflow run homebrew.yml --ref main -f release_tag=vX.Y.Z \
-  -f runner_overrides='{"macos-arm64":"macos-15"}'
+  -f runner_overrides='{"macos-arm64":"macos-26"}'
 ```
 
 이 실행은 태그 커밋으로 Formula를 생성하고 네 native 검증을 거쳐 Homebrew 게시만 수행한다.
-`runner_overrides`에서 생략한 플랫폼은 기본 라벨을 사용한다. `macos-latest`와 `macos-15`의
+`runner_overrides`에서 생략한 플랫폼은 기본 라벨을 사용한다. `macos-latest`와 `macos-26`의
 배정은 GitHub의 호스팅 러너 가용 용량에 달려 있다. 태그를 생략하면 Formula 검사만 실행한다.
 
 Dependabot은 GitHub Actions 의존성을 매주 그룹으로 갱신하므로 Releaseway full-SHA pin도

@@ -56,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04]
+        os: [macos-26, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -114,7 +114,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04]
+        os: [macos-26, ubuntu-24.04]
         lane: [static, cli, values, vault, rest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -158,7 +158,7 @@ jobs:
         shell: bash
         env:
           # The macOS CLI package takes about nine minutes on a warm runner.
-          GOFLAGS: ${{ matrix.os == 'macos-15' && matrix.lane == 'cli' && '-timeout=14m' || '' }}
+          GOFLAGS: ${{ matrix.os == 'macos-26' && matrix.lane == 'cli' && '-timeout=14m' || '' }}
         run: |
           mkdir -p bin/ci-evidence
           date -u '+%Y-%m-%dT%H:%M:%SZ' > bin/ci-evidence/started-at.txt
@@ -192,7 +192,7 @@ jobs:
             arch: amd64
           - os: ubuntu-24.04-arm
             arch: arm64
-          - os: macos-15
+          - os: macos-26
             arch: arm64
           - os: macos-15-intel
             arch: amd64
@@ -244,7 +244,7 @@ jobs:
           (cd "$fixture/source" && go build -buildvcs=false -ldflags "-X main.version=0.44.0 -X main.commit=$baseline" -o "$fixture/legacy" ./cmd/devtools)
           candidate=$(git rev-parse HEAD)
           go build -ldflags "-X main.commit=$candidate" -o "$fixture/candidate" ./cmd/devtools
-          if [[ "${{ matrix.os }}" == macos-15 ]]; then
+          if [[ "${{ matrix.os }}" == macos-26 ]]; then
             previous=46dfba1417e00b793fc2a5d2c3c4864d8ba1b28f
             mixed=b8b31ecece30c60a689120673e22ebcadeb18d0c
             git fetch --no-tags --depth=1 origin "$previous" "$mixed"

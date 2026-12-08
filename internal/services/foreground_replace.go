@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -37,24 +38,42 @@ func (s Store) ObserveForegroundReplacement(ctx context.Context, command executi
 func (s Store) foregroundPredecessor(ctx context.Context, command execution.Command, pinned string, recovery []recoveryTarget, activity string) (Record, *protocol.Error) {
 	// Existing installations may need to build the lookup from local metadata
 	// once. The short verification deadline covers contacting the candidates.
-	metadata, err := s.singletonMetadata(ctx, command.Project.Profile, command.Project.Root, command.Name)
+	metadata, deferred, err := s.scopedSingletonMetadata(ctx, command.Project.Profile, command.Project.Root, command.Name, true)
 	if err != nil {
 		return Record{}, foregroundVerificationFailure(ctx, command, pinned, err, activity)
 	}
-	ctx, cancel := context.WithTimeout(ctx, foregroundVerificationTimeout)
-	defer cancel()
-	previous, err := s.verifyForegroundPredecessor(ctx, command, pinned, recovery, metadata)
+	verify, cancel := context.WithTimeout(ctx, foregroundVerificationTimeout)
+	records, err := s.verifySingletonRecords(verify, command.Project.Profile, command.Project.Root, command.Name, metadata)
 	if err != nil {
-		return Record{}, foregroundVerificationFailure(ctx, command, pinned, err, activity)
+		defer cancel()
+		return Record{}, foregroundVerificationFailure(verify, command, pinned, err, activity)
+	}
+	if deferred && pinned == "" && !slices.ContainsFunc(records, func(r Record) bool {
+		return r.EndedAt == nil && r.State != "interrupted"
+	}) {
+		// The legacy completion snapshot does not distinguish interrupted
+		// executions. Load them when recovery can affect target selection.
+		cancel()
+		metadata, err = s.singletonMetadata(ctx, command.Project.Profile, command.Project.Root, command.Name)
+		if err != nil {
+			return Record{}, foregroundVerificationFailure(ctx, command, pinned, err, activity)
+		}
+		verify, cancel = context.WithTimeout(ctx, foregroundVerificationTimeout)
+		records, err = s.verifySingletonRecords(verify, command.Project.Profile, command.Project.Root, command.Name, metadata)
+		if err != nil {
+			defer cancel()
+			return Record{}, foregroundVerificationFailure(verify, command, pinned, err, activity)
+		}
+	}
+	defer cancel()
+	previous, err := s.selectForegroundPredecessor(verify, command, pinned, recovery, records)
+	if err != nil {
+		return Record{}, foregroundVerificationFailure(verify, command, pinned, err, activity)
 	}
 	return previous, nil
 }
 
-func (s Store) verifyForegroundPredecessor(ctx context.Context, command execution.Command, pinned string, recovery []recoveryTarget, metadata []Record) (Record, *protocol.Error) {
-	records, err := s.verifySingletonRecords(ctx, command.Project.Profile, command.Project.Root, command.Name, metadata)
-	if err != nil {
-		return Record{}, err
-	}
+func (s Store) selectForegroundPredecessor(ctx context.Context, command execution.Command, pinned string, recovery []recoveryTarget, records []Record) (Record, *protocol.Error) {
 	if ctx.Err() != nil {
 		return Record{}, protocol.ContextError(ctx.Err())
 	}

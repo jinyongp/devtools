@@ -29,9 +29,10 @@ func (m *executionMembership) add(id string) {
 }
 
 type singletonIndex struct {
-	Version    int                 `json:"version"`
-	Membership executionMembership `json:"membership"`
-	Scopes     map[string][]string `json:"scopes"`
+	Version         int                 `json:"version"`
+	Membership      executionMembership `json:"membership"`
+	Scopes          map[string][]string `json:"scopes"`
+	DeferredHistory bool                `json:"deferred_history,omitempty"`
 }
 
 func (s Store) singletonIndexPath() string {
@@ -82,18 +83,18 @@ func (index *singletonIndex) add(r Record) {
 }
 
 // The caller owns the publication lock shared with previous launchers.
-func (s Store) singletonIndexHeld(ctx context.Context) (singletonIndex, *protocol.Error) {
+func (s Store) singletonIndexHeld(ctx context.Context, mayDeferHistory bool) (singletonIndex, *protocol.Error) {
 	index, valid := s.readSingletonIndex()
 	membership, err := s.executionMembership(ctx)
 	if err != nil {
 		return singletonIndex{}, err
 	}
-	if valid && index.Membership == membership {
+	if valid && index.Membership == membership && (mayDeferHistory || !index.DeferredHistory) {
 		return index, nil
 	}
 	defer progress.Begin(ctx, "Indexing existing execution records")()
 	index = singletonIndex{Version: 1, Membership: membership, Scopes: map[string][]string{}}
-	if err := s.indexExistingExecutions(ctx, &index); err != nil {
+	if err := s.indexExistingExecutions(ctx, &index, mayDeferHistory); err != nil {
 		return singletonIndex{}, err
 	}
 	if err := tasks.WritePrivateContext(ctx, s.singletonIndexPath(), index); err != nil {
@@ -107,10 +108,18 @@ func (s Store) singletonIndexHeld(ctx context.Context) (singletonIndex, *protoco
 
 // Legacy records are independent. Keep file I/O bounded and publish only a
 // complete result after all records and archive proofs have been checked.
-func (s Store) indexExistingExecutions(ctx context.Context, index *singletonIndex) *protocol.Error {
+func (s Store) indexExistingExecutions(ctx context.Context, index *singletonIndex, mayDeferHistory bool) *protocol.Error {
 	entries, err := os.ReadDir(s.root())
 	if err != nil {
 		return storageErrorAt("enumerate_execution_records", err)
+	}
+	if mayDeferHistory {
+		ended := s.completionEndedIDs()
+		entries = slices.DeleteFunc(entries, func(entry os.DirEntry) bool {
+			_, knownEnded := ended[entry.Name()]
+			index.DeferredHistory = index.DeferredHistory || knownEnded
+			return knownEnded
+		})
 	}
 	inspect, closeInspector, condition := s.openIndexInspector(ctx)
 	if condition != nil {
@@ -153,14 +162,19 @@ func (s Store) indexExistingExecutions(ctx context.Context, index *singletonInde
 }
 
 func (s Store) singletonMetadata(ctx context.Context, profile, directory, command string) ([]Record, *protocol.Error) {
+	records, _, err := s.scopedSingletonMetadata(ctx, profile, directory, command, false)
+	return records, err
+}
+
+func (s Store) scopedSingletonMetadata(ctx context.Context, profile, directory, command string, mayDeferHistory bool) ([]Record, bool, *protocol.Error) {
 	release, err := s.LockPublication(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer release()
-	index, err := s.singletonIndexHeld(ctx)
+	index, err := s.singletonIndexHeld(ctx, mayDeferHistory)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	key := singletonIdentity(profile, directory, command)
 	ids := index.Scopes[key]
@@ -168,31 +182,31 @@ func (s Store) singletonMetadata(ctx context.Context, profile, directory, comman
 	remaining := make([]string, 0, len(ids))
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
-			return nil, protocol.ContextError(err)
+			return nil, false, protocol.ContextError(err)
 		}
 		stored, err := s.inspectLocalRecord(ctx, id, true)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		switch stored.State {
 		case executionArchived:
 			continue
 		case executionHole:
 			if _, err := s.ArchivedOwner(ctx, id); err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			continue
 		case executionActive:
 			r := stored.Record
 			if r.Profile != profile || r.Directory != directory || r.Command != command {
-				return nil, storageErrorAt("verify_execution_index_scope", nil)
+				return nil, false, storageErrorAt("verify_execution_index_scope", nil)
 			}
 			if singletonCandidate(r) {
 				remaining = append(remaining, id)
 				records = append(records, r)
 			}
 		default:
-			return nil, storageErrorAt("verify_indexed_execution", nil)
+			return nil, false, storageErrorAt("verify_indexed_execution", nil)
 		}
 	}
 	if len(remaining) != len(ids) {
@@ -210,7 +224,7 @@ func (s Store) singletonMetadata(ctx context.Context, profile, directory, comman
 		}
 		return a.CreatedAt.Before(b.CreatedAt)
 	})
-	return records, nil
+	return records, index.DeferredHistory, nil
 }
 
 // Called under the publication lock after the new directory is visible.
@@ -233,6 +247,6 @@ func (s Store) PrepareSingletonIndex(ctx context.Context) *protocol.Error {
 		return err
 	}
 	defer release()
-	_, err = s.singletonIndexHeld(ctx)
+	_, err = s.singletonIndexHeld(ctx, true)
 	return err
 }

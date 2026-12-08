@@ -4,9 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       reproduce_baseline:
-        description: Compare with the released v0.53.3 code
+        description: Run the selected baseline for comparison
         type: boolean
         default: false
+      baseline_revision:
+        description: Build source to use in a baseline run
+        type: choice
+        default: released
+        options: [released, before-deferred-history]
       records:
         description: Completed execution records to seed
         type: number
@@ -89,19 +94,25 @@ jobs:
         env:
           RECORDS: ${{ inputs.records || 64000 }}
         run: |
-          "$DVT_TEST_PYTHON" -B verify/fixtures/replace_history.py "$DVT_TEST_BINARY" --records "$RECORDS"
-      - name: Build the released v0.53.3 CLI
+          "$DVT_TEST_PYTHON" -B verify/fixtures/replace_history.py "$DVT_TEST_BINARY" --records "$RECORDS" --completion-snapshot
+      - name: Build the baseline CLI
         if: inputs.reproduce_baseline
+        env:
+          BASELINE_REVISION: ${{ inputs.baseline_revision }}
         run: |
-          baseline=3ce68f9e203db76bc16fc3124d58863e59b46e03
+          case "$BASELINE_REVISION" in
+            released) baseline=3ce68f9e203db76bc16fc3124d58863e59b46e03 ;;
+            before-deferred-history) baseline=c2d956a6524b8fd11744763fe26c3fdf6d771b76 ;;
+            *) exit 2 ;;
+          esac
           git fetch --no-tags --depth=1 origin "$baseline"
           baseline_dir="$(mktemp -d)"
           git archive "$baseline" | (cd "$baseline_dir" && tar -x)
           cd "$baseline_dir"
           go build -o "$DVT_TEST_BINARY" ./cmd/devtools
-      - name: Observe replacement on v0.53.3
+      - name: Observe replacement on the baseline
         if: inputs.reproduce_baseline
         env:
           RECORDS: ${{ inputs.records }}
         run: |
-          "$DVT_TEST_PYTHON" -B verify/fixtures/replace_history.py "$DVT_TEST_BINARY" --records "$RECORDS" --observe-baseline
+          "$DVT_TEST_PYTHON" -B verify/fixtures/replace_history.py "$DVT_TEST_BINARY" --records "$RECORDS" --completion-snapshot --observe-baseline

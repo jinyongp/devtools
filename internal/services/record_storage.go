@@ -194,6 +194,11 @@ func (s Store) RestoreRecord(ctx context.Context, r Record) error {
 			return condition
 		}
 		defer release()
+		if r.EndedAt == nil {
+			if _, ended := s.completionEndedIDs()[r.ID]; ended {
+				return errors.New("cannot restore an unfinished execution under a terminal execution ID")
+			}
+		}
 		// Restoring an interrupted record may reuse an archive directory.
 		// Its execution ID can reappear as a candidate without changing membership.
 		if err := removePrivateImage(ctx, s.singletonIndexPath()); err != nil && !errors.Is(err, os.ErrNotExist) {

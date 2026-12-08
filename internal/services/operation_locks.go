@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 
 	"github.com/jinyongp/devtools/internal/network"
 	"github.com/jinyongp/devtools/internal/profilekey"
@@ -61,12 +62,13 @@ func (s Store) operationIdentity(ctx context.Context, q Request) (string, *proto
 	return singletonIdentity(p.Profile, p.Root, q.Command), nil
 }
 
-// CommandCandidates observes unfinished and interrupted executions of one command.
+// CommandCandidates observes executions that may still be running or starting.
 func (s Store) CommandCandidates(ctx context.Context, profile, directory, command string) ([]Record, *protocol.Error) {
-	stored, e := s.singletonMetadata(ctx, profile, directory, command)
+	stored, _, e := s.scopedSingletonMetadata(ctx, profile, directory, command, true)
 	if e != nil {
 		return nil, e
 	}
+	stored = slices.DeleteFunc(stored, func(r Record) bool { return r.EndedAt != nil })
 	return s.verifySingletonRecords(ctx, profile, directory, command, stored)
 }
 

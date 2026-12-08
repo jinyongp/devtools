@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/jinyongp/devtools/internal/idref"
+	"github.com/jinyongp/devtools/internal/platformfs"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/tasks"
 )
@@ -25,6 +26,29 @@ func (s Store) readCompletionIndex() (completionIndex, bool) {
 	var index completionIndex
 	err := tasks.ReadPrivate(filepath.Join(s.completionIndexRoot(), "ended.json"), &index)
 	return index, err == nil && index.Version == 1
+}
+
+// Completion evidence proves that an ID cannot become a live execution again.
+// It does not distinguish interrupted records from other terminal states.
+func (s Store) completionEndedIDs() map[string]struct{} {
+	ended := map[string]struct{}{}
+	if index, ready := s.readCompletionIndex(); ready {
+		for _, id := range index.Ended {
+			if validID(id) {
+				ended[id] = struct{}{}
+			}
+		}
+	}
+	changes := filepath.Join(s.completionIndexRoot(), "changes")
+	if platformfs.CheckDirectory(changes) == nil {
+		entries, _ := os.ReadDir(changes)
+		for _, entry := range entries {
+			if entry.IsDir() && validID(entry.Name()) {
+				ended[entry.Name()] = struct{}{}
+			}
+		}
+	}
+	return ended
 }
 
 // A recorded terminal ID cannot be used for a new execution. Launch publication
@@ -112,19 +136,7 @@ func (s Store) completionMetadata(ctx context.Context, selection CompletionSelec
 		selection.ActiveOnly = true
 	}
 	if selection.ActiveOnly {
-		ended = map[string]struct{}{}
-		if index, ready := s.readCompletionIndex(); ready {
-			ended = make(map[string]struct{}, len(index.Ended))
-			for _, id := range index.Ended {
-				ended[id] = struct{}{}
-			}
-		}
-		changes, _ := os.ReadDir(filepath.Join(s.completionIndexRoot(), "changes"))
-		for _, change := range changes {
-			if change.IsDir() {
-				ended[change.Name()] = struct{}{}
-			}
-		}
+		ended = s.completionEndedIDs()
 	}
 	var records []Record
 	for _, id := range names {

@@ -73,7 +73,7 @@ def private_history_writers(template):
     return mkdir, write
 
 
-def seed_history(data, project, count, predecessor):
+def seed_history(data, project, count, predecessor, completion_snapshot=False):
     # Generate the same versioned metadata and content-addressed bodies that a
     # completed run writes. Starting thousands of child processes would test
     # fixture setup time rather than execution discovery.
@@ -85,8 +85,10 @@ def seed_history(data, project, count, predecessor):
     bodies = data / "retained-bodies"
     private_mkdir, private_write = private_history_writers(records / predecessor)
     scope = "windows_job" if os.name == "nt" else "process_group"
+    executions = []
     for number in range(1, count + 1):
         execution = str(uuid.UUID(int=number, version=4))
+        executions.append(execution)
         profile = profiles[number % len(profiles)]
         record = {
             "id": execution, "profile": profile, "directory": str(project.parent / profile),
@@ -102,9 +104,14 @@ def seed_history(data, project, count, predecessor):
         private_mkdir(directory)
         metadata = {"storage_version": 2, "metadata": record, "body": reference}
         private_write(directory / "record.json", json.dumps(metadata).encode())
+    if completion_snapshot:
+        completion = records / ".completion"
+        if not completion.exists():
+            private_mkdir(completion)
+        private_write(completion / "ended.json", json.dumps({"version": 1, "ended": executions}).encode())
 
 
-def exercise(binary, root, count, observe_baseline):
+def exercise(binary, root, count, observe_baseline, completion_snapshot=False):
     project = root / "project"
     project.mkdir()
     state = root / "state"
@@ -180,7 +187,7 @@ def exercise(binary, root, count, observe_baseline):
     try:
         original_port = await_port()
         print(f"Seeding {count} completed execution records", flush=True)
-        seed_history(state / "data", project, count, previous)
+        seed_history(state / "data", project, count, previous, completion_snapshot)
         direct = time.monotonic()
         assert read("process", "status", previous)["item"]["state"] == "running"
         print(f"Direct lookup: {time.monotonic() - direct:.3f}s with {count} records across 32 profiles", flush=True)
@@ -204,6 +211,8 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("--records", type=int, default=64000)
     parser.add_argument("--observe-baseline", action="store_true")
+    parser.add_argument("--completion-snapshot", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="dvt-replace-history-", dir=os.environ.get("DVT_FIXTURE_TEMP")) as temporary:
-        exercise(args.binary.resolve(), Path(temporary).resolve(), args.records, args.observe_baseline)
+        exercise(args.binary.resolve(), Path(temporary).resolve(), args.records, args.observe_baseline,
+                 args.completion_snapshot)

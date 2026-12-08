@@ -195,6 +195,45 @@ func TestForegroundReplacementSelectsLiveExecutionAlongsideLostController(t *tes
 	}
 }
 
+func TestForegroundReplacementDefersCompletedHistoryUntilRecoveryIsNeeded(t *testing.T) {
+	store := Store{Data: privateTempDir(t)}
+	ctx := t.Context()
+	command := execution.Command{Project: project.Context{Profile: "app", Root: privateTempDir(t)}, Name: "web"}
+	lostID, _ := publishReplacementExecution(t, ctx, store, command, false)
+	lost, condition := store.read(lostID)
+	if condition != nil {
+		t.Fatal(condition)
+	}
+	now := time.Now().UTC()
+	lost.EndedAt, lost.State, lost.Reason = &now, "interrupted", "supervisor_lost"
+	if err := writePrivateContext(ctx, store.path(lost.ID, "record.json"), lost); err != nil {
+		t.Fatal(err)
+	}
+	revived := lost
+	revived.EndedAt, revived.State = nil, "running"
+	if err := store.RestoreRecord(ctx, revived); err == nil {
+		t.Fatal("a completed ID was allowed to become a live execution")
+	}
+	liveID, endLive := publishReplacementExecution(t, ctx, store, command, true)
+	chosen, condition := store.ObserveForegroundReplacement(ctx, command)
+	if condition != nil || chosen == nil || chosen.previous != liveID {
+		t.Fatalf("expected live execution %q: %v, %v", liveID, chosen, condition)
+	}
+	index, valid := store.readSingletonIndex()
+	if !valid || !index.DeferredHistory {
+		t.Fatalf("did not defer terminal history: %#v", index)
+	}
+	endLive()
+	chosen, condition = store.ObserveForegroundReplacement(ctx, command)
+	if chosen != nil || condition == nil || condition.Code != "process_cleanup_unknown" {
+		t.Fatalf("interrupted execution was overlooked: %v, %v", chosen, condition)
+	}
+	index, valid = store.readSingletonIndex()
+	if !valid || index.DeferredHistory {
+		t.Fatalf("recovery did not load deferred history: %#v", index)
+	}
+}
+
 func TestForegroundReplacementCanRetryAfterControllerLostBeforeSpawn(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("process group recovery is unavailable on this platform")

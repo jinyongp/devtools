@@ -59,7 +59,7 @@
 
 - HTTPS creates a host-local private CA. `proxy ca status/export` reads public material; `proxy trust/untrust` changes OS trust.
 - macOS untrust retains a public deny record and deletes the keychain certificate; explicit trust replaces the deny. Clients can use an exported CA without OS registration.
-- `proxy setup --check` reads low-port intent; explicit Linux setup manages minimal installed-executable bind capability. Missing capability after binary replacement is a recovery action, not a reason to run devtools as root.
+- `proxy setup --check` reads low-port intent; explicit Linux setup manages minimal installed-executable bind capability. Missing capability after binary replacement is a recovery action, not a reason to run devtools as root. A daemon started before setup is replaced automatically, with running listeners restored, on the next proxy or project preparation when a low-port listener is configured; do not kill it by hand.
 - macOS unprivileged low ports need wildcard addresses; specific-address low ports require privilege that setup does not grant. Use high ports for loopback-only sockets. Unshared routes reject non-loopback requests.
 - Windows/WSL trust and DNS are separate; see [platforms.md](platforms.md).
 

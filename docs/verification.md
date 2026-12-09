@@ -116,6 +116,9 @@ native peer 검사는 다른 UID/SID를 사용한다. `check-legacy-vault.py`는
 보호 경계, `check-profile-exchange.py`는 네 OS origin 사이의 암호화 archive 교환을 확인한다.
 이들은 일반 passphrase fixture나 mock의 성공으로 대체하지 않는다. `wsl_vault.py`의 실제
 distro 재시작과 `wsl_proxy_compat.py`의 Windows browser 경계도 서로 다르다.
+`check-linux-proxy-setup.py`는 일회용 Linux runner에서 실제 `proxy setup`으로 capability를
+부여한 뒤, setup 전에 시작된 daemon이 교체되고 낮은 포트 listener가 bind되는지 확인한다.
+in-process daemon에 capability를 주입하는 단위 테스트로 대체하지 않는다.
 
 독립 `proxy_policy_contract.py`는 공식 구 daemon·strict reader와 downgrade를 비교한다.
 새 candidate만 검사하는 `proxy_policy` 시나리오와 함께 유지한다.

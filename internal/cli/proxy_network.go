@@ -34,7 +34,7 @@ func (a *App) registerNetworkProxy() {
 			c.Output = object(map[string]any{"items": arraySchema(object(f, "time", "listener", "generation", "state", "reason"))}, "items")
 		}
 		c.Options[0].Completion = completeListener
-		c.Run = func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
+		c.Run = func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 			m, e := a.proxyStore()
 			if e != nil {
 				return nil, e
@@ -45,6 +45,14 @@ func (a *App) registerNetworkProxy() {
 			if action == "logs" {
 				items, e := m.NetworkLogs(r.Options["listener"], r.Options["all"] == "true")
 				return map[string]any{"items": items}, e
+			}
+			// A restart starts stopped targets, so it needs a daemon that can bind them.
+			hm, e := a.hostsManager(ctx, streams)
+			if e != nil {
+				return nil, e
+			}
+			if e := ensureInstalledNetwork(ctx, m, hm, r.Options["request-id"]); e != nil {
+				return nil, e
 			}
 			return m.NetworkApply(ctx, "restart", r.Options["listener"], r.Options["all"] == "true", r.Options["request-id"])
 		}

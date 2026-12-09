@@ -442,7 +442,7 @@ func (m Manager) NetworkApply(ctx context.Context, action, name string, all bool
 				}
 				saved, e = m.networkRPC(ctx, networkControlRequest{Action: rpcAction, Target: target})
 				if e != nil {
-					return nil, e
+					return nil, m.staleDaemonGuidance(ctx, e, target.Definition.Name)
 				}
 				changed = changed || action == "restart" || action == "start" && target.Create || action == "stop" && !target.Create
 			}

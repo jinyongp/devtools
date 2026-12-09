@@ -12,6 +12,17 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// LowPortCapability reports whether this process holds the effective bind
+// capability that setup grants. A process keeps the set it was started with.
+func LowPortCapability() bool {
+	header := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	var data [2]unix.CapUserData
+	if unix.Capget(&header, &data[0]) != nil {
+		return false
+	}
+	return data[0].Effective&(1<<unix.CAP_NET_BIND_SERVICE) != 0
+}
+
 func expectedCapability() []byte {
 	b := make([]byte, 20)
 	binary.LittleEndian.PutUint32(b, 0x02000001)

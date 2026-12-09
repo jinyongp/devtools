@@ -71,7 +71,7 @@ func (m Manager) NeedsUpgrade(ctx context.Context) (bool, *protocol.Error) {
 	if e != nil || checkpoint.Request != "" && !checkpoint.Complete {
 		return e == nil, e
 	}
-	if m.RequireCurrentDaemon(ctx) != nil {
+	if m.RequireCurrentDaemon(ctx) != nil || m.staleBindDaemon(ctx) != "" {
 		return true, nil
 	}
 	if checkpoint.Complete {
@@ -124,6 +124,88 @@ func (m Manager) readInterruptedUpgrade(checkpoint proxyUpgradeCheckpoint) (upgr
 		}
 	}
 	return plan, owners, nil
+}
+
+// InstalledUpgradeRequestID resumes this build's unfinished replacement, or
+// names the replacement of a daemon that started before proxy setup.
+func (m Manager) InstalledUpgradeRequestID(ctx context.Context) string {
+	if checkpoint, e := m.upgradeCheckpoint(); e == nil && checkpoint.Build == m.Build && checkpoint.Request != "" && !checkpoint.Complete {
+		return checkpoint.Request
+	}
+	if attempt := m.staleBindDaemon(ctx); attempt != "" {
+		return upgradeOperationID("devtools/proxy-bind-capability/" + attempt)
+	}
+	return m.UpgradeRequestID()
+}
+
+func (m Manager) bindCapability() bool {
+	if m.lowPortCapability != nil {
+		return m.lowPortCapability()
+	}
+	return netsetup.LowPortCapability()
+}
+
+// staleBindDaemon returns the running daemon of this build that lacks the bind
+// capability this executable now holds, when a configured listener needs it.
+// A process keeps its start-time capabilities, so only a new daemon gains them.
+func (m Manager) staleBindDaemon(ctx context.Context) string {
+	if os.Geteuid() == 0 || !m.bindCapability() {
+		return ""
+	}
+	live, err := m.rpcLive(ctx)
+	if err != nil {
+		return ""
+	}
+	if stale, e := m.lacksBindCapability(live); e != nil || !stale {
+		return ""
+	}
+	return live.AttemptID
+}
+
+// staleDaemonGuidance names the CLI start that replaces a daemon started before
+// proxy setup. Callers without network preparation, such as the dashboard, reach it.
+func (m Manager) staleDaemonGuidance(ctx context.Context, failure *protocol.Error, listener string) *protocol.Error {
+	if failure.Code != "permission_required" {
+		return failure
+	}
+	live, err := m.rpcLive(ctx)
+	if err != nil || live.BindCapability == nil || *live.BindCapability {
+		return failure
+	}
+	setup, e := (netsetup.Manager{Data: m.Data}).Check()
+	if e != nil || setup["enabled"] != true {
+		return failure
+	}
+	failure.Message = "The proxy daemon started before proxy setup, so it cannot bind low ports. Run devtools proxy start to replace it."
+	if failure.Details == nil {
+		failure.Details = map[string]any{}
+	}
+	failure.Details["remedies"] = []protocol.Remedy{
+		protocol.LocalAction([]string{"devtools", "proxy", "start", "--listener", listener}, nil, "Replace the proxy daemon and start this listener.", "value_write").Remedy(protocol.InvocationContext{IsolatedRoot: m.IsolatedRoot}),
+	}
+	return failure
+}
+
+// lacksBindCapability judges one status response. A replacement decides with it
+// and reports storage failures instead of settling its journal as unchanged.
+func (m Manager) lacksBindCapability(live daemonRecord) (bool, *protocol.Error) {
+	if os.Geteuid() == 0 || !m.bindCapability() || live.State != "running" || live.Build != m.Build || live.BindCapability == nil || *live.BindCapability {
+		return false, nil
+	}
+	st, e := m.portStore().Read()
+	if e != nil || st.Network == nil {
+		return false, e
+	}
+	for _, definition := range st.Network.Listeners {
+		h, t, e := st.ListenerPorts(definition.Name)
+		if e != nil {
+			return false, e
+		}
+		if requiresBindPrivilege(h, definition.HTTPHost) || requiresBindPrivilege(t, definition.HTTPSHost) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func upgradeOperationID(key string) string {
@@ -208,8 +290,14 @@ func (m Manager) UpgradeNetwork(ctx context.Context, requestID string, hm hosts.
 		if !status.Running && status.State != "unknown" && status.State != "starting" {
 			return m.reconcileCurrentUpgrade(ctx)
 		}
-		if live, err := m.rpc(ctx, "status"); err == nil && live.Build == m.Build && (!enabled || m.networkCapable()) {
-			return m.reconcileCurrentUpgrade(ctx)
+		if live, err := m.rpcLive(ctx); err == nil && live.Build == m.Build && (!enabled || m.networkCapable()) {
+			stale, e := m.lacksBindCapability(live)
+			if e != nil {
+				return nil, e
+			}
+			if !stale {
+				return m.reconcileCurrentUpgrade(ctx)
+			}
 		}
 	}
 	result, e := (netops.Store{Data: m.Data}).Apply(ctx, requestID, proxyUpgradeInput{"proxy-upgrade", m.Build}, []string{"exposures", "proxy-daemon"}, func(j *netops.Journal) (any, *protocol.Error) {
@@ -250,11 +338,15 @@ func (m Manager) UpgradeNetwork(ctx context.Context, requestID string, hm hosts.
 				}
 				return map[string]any{"changed": false}, nil
 			}
-			live, err := m.rpc(ctx, "status")
+			live, err := m.rpcLive(ctx)
 			if err != nil || live.State != "running" || live.AttemptID == "" {
 				return nil, proxyFailure("proxy_pending")
 			}
-			if m.Build != "" && live.Build == m.Build && (!enabled || m.networkCapable()) {
+			stale, e := m.lacksBindCapability(live)
+			if e != nil {
+				return nil, e
+			}
+			if m.Build != "" && live.Build == m.Build && (!enabled || m.networkCapable()) && !stale {
 				return map[string]any{"changed": false}, nil
 			}
 			plan.Previous = live.AttemptID
@@ -487,9 +579,11 @@ func (m Manager) UpgradeNetwork(ctx context.Context, requestID string, hm hosts.
 	return outcome, nil
 }
 
-func (m Manager) checkUpgradeListenerPermissions(plan upgradeProxyPlan) *protocol.Error {
+// requiresBindPrivilege reports whether this user needs a privilege to bind the
+// address. macOS lets wildcard sockets use low ports without one.
+func requiresBindPrivilege(port int, host string) bool {
 	if os.Geteuid() == 0 || runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-		return nil
+		return false
 	}
 	minimum := 1024
 	if runtime.GOOS == "linux" {
@@ -499,12 +593,13 @@ func (m Manager) checkUpgradeListenerPermissions(plan upgradeProxyPlan) *protoco
 			}
 		}
 	}
-	requiresPrivilege := func(port int, host string) bool {
-		return port > 0 && port < minimum && (runtime.GOOS != "darwin" || host != "0.0.0.0" && host != "::")
-	}
-	protected := requiresPrivilege(plan.LegacyPort, "localhost")
+	return port > 0 && port < minimum && (runtime.GOOS != "darwin" || host != "0.0.0.0" && host != "::")
+}
+
+func (m Manager) checkUpgradeListenerPermissions(plan upgradeProxyPlan) *protocol.Error {
+	protected := requiresBindPrivilege(plan.LegacyPort, "localhost")
 	for _, target := range plan.Listeners {
-		protected = protected || requiresPrivilege(target.HTTPPort, target.Definition.HTTPHost) || requiresPrivilege(target.HTTPSPort, target.Definition.HTTPSHost)
+		protected = protected || requiresBindPrivilege(target.HTTPPort, target.Definition.HTTPHost) || requiresBindPrivilege(target.HTTPSPort, target.Definition.HTTPSHost)
 	}
 	if !protected {
 		return nil

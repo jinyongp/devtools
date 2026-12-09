@@ -328,6 +328,7 @@ func (m Manager) serveNetwork(ctx context.Context, attemptID string) error {
 	if e := m.write("control.json", control); e != nil {
 		return e
 	}
+	capable := m.bindCapability()
 	serveCtx, cancel := context.WithCancel(ctx)
 	runtime.ctx = serveCtx
 	go runtime.watchExposures(serveCtx)
@@ -346,7 +347,7 @@ func (m Manager) serveNetwork(ctx context.Context, attemptID string) error {
 				http.Error(w, "Unavailable", 503)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(current)
+			_ = json.NewEncoder(w).Encode(daemonRecord{Record: current, BindCapability: &capable})
 			if request.URL.Path == "/stop" {
 				cancel()
 			}

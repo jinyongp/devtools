@@ -31,7 +31,7 @@ func prepareInstalledNetwork(ctx context.Context, manager proxy.Manager, hostMan
 	if e != nil || !needed {
 		return false, e
 	}
-	result, e := manager.UpgradeNetwork(ctx, manager.UpgradeRequestID(), hostManager)
+	result, e := manager.UpgradeNetwork(ctx, manager.InstalledUpgradeRequestID(ctx), hostManager)
 	data, _ := result.(map[string]any)
 	return data["changed"] == true, e
 }
@@ -88,7 +88,7 @@ func (a *App) upgradeInstallation(ctx context.Context, streams IO) installstorag
 	if e != nil {
 		return installstorage.Failed(e.Code)
 	}
-	proxyResult, networkFailure := manager.UpgradeNetwork(ctx, manager.UpgradeRequestID(), hostManager)
+	proxyResult, networkFailure := manager.UpgradeNetwork(ctx, manager.InstalledUpgradeRequestID(ctx), hostManager)
 	processes, processFailure := a.upgradeInstalledServices(ctx, streams, networkFailure == nil)
 	report, e := a.storageEngine(directories.Data).Fix(ctx)
 	result := installationStorageResult(report, e)

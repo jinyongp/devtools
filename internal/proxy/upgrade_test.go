@@ -74,6 +74,78 @@ func TestUpgradeInheritsInterruptedReleasedBuild(t *testing.T) {
 	}
 }
 
+// After proxy setup, a daemon of the same build still lacks the capability it
+// started without. A low-port listener needs a replacement daemon.
+func TestSetupReplacesDaemonStartedWithoutBindCapability(t *testing.T) {
+	if !requiresBindPrivilege(80, "127.0.0.1") {
+		t.Skip("binding port 80 needs no privilege here")
+	}
+	data := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	var daemons sync.WaitGroup
+	t.Cleanup(func() { cancel(); daemons.Wait() })
+	manager := func(capable bool) Manager {
+		m := Manager{Data: data, Build: "0.55.0/same", lowPortCapability: func() bool { return capable }}
+		m.Spawn = func(_ string, attempt string) error {
+			daemons.Add(1)
+			go func() { defer daemons.Done(); _ = m.Serve(ctx, attempt) }()
+			return nil
+		}
+		return m
+	}
+	before, after := manager(false), manager(true)
+	port := freeNetworkPort(t)
+	if _, e := before.Configure(ctx, "default", fmt.Sprintf("127.0.0.1:%d", port), "", true, tasks.ID()); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := before.NetworkApply(ctx, "start", "default", false, tasks.ID()); e != nil {
+		t.Fatal(e)
+	}
+	old, err := before.rpcLive(ctx)
+	if err != nil || old.BindCapability == nil || *old.BindCapability {
+		t.Fatal("daemon did not report its missing capability", old, err)
+	}
+	// This build's own upgrade already finished, so its request ID replays.
+	if _, e := (netops.Store{Data: data}).Apply(ctx, after.UpgradeRequestID(), proxyUpgradeInput{"proxy-upgrade", after.Build}, []string{"proxy-daemon"}, func(*netops.Journal) (any, *protocol.Error) {
+		return map[string]any{"changed": false}, nil
+	}); e != nil {
+		t.Fatal(e)
+	}
+	if needed, e := after.NeedsUpgrade(ctx); e != nil || needed {
+		t.Fatal("high ports alone replaced the daemon", needed, e)
+	}
+	// The test process cannot probe port 80; setup would let the CLI bind it.
+	configure := after
+	configure.PortProbe = func(int) (bool, *protocol.Error) { return true, nil }
+	if _, e := configure.Configure(ctx, "low", "127.0.0.1:80", "", true, tasks.ID()); e != nil {
+		t.Fatal(e)
+	}
+	if needed, e := before.NeedsUpgrade(ctx); e != nil || needed {
+		t.Fatal("an executable without the capability replaced the daemon", needed, e)
+	}
+	if needed, e := after.NeedsUpgrade(ctx); e != nil || !needed {
+		t.Fatal(needed, e)
+	}
+	id := after.InstalledUpgradeRequestID(ctx)
+	if id == after.UpgradeRequestID() {
+		t.Fatal("replacement reused the completed build upgrade")
+	}
+	result, e := after.UpgradeNetwork(ctx, id, hosts.Manager{Data: data, Isolated: true})
+	if e != nil || result.(map[string]any)["changed"] != true {
+		t.Fatal(result, e)
+	}
+	live, err := after.rpcLive(ctx)
+	if err != nil || live.AttemptID == old.AttemptID || live.BindCapability == nil || !*live.BindCapability {
+		t.Fatal("daemon was not replaced", live, err)
+	}
+	if status, e := after.NetworkStatus(ctx, "default"); e != nil || status["running"] != true || status["port"] != float64(port) {
+		t.Fatal("running listener was not restored", status, e)
+	}
+	if needed, e := after.NeedsUpgrade(ctx); e != nil || needed {
+		t.Fatal(needed, e)
+	}
+}
+
 type upgradeRecoveryProvider struct {
 	fakeExposureProvider
 	available atomic.Bool

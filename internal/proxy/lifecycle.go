@@ -163,6 +163,7 @@ type Manager struct {
 	commit            func(string, any) error
 	readyTimeout      time.Duration
 	stopTimeout       time.Duration
+	lowPortCapability func() bool
 }
 
 func proxyFailure(code string) *protocol.Error {
@@ -1161,38 +1162,57 @@ func (m Manager) rpc(ctx context.Context, action string) (Record, error) {
 	return control.call(ctx, action)
 }
 
+// daemonRecord is a status response. Only the network daemon reports its bind
+// capability, and only in responses: record.json keeps its strict format.
+type daemonRecord struct {
+	Record
+	BindCapability *bool `json:"bind_capability,omitempty"`
+}
+
+func (m Manager) rpcLive(ctx context.Context) (daemonRecord, error) {
+	var control proxyControl
+	if err := tasks.ReadPrivate(m.path("control.json"), &control); err != nil {
+		return daemonRecord{}, err
+	}
+	var live daemonRecord
+	err := control.decode(ctx, "status", &live)
+	return live, err
+}
+
 func (control proxyControl) call(ctx context.Context, action string) (Record, error) {
 	var record Record
+	err := control.decode(ctx, action, &record)
+	return record, err
+}
+
+func (control proxyControl) decode(ctx context.Context, action string, record any) error {
 	if len(control.Token) != 64 || !strings.HasPrefix(control.Address, "http://127.0.0.1:") {
-		return record, errors.New("unavailable")
+		return errors.New("unavailable")
 	}
 	parsed, err := url.Parse(control.Address)
 	if err != nil || parsed.Scheme != "http" || parsed.Hostname() != "127.0.0.1" || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return record, errors.New("invalid control address")
+		return errors.New("invalid control address")
 	}
 	port, err := strconv.Atoi(parsed.Port())
 	if err != nil || port < 1 || port > 65535 {
-		return record, errors.New("invalid control address")
+		return errors.New("invalid control address")
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, control.Address+"/"+action, nil)
 	if err != nil {
-		return record, err
+		return err
 	}
 	request.Header.Set("Authorization", "Bearer "+control.Token)
 	client := http.Client{Timeout: time.Second, Transport: &http.Transport{Proxy: nil}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer client.CloseIdleConnections()
 	response, err := client.Do(request)
 	if err != nil {
-		return record, err
+		return err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return record, errors.New("unavailable")
+		return errors.New("unavailable")
 	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, 65536)).Decode(&record); err != nil {
-		return record, err
-	}
-	return record, nil
+	return json.NewDecoder(io.LimitReader(response.Body, 65536)).Decode(record)
 }
 
 func (m Manager) leaseFree(ctx context.Context) bool {

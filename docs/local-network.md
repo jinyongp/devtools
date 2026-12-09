@@ -132,6 +132,10 @@ HTTPS는 활성 route의 SNI hostname만 허용한다.
 Linux/WSL에서 80/443이 필요하면 최초에 `devtools proxy setup`를 실행하고
 listener 주소를 `127.0.0.1:80`, `127.0.0.1:443`으로 설정한다.
 Linux setup은 설치 실행 파일에 최소 bind capability를 적용한다.
+실행 중인 daemon은 시작할 때의 권한을 유지한다. setup 전에 시작된 daemon이 있고
+낮은 포트 listener가 설정돼 있으면, 다음 proxy·project 준비가 업그레이드와 같은 방식으로
+daemon을 교체하고 실행 중이던 listener를 복원한다. 이 준비를 하지 않는 dashboard는
+`devtools proxy start --listener NAME`을 안내한다.
 macOS에서 권한 없이 80/443을 사용하려면 `--http-address 0.0.0.0:80
 --https-address 0.0.0.0:443`을 명시한다. wildcard socket에서도 공유하지 않은 route는
 loopback 요청만 허용한다. 낮은 포트의 `127.0.0.1` 등 특정 주소 bind는 권한이 필요하며

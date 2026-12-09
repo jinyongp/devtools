@@ -185,7 +185,16 @@ func TestProjectAutoPreparationCreatesNamedListener(t *testing.T) {
 		t.Fatal(e)
 	}
 	port, _, e := st.ListenerPorts("beta")
-	if code != 0 || e != nil || strings.TrimSpace(diagnostic) != fmt.Sprintf("Created listener \"beta\" at http://127.0.0.1:%d.", port) {
+	// Progress lines may share stderr on some platforms; the notice itself must
+	// appear exactly once and name only the listener this request created.
+	notices := []string{}
+	for _, line := range strings.Split(diagnostic, "\n") {
+		if strings.HasPrefix(line, "Created listener ") {
+			notices = append(notices, line)
+		}
+	}
+	want := fmt.Sprintf("Created listener \"beta\" at http://127.0.0.1:%d.", port)
+	if code != 0 || e != nil || len(notices) != 1 || notices[0] != want {
 		t.Fatalf("proxy up: %d %q %v", code, diagnostic, e)
 	}
 }

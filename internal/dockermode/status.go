@@ -56,6 +56,15 @@ type Request struct {
 	Commands   []string `json:"commands,omitempty"`
 	NewVolumes []string `json:"new_volumes,omitempty"`
 	Tail       int      `json:"tail,omitempty"`
+	// Profile, ProfileID and StorageGeneration name the Devtools profile the
+	// request comes from; the control service keeps records per profile.
+	// Profile is the storage name and ProfileName the name the user sees;
+	// IdentityReadAt is when the client read the identity.
+	Profile           string    `json:"profile,omitempty"`
+	ProfileName       string    `json:"profile_name,omitempty"`
+	ProfileID         string    `json:"profile_id,omitempty"`
+	StorageGeneration string    `json:"storage_generation,omitempty"`
+	IdentityReadAt    time.Time `json:"identity_read_at,omitzero"`
 	// ReadyTimeout is an explicit readiness wait for each started service.
 	ReadyTimeout time.Duration `json:"ready_timeout,omitempty"`
 }

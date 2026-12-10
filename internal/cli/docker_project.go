@@ -17,10 +17,12 @@ import (
 	"github.com/jinyongp/devtools/internal/dockermode"
 	"github.com/jinyongp/devtools/internal/dockerspec"
 	"github.com/jinyongp/devtools/internal/lifecycle"
+	"github.com/jinyongp/devtools/internal/profilekey"
 	"github.com/jinyongp/devtools/internal/project"
 	"github.com/jinyongp/devtools/internal/projectfile"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/tasks"
+	"github.com/jinyongp/devtools/internal/values"
 )
 
 // dockerModeEnv is set by the official image. Inside it, project lifecycle
@@ -69,7 +71,7 @@ func dockerComposeTargets(p project.Context) []string {
 
 // callControl sends one operation and turns its refusal or failure into the
 // same errors `docker serve check` reports.
-func (a *App) callControl(ctx context.Context, request dockermode.Request, out any) *protocol.Error {
+func (a *App) callControl(ctx context.Context, profile string, request dockermode.Request, out any) *protocol.Error {
 	// The control channel serves one Compose project; this container's
 	// devtools service names it, as `docker serve check` does.
 	servePath, e := a.dockerSocket(serveService, false)
@@ -84,6 +86,34 @@ func (a *App) callControl(ctx context.Context, request dockermode.Request, out a
 		return dockerUnavailable(serveService, nil)
 	}
 	request.Project = serve.Project
+	// The control service keeps records per profile identity; without one
+	// the request names the profile of the served checkout.
+	if profile == "" {
+		p, e := a.resolveLifecycleProject(serve.Directory)
+		if e != nil {
+			return e
+		}
+		profile = p.Profile
+	}
+	profiles, e := a.dataDirectory()
+	if e != nil {
+		return e
+	}
+	readAt := time.Now().UTC()
+	identity, _, err := values.ProfileIdentity(ctx, filepath.Dir(profiles), profile)
+	if err != nil {
+		return values.VaultError(ctx, err)
+	}
+	request.Profile, request.ProfileID, request.StorageGeneration, request.IdentityReadAt = profile, identity.ProfileID, identity.StorageGeneration, readAt
+	// Messages name the profile as the user knows it after a rename.
+	request.ProfileName = profile
+	if registry, e := profilekey.ReadRegistry(filepath.Dir(profiles)); e == nil {
+		for _, entry := range registry.Profiles {
+			if entry.Storage == profile && entry.Name != "" {
+				request.ProfileName = entry.Name
+			}
+		}
+	}
 	path, e := a.dockerSocket(controlService, false)
 	if e != nil {
 		return e
@@ -168,7 +198,7 @@ func (a *App) dockerLifecycle(ctx context.Context, request Request, action strin
 	}
 	var result dockerctl.Result
 	if len(names) > 0 {
-		if err := a.callControl(ctx, call, &result); err != nil {
+		if err := a.callControl(ctx, p.Profile, call, &result); err != nil {
 			return nil, err
 		}
 	} else {
@@ -217,7 +247,7 @@ func (a *App) dockerStatus(ctx context.Context, request Request) (any, *protocol
 		return nil, err
 	}
 	var status dockerctl.Status
-	if err := a.callControl(ctx, dockermode.Request{Op: "services"}, &status); err != nil {
+	if err := a.callControl(ctx, p.Profile, dockermode.Request{Op: "services"}, &status); err != nil {
 		return nil, err
 	}
 	if len(request.Args) > 0 {
@@ -241,6 +271,10 @@ func (a *App) dockerStatus(ctx context.Context, request Request) (any, *protocol
 		}
 	}
 	for _, u := range status.Unrecorded {
+		if len(u.Next) == 0 {
+			// Another profile's volume: reported in docker.unrecorded only.
+			continue
+		}
 		next = append(next, protocol.Action{Argv: u.Next, Message: u.Kind + " " + u.ID + " " + u.Reason, Effect: "system_write", Relation: protocol.ManualAction}.Remedy(protocol.InvocationContext{}))
 	}
 	return map[string]any{
@@ -271,7 +305,7 @@ func (a *App) dockerLogs(ctx context.Context, request Request) (any, *protocol.E
 		Command string `json:"command"`
 		Content string `json:"content"`
 	}
-	if err := a.callControl(ctx, dockermode.Request{Op: "logs", Commands: request.Args[:1]}, &logs); err != nil {
+	if err := a.callControl(ctx, p.Profile, dockermode.Request{Op: "logs", Commands: request.Args[:1]}, &logs); err != nil {
 		return nil, err
 	}
 	return map[string]any{"id": logs.ID, "command": logs.Command, "content": logs.Content}, nil
@@ -296,7 +330,7 @@ func (a *App) dockerRun(ctx context.Context, streams IO, request Request) (any, 
 		return nil, err
 	}
 	var result dockerctl.Result
-	if err := a.callControl(ctx, dockermode.Request{Op: "run", RequestID: tasks.ID(), Commands: request.Args}, &result); err != nil {
+	if err := a.callControl(ctx, p.Profile, dockermode.Request{Op: "run", RequestID: tasks.ID(), Commands: request.Args}, &result); err != nil {
 		return nil, err
 	}
 	for _, item := range result.Items {
@@ -343,21 +377,40 @@ func dockerItemError(item dockerctl.Item) *protocol.Error {
 // request is new, and everything after works from the recorded specs.
 func (a *App) controlHandler(base dockermode.Status, client *dockermode.EngineClient, state string, recreate []string, log func(string)) (dockermode.Handler, func(context.Context)) {
 	guide := dockerGuide(base.Project)
-	var mu, store sync.Mutex
-	var current *dockerctl.Controller
-	controller := func(ctx context.Context) (*dockerctl.Controller, error) {
+	// One lock covers the records of every profile: a request reads the
+	// other profiles' records to tell their containers from unknown ones.
+	var store sync.Mutex
+	// controller serves one request. A request without a profile, such as
+	// the startup volume report, works from the shared base, where every
+	// profile's records count as another profile's.
+	controller := func(ctx context.Context, r *dockermode.Request) (*dockerctl.Controller, error) {
 		check, cancel := context.WithTimeout(ctx, dockermode.StatusTimeout)
 		defer cancel()
 		engine, condition := dockermode.CheckEngine(check, client, recreate)
 		if condition != nil {
 			return nil, &dockermode.Failure{Code: condition.Code, Message: condition.Message, Next: condition.Next}
 		}
-		mu.Lock()
-		defer mu.Unlock()
-		if current == nil || current.EngineID != engine.ID {
-			current = &dockerctl.Controller{Engine: dockerengine.New(a.dockerEngineSocket()), Store: dockerctl.Store{Root: state}, Project: base.Project, EngineID: engine.ID, Workspace: base.Directory, Guide: guide, Lock: &store}
+		c := &dockerctl.Controller{Engine: dockerengine.New(a.dockerEngineSocket()), Store: dockerctl.Store{Root: state, Base: state}, Project: base.Project, EngineID: engine.ID, Workspace: base.Directory, Guide: guide, Lock: &store}
+		if r != nil {
+			id := dockerctl.Identity{Profile: r.Profile, Name: r.ProfileName, ProfileID: r.ProfileID, StorageGeneration: r.StorageGeneration, ReadAt: r.IdentityReadAt}
+			if !id.Valid() {
+				return nil, &dockermode.Failure{Code: "invalid_request", Message: dockerctl.ErrIdentity.Error()}
+			}
+			// The store is picked under the records lock for a change and
+			// without waiting for a read, so status never waits for a start.
+			c.Resolve = func(write bool) (dockerctl.Store, error) {
+				pick := dockerctl.PeekStore
+				if write {
+					pick = dockerctl.ProfileStore
+				}
+				s, err := pick(state, id)
+				if err != nil {
+					return s, &dockerctl.Failure{Code: "controller_failed", Message: "The control service cannot read its records for profile " + id.Profile + ": " + err.Error()}
+				}
+				return s, nil
+			}
 		}
-		return current, nil
+		return c, nil
 	}
 	// prepare reports a project it cannot use as a dockerctl.Failure, which
 	// a resumed request recognizes and answers with its recorded plan.
@@ -379,7 +432,7 @@ func (a *App) controlHandler(base dockermode.Status, client *dockermode.EngineCl
 		return prepared, nil
 	}
 	handle := func(ctx context.Context, r dockermode.Request) (any, error) {
-		c, err := controller(ctx)
+		c, err := controller(ctx, &r)
 		if err != nil {
 			return nil, err
 		}
@@ -406,7 +459,7 @@ func (a *App) controlHandler(base dockermode.Status, client *dockermode.EngineCl
 	}
 	// report logs each unrecorded volume once, after the engine checks pass.
 	report := func(ctx context.Context) {
-		c, err := controller(ctx)
+		c, err := controller(ctx, nil)
 		if err != nil {
 			return
 		}

@@ -25,7 +25,8 @@ const APIVersion = "1.48"
 
 // Client talks to one engine over its Unix socket.
 type Client struct {
-	http *http.Client
+	http   *http.Client
+	socket string
 }
 
 func New(socket string) *Client {
@@ -33,7 +34,7 @@ func New(socket string) *Client {
 		var dialer net.Dialer
 		return dialer.DialContext(ctx, "unix", socket)
 	}}
-	return &Client{http: &http.Client{Transport: transport}}
+	return &Client{http: &http.Client{Transport: transport}, socket: socket}
 }
 
 // Error is an Engine API error response.
@@ -108,21 +109,33 @@ func (c *Client) call(ctx context.Context, method, path string, query url.Values
 	return json.NewDecoder(io.LimitReader(response.Body, 16<<20)).Decode(out)
 }
 
+// labelFilter matches every label; an empty value matches any value.
 func labelFilter(labels map[string]string) url.Values {
 	var list []string
 	for key, value := range labels {
-		list = append(list, key+"="+value)
+		if value == "" {
+			list = append(list, key)
+		} else {
+			list = append(list, key+"="+value)
+		}
 	}
 	filters, _ := json.Marshal(map[string][]string{"label": list})
 	return url.Values{"filters": {string(filters)}}
 }
 
-// Image is what the controller pins from an image.
+// Image is what the controller pins from an image, and the defaults a
+// container of it runs with.
 type Image struct {
 	ID           string `json:"Id"`
 	Os           string `json:"Os"`
 	Architecture string `json:"Architecture"`
 	Variant      string `json:"Variant"`
+	Config       struct {
+		Entrypoint []string `json:"Entrypoint"`
+		Cmd        []string `json:"Cmd"`
+		User       string   `json:"User"`
+		Env        []string `json:"Env"`
+	} `json:"Config"`
 }
 
 // Platform is os/arch[/variant].
@@ -155,6 +168,11 @@ type ContainerConfig struct {
 	Networking   *Networking       `json:"NetworkingConfig,omitempty"`
 	AttachStdout bool              `json:"AttachStdout"`
 	AttachStderr bool              `json:"AttachStderr"`
+	// OpenStdin with StdinOnce gives each start one stdin that ends when the
+	// attached client closes it; the launcher reads its input from there.
+	AttachStdin bool `json:"AttachStdin,omitempty"`
+	OpenStdin   bool `json:"OpenStdin,omitempty"`
+	StdinOnce   bool `json:"StdinOnce,omitempty"`
 }
 
 type Healthcheck struct {

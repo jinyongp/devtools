@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/jinyongp/devtools/internal/dockerengine"
+	"github.com/jinyongp/devtools/internal/dockerlaunch"
 	"github.com/jinyongp/devtools/internal/dockerspec"
 )
 
@@ -41,7 +42,12 @@ type Engine interface {
 	CreateVolume(ctx context.Context, name string, labels map[string]string) (dockerengine.Volume, error)
 	InspectVolume(ctx context.Context, name string) (dockerengine.Volume, error)
 	ListVolumes(ctx context.Context, labels map[string]string) ([]dockerengine.Volume, error)
+	RemoveVolume(ctx context.Context, name string) error
 	InspectNetwork(ctx context.Context, name string) (dockerengine.Network, error)
+	Attach(ctx context.Context, id string) (*dockerengine.Attachment, error)
+	CopyFrom(ctx context.Context, id, path string) (io.ReadCloser, error)
+	Processes(ctx context.Context, id string) ([]string, error)
+	Events(ctx context.Context, labels map[string]string, actions []string, fn func(dockerengine.Event)) error
 }
 
 // Failure stops a whole request: the engine cannot be reached, the request
@@ -78,6 +84,12 @@ type Controller struct {
 	// Resolve, when set, picks Store for each call: under the lock for a
 	// call that changes records, and without changing anything otherwise.
 	Resolve func(write bool) (Store, error)
+	// Launcher is the Devtools binary that services receiving values start
+	// through; empty means this executable.
+	Launcher string
+	// Inputs keeps what this control service delivered; controllers of one
+	// service share it.
+	Inputs *Inputs
 
 	own sync.Mutex
 }
@@ -158,6 +170,11 @@ type Request struct {
 	NewVolumes []string `json:"new_volumes,omitempty"`
 	// ReadyTimeout replaces the readiness wait derived from the healthcheck.
 	ReadyTimeout time.Duration `json:"ready_timeout,omitempty"`
+	// Inputs holds, per Compose service, the values the devtools service
+	// prepared for the services this request may start. They are delivered
+	// and kept in memory only, and do not take part in the fingerprint: a
+	// resent request carries the values as they are now.
+	Inputs map[string]dockerlaunch.Input `json:"-"`
 }
 
 // Item is the outcome for one command or a dependency it needed.
@@ -348,6 +365,19 @@ func (c *Controller) plan(ctx context.Context, state *ProjectState, r Request, p
 	for _, command := range r.Commands {
 		requested[services[command]] = true
 	}
+	// Every service that receives values needs its input before anything is
+	// recorded.
+	for _, service := range order {
+		if input.Specs[service].NeedsInput() {
+			in, ok := r.Inputs[service]
+			if !ok {
+				return Receipt{}, &Failure{Code: "input_missing", Message: service + " receives profile values, and the request carries none; send it from the devtools service", Next: c.guide("project", r.Op, input.Commands[service])}
+			}
+			if err := CheckInput(service, in); err != nil {
+				return Receipt{}, &Failure{Code: "input_too_large", Message: err.Error()}
+			}
+		}
+	}
 	receipt := Receipt{RequestID: r.RequestID, Fingerprint: print, Op: r.Op, CreatedAt: c.now()}
 	for _, service := range order {
 		id := ExecutionID(r.RequestID, service)
@@ -355,7 +385,7 @@ func (c *Controller) plan(ctx context.Context, state *ProjectState, r Request, p
 			return Receipt{}, err
 		} else if found {
 			// Recorded before an interruption that came ahead of the receipt.
-			if c.pin(&e, input) {
+			if c.pin(&e, input, r) {
 				if err := c.Store.SaveExecution(e); err != nil {
 					return Receipt{}, err
 				}
@@ -368,7 +398,7 @@ func (c *Controller) plan(ctx context.Context, state *ProjectState, r Request, p
 				kind = dockerspec.KindJob
 			}
 			spec.Kind = kind
-			e := Execution{ID: id, RequestID: r.RequestID, Command: input.Commands[service], Service: service, Kind: kind, Spec: spec, Name: containerName(c.Project, service, r.RequestID, kind), Phase: PhasePreparing, CreatedAt: c.now(), ReadyTimeout: r.ReadyTimeout}
+			e := Execution{ID: id, RequestID: r.RequestID, Command: input.Commands[service], Service: service, Kind: kind, Spec: spec, Name: containerName(c.Project, service, r.RequestID, kind), Phase: PhasePreparing, CreatedAt: c.now(), ReadyTimeout: r.ReadyTimeout, Input: inputRecord(spec, r)}
 			if !requested[service] {
 				e.Reason = "dependency"
 			}
@@ -390,14 +420,23 @@ func untouched(e Execution) bool {
 // pin takes the current spec for an execution that has had no effect, so a
 // retried request runs the project as it is now rather than as it was read
 // before an interruption.
-func (c *Controller) pin(e *Execution, input Prepared) bool {
+func (c *Controller) pin(e *Execution, input Prepared, r Request) bool {
 	spec, ok := input.Specs[e.Service]
 	if !ok || !untouched(*e) {
 		return false
 	}
 	spec.Engine, spec.Kind = c.EngineID, e.Kind
-	e.Spec, e.Volumes = spec, nil
+	e.Spec, e.Volumes, e.Input = spec, nil, inputRecord(spec, r)
 	return true
+}
+
+// inputRecord records the version of the input a spec receives.
+func inputRecord(spec dockerspec.Spec, r Request) *InputRecord {
+	if !spec.NeedsInput() {
+		return nil
+	}
+	in := r.Inputs[spec.Service]
+	return &InputRecord{Version: in.Version, Select: in.Select, Secret: len(in.Patterns) > 0}
 }
 
 // reprepare plans a resumed request again from the project as it is now
@@ -735,7 +774,7 @@ func (c *Controller) service(ctx context.Context, state *ProjectState, e *Execut
 				return item, err
 			}
 		}
-		if held, err := c.start(ctx, state, e); err != nil || held != nil {
+		if held, err := c.start(ctx, state, e, r); err != nil || held != nil {
 			if held != nil {
 				return *held, err
 			}
@@ -1031,11 +1070,6 @@ func (c *Controller) config(e *Execution) dockerengine.ContainerConfig {
 // from the request. A name already taken by this request's container means
 // an earlier create was answered but the answer was lost.
 func (c *Controller) create(ctx context.Context, e *Execution) (*Item, error) {
-	if len(e.Spec.Secrets) > 0 {
-		reason := e.Service + " declares Compose secrets, which Docker mode does not deliver yet"
-		e.Phase, e.Reason = PhaseFailed, reason
-		return &Item{Status: StatusFailed, Reason: reason}, c.save(e, "")
-	}
 	if e.Spec.Image.ID == "" {
 		image, err := c.Engine.InspectImage(ctx, e.Spec.Image.Ref)
 		if dockerengine.IsNotFound(err) {
@@ -1052,10 +1086,16 @@ func (c *Controller) create(ctx context.Context, e *Execution) (*Item, error) {
 		}
 		e.Spec.Image.ID, e.Spec.Image.Platform = image.ID, image.Platform()
 	}
+	config := c.config(e)
+	if e.Spec.NeedsInput() {
+		if held, err := c.launch(ctx, e, &config); err != nil || held != nil {
+			return held, err
+		}
+	}
 	if err := c.save(e, "create"); err != nil {
 		return nil, err
 	}
-	id, err := c.Engine.CreateContainer(ctx, e.Name, c.config(e))
+	id, err := c.Engine.CreateContainer(ctx, e.Name, config)
 	if err != nil {
 		// The engine may have created it and lost the answer: look by name.
 		ctr, inspectErr := c.Engine.InspectContainer(ctx, e.Name)
@@ -1170,11 +1210,73 @@ func (c *Controller) vanished(e *Execution) (*Item, error) {
 
 // start records the intent, starts, and settles a lost answer from the
 // container's observed state.
-func (c *Controller) start(ctx context.Context, state *ProjectState, e *Execution) (*Item, error) {
-	if err := c.save(e, "start"); err != nil {
-		return nil, err
+func (c *Controller) start(ctx context.Context, state *ProjectState, e *Execution, r Request) (*Item, error) {
+	var att *dockerengine.Attachment
+	var in dockerlaunch.Input
+	// resumed is a start an interruption cut off after the launcher took its
+	// input and started the command.
+	resumed := false
+	if e.Input != nil {
+		in = r.Inputs[e.Service]
+		// What a started launcher did is settled first: a command that ran
+		// with its values is kept whatever the request now carries.
+		if ctr, err := c.Engine.InspectContainer(ctx, e.ContainerID); err == nil && !ctr.Started().IsZero() {
+			// The launcher starts the command only with its complete input;
+			// one still waiting, or stopped, lost its stdin with the
+			// connection that was to deliver it.
+			waiting := false
+			if ctr.State.Running {
+				if waiting, err = c.waiting(ctx, e.ContainerID); err != nil && !dockerengine.IsNotFound(err) {
+					return nil, c.engineFailure(err)
+				}
+			}
+			failed := false
+			if !ctr.State.Running && ctr.State.ExitCode == dockerlaunch.ExitCode {
+				// The launcher reports a failure on stderr; its Ready line on
+				// stdout shares the prefix.
+				var stderr bytes.Buffer
+				if err := c.Engine.Logs(ctx, e.ContainerID, 20, io.Discard, &stderr); err != nil && !dockerengine.IsNotFound(err) {
+					return nil, c.engineFailure(err)
+				}
+				failed = launcherMessage(stderr.String()) != ""
+			}
+			if waiting || failed {
+				return c.discard(ctx, e, "the values for "+e.Service+" were not delivered before an interruption", c.guide("project", r.Op, e.Command))
+			}
+			// Any other state means the command ran with its values; a job
+			// that already finished is collected, not run again.
+			resumed = true
+		}
+		if !resumed {
+			if _, ok := r.Inputs[e.Service]; !ok {
+				return c.discard(ctx, e, e.Service+" receives profile values, and the request carries none", c.guide("project", r.Op, e.Command))
+			}
+			if err := CheckInput(e.Service, in); err != nil {
+				return c.discard(ctx, e, err.Error(), nil)
+			}
+			if held, err := c.verifyLauncher(ctx, e); err != nil || held != nil {
+				return held, err
+			}
+			// The start event this start causes is not a restart to deliver to.
+			c.Inputs.claim(e.ContainerID)
+			defer c.Inputs.release(e.ContainerID)
+			var err error
+			if att, err = c.Engine.Attach(ctx, e.ContainerID); err != nil {
+				if dockerengine.IsNotFound(err) {
+					return c.vanished(e)
+				}
+				return nil, c.engineFailure(err)
+			}
+			defer att.Close()
+		}
 	}
-	startErr := c.Engine.StartContainer(ctx, e.ContainerID)
+	var startErr error
+	if !resumed {
+		if err := c.save(e, "start"); err != nil {
+			return nil, err
+		}
+		startErr = c.Engine.StartContainer(ctx, e.ContainerID)
+	}
 	ctr, err := c.Engine.InspectContainer(ctx, e.ContainerID)
 	if dockerengine.IsNotFound(err) {
 		return c.vanished(e)
@@ -1192,6 +1294,25 @@ func (c *Controller) start(ctx context.Context, state *ProjectState, e *Executio
 		return c.discard(ctx, e, "the engine could not start "+e.Service+": "+oneLine(startErr.Error()), c.guide("docker", "serve", "check"))
 	}
 	started := ctr.Started()
+	if att != nil {
+		if err := deliver(ctx, att, in); err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return c.discard(ctx, e, "the launcher of "+e.Service+" did not start it: "+oneLine(err.Error()), nil)
+		}
+		delivered := c.now()
+		e.Input.Version, e.Input.Select, e.Input.DeliveredAt, e.Input.Secret = in.Version, in.Select, &delivered, len(in.Patterns) > 0
+		c.Inputs.put(e.ContainerID, in, started)
+	}
+	if resumed {
+		delivered := c.now()
+		e.Input.DeliveredAt = &delivered
+		// Only the values it received mask its output.
+		if in.Version != "" && in.Version == e.Input.Version {
+			c.Inputs.put(e.ContainerID, in, started)
+		}
+	}
 	e.Phase, e.StartedAt = PhaseRunning, &started
 	if e.Kind == dockerspec.KindService {
 		state.Services[e.Service] = e.ID
@@ -1246,6 +1367,7 @@ func (c *Controller) remove(ctx context.Context, e *Execution) error {
 	if err := c.Engine.RemoveContainer(ctx, e.ContainerID); err != nil && !dockerengine.IsNotFound(err) {
 		return c.engineFailure(err)
 	}
+	c.Inputs.forget(e.ContainerID)
 	e.Removed = true
 	return c.save(e, "")
 }
@@ -1302,7 +1424,7 @@ func (c *Controller) job(ctx context.Context, state *ProjectState, e *Execution,
 			}
 			return Item{}, err
 		}
-		if held, err := c.start(ctx, state, e); err != nil || held != nil {
+		if held, err := c.start(ctx, state, e, r); err != nil || held != nil {
 			if held != nil {
 				return *held, err
 			}
@@ -1318,7 +1440,45 @@ func (c *Controller) job(ctx context.Context, state *ProjectState, e *Execution,
 		return Item{}, c.engineFailure(err)
 	}
 	var stdout, stderr capped
-	if err := c.Engine.Logs(ctx, e.ContainerID, 0, &stdout, &stderr); err != nil && !dockerengine.IsNotFound(err) {
+	// The recorded output never holds a secret value of the job's input.
+	var outW, errW io.Writer = &stdout, &stderr
+	var closers []io.Closer
+	if e.Input != nil {
+		in, ok := c.Inputs.get(e.ContainerID)
+		if given := r.Inputs[e.Service]; !ok && given.Version != "" && given.Version == e.Input.Version {
+			in, ok = given, true
+		}
+		if !ok && e.Input.Secret {
+			// The values the job received changed before its output was
+			// read: it cannot be masked, so it is not kept.
+			ended := c.now()
+			e.Phase, e.ExitCode, e.EndedAt = PhaseExited, &code, &ended
+			e.Reason = "its output was not kept: the values it received changed before Devtools could mask it"
+			e.Logs = &JobLogs{}
+			if err := c.save(e, ""); err != nil {
+				return Item{}, err
+			}
+			if err := c.remove(ctx, e); err != nil {
+				return Item{}, err
+			}
+			return c.jobItem(e), nil
+		}
+		mo, err := masked(&stdout, in.Patterns)
+		if err != nil {
+			return Item{}, err
+		}
+		me, err := masked(&stderr, in.Patterns)
+		if err != nil {
+			_ = mo.Close()
+			return Item{}, err
+		}
+		outW, errW, closers = mo, me, []io.Closer{mo, me}
+	}
+	logsErr := c.Engine.Logs(ctx, e.ContainerID, 0, outW, errW)
+	for _, closer := range closers {
+		_ = closer.Close()
+	}
+	if err := logsErr; err != nil && !dockerengine.IsNotFound(err) {
 		return Item{}, c.engineFailure(err)
 	}
 	ended := c.now()

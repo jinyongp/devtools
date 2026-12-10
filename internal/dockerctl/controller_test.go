@@ -34,7 +34,16 @@ type faulty struct {
 	// cancelCreate cancels the request after the engine created the
 	// container, as an interrupted controller would.
 	cancelCreate atomic.Pointer[context.CancelFunc]
+	// dieAfterStart, once a container was seen started, ends the request at
+	// the controller's next clock read, as a controller that died would.
+	dieAfterStart, dying atomic.Bool
+	// loseAfterStart loses the answer of the first inspect that sees a
+	// started container.
+	loseAfterStart atomic.Bool
 }
+
+// errDied is what a controller that died in the middle of a request leaves.
+var errDied = errors.New("the controller died")
 
 func (f *faulty) RemoveContainer(ctx context.Context, id string) error {
 	if lose(&f.failRemove) {
@@ -92,7 +101,14 @@ func (f *faulty) InspectContainer(ctx context.Context, id string) (dockerengine.
 	if lose(&f.loseInspect) {
 		return dockerengine.Container{}, errLost
 	}
-	return f.Engine.InspectContainer(ctx, id)
+	ctr, err := f.Engine.InspectContainer(ctx, id)
+	if err == nil && !ctr.Started().IsZero() && f.dieAfterStart.Swap(false) {
+		f.dying.Store(true)
+	}
+	if err == nil && !ctr.Started().IsZero() && f.loseAfterStart.Swap(false) {
+		return dockerengine.Container{}, errLost
+	}
+	return ctr, err
 }
 
 type fixture struct {
@@ -107,6 +123,8 @@ type fixture struct {
 	cancelNext bool
 	// prepareErr makes reading the project fail.
 	prepareErr error
+	// launcherVolume holds the launcher the test built.
+	launcherVolume string
 }
 
 func docker(t *testing.T, args ...string) string {
@@ -815,7 +833,7 @@ func TestJobRecordsExitAndCleansUp(t *testing.T) {
 		t.Fatalf("job container left: %v", got)
 	}
 	var stdout, stderr bytes.Buffer
-	if err := f.c.Logs(context.Background(), "migrate", 0, &stdout, &stderr); err != nil || stderr.String() != "to-stderr\n" {
+	if err := f.c.Logs(context.Background(), "migrate", 0, nil, &stdout, &stderr); err != nil || stderr.String() != "to-stderr\n" {
 		t.Fatalf("job logs %q %q %v", stdout.String(), stderr.String(), err)
 	}
 	if replay := f.must("run", []string{"migrate"}, id); !replay.Replayed || *replay.Items[1].ExitCode != 4 {

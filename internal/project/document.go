@@ -292,9 +292,14 @@ func Effective(p Context) map[string]any {
 		if c.Ready != nil {
 			ready = map[string]any{"exec": c.Ready.Exec, "timeout": c.Ready.Duration().String()}
 		}
-		commands[name] = map[string]any{"exec": c.Exec, "inject": c.Inject, "env": c.Env, "selection": selection, "output": out, "stdout": c.Stdout, "stderr": c.Stderr, "values_update": c.ValueUpdatePolicy(), "serve": append([]string{}, c.Serve...), "bind": c.Bind, "ready": ready, "requirements": r}
+		commands[name] = map[string]any{"exec": c.Exec, "compose": c.Compose, "inject": c.Inject, "env": c.Env, "selection": selection, "output": out, "stdout": c.Stdout, "stderr": c.Stderr, "values_update": c.ValueUpdatePolicy(), "serve": append([]string{}, c.Serve...), "bind": c.Bind, "ready": ready, "requirements": r}
 	}
-	return map[string]any{"profile": p.Profile, "bundle": p.Bundle, "env_files": p.EnvFiles, "ports": p.Ports, "proxies": p.Proxies, "commands": commands}
+	var ingress *Ingress
+	if p.Ingress != nil {
+		value := p.Ingress.WithDefaults()
+		ingress = &value
+	}
+	return map[string]any{"profile": p.Profile, "bundle": p.Bundle, "env_files": p.EnvFiles, "ports": p.Ports, "proxies": p.Proxies, "docker_proxies": p.DockerProxies, "compose": p.Compose, "ingress": ingress, "commands": commands}
 }
 
 // EncodeValue writes new TOML tokens. Existing source tokens are kept by the editor.

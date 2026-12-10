@@ -114,6 +114,10 @@ func (s *Server) validateProjectCommand(ctx context.Context, p project.Context, 
 func (s *Server) preflightProjectCommand(ctx context.Context, p project.Context, name string, envOverride *string) *protocol.Error {
 	return s.checkSelectedProjectCommand(ctx, p, name, envOverride, nil, false)
 }
+
+// projectUpWords is what the dashboard asks for when it starts a command.
+func projectUpWords(names []string) []string { return append([]string{"project", "up"}, names...) }
+
 func (s *Server) checkSelectedProjectCommand(ctx context.Context, p project.Context, name string, envOverride, bundle *string, validate bool) *protocol.Error {
 	current, err := profilekey.ResolveProject(filepath.Dir(s.data), p.Root, "")
 	if err != nil {
@@ -121,6 +125,9 @@ func (s *Server) checkSelectedProjectCommand(ctx context.Context, p project.Cont
 	}
 	if current.Root != p.Root || current.Profile != p.Profile {
 		return protocol.NewError("instance_conflict", "Project identity changed.", 3, nil)
+	}
+	if err := execution.DockerModeError(current, []string{name}, current.Root, "system_write", projectUpWords); err != nil {
+		return err
 	}
 	command, err := execution.ResolveConfigured(current, name, envOverride, nil)
 	if err != nil {
@@ -263,6 +270,11 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request) {
 			}
 			if p.Profile != req.Profile {
 				s.invalidAction(w)
+				return
+			}
+			// Refuse a Compose target before the start receipt and attempt exist.
+			if e := execution.DockerModeError(p, []string{req.Process.Command}, p.Root, "system_write", projectUpWords); e != nil {
+				s.apiError(w, e)
 				return
 			}
 			req.Process.Directory = p.Root

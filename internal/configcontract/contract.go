@@ -20,7 +20,7 @@ import (
 )
 
 const Limit = 2 << 20
-const schemaURL = "urn:devtools:config-contract:protocol-28"
+const schemaURL = "urn:devtools:config-contract:protocol-29"
 
 //go:embed schema.json
 var schemaBytes []byte

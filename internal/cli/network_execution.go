@@ -251,7 +251,7 @@ func (a *App) prepareNetworkForExecution(ctx context.Context, p project.Context,
 					command = foreground.command
 				} else {
 					var e *protocol.Error
-					command, e = execution.ResolveConfigured(p, name, overrides[name], nil)
+					command, e = execution.ResolveHostExecution(p, name, overrides[name], nil)
 					if e != nil {
 						return nil, e
 					}
@@ -583,7 +583,7 @@ func (a *App) preflightSelectedNetworkSnapshot(ctx context.Context, p project.Co
 	if current.Root != p.Root || current.Profile != p.Profile {
 		return portFailure("instance_conflict")
 	}
-	command, e := execution.ResolveConfigured(current, name, env, nil)
+	command, e := execution.ResolveHostExecution(current, name, env, nil)
 	if e != nil {
 		return e
 	}

@@ -13,14 +13,16 @@ import (
 )
 
 type projectCommandSummary struct {
-	ValuesUpdate string        `json:"values_update"`
-	Selection    string        `json:"selection"`
-	Output       redact.Policy `json:"output"`
-	Name         string        `json:"name"`
-	Exec         []string      `json:"exec"`
-	Inject       bool          `json:"inject"`
-	Env          string        `json:"env"`
-	Serve        []string      `json:"serve"`
+	ValuesUpdate string                  `json:"values_update"`
+	Selection    string                  `json:"selection"`
+	Output       redact.Policy           `json:"output"`
+	Name         string                  `json:"name"`
+	Mode         string                  `json:"mode"`
+	Compose      *project.ComposeService `json:"compose"`
+	Exec         []string                `json:"exec"`
+	Inject       bool                    `json:"inject"`
+	Env          string                  `json:"env"`
+	Serve        []string                `json:"serve"`
 }
 
 type projectCommandBinding struct {
@@ -48,6 +50,8 @@ type projectCommandDetails struct {
 	Selection    string                           `json:"selection"`
 	Output       redact.Policy                    `json:"output"`
 	Name         string                           `json:"name"`
+	Mode         string                           `json:"mode"`
+	Compose      *project.ComposeService          `json:"compose"`
 	Exec         []string                         `json:"exec"`
 	Inject       bool                             `json:"inject"`
 	Env          string                           `json:"env"`
@@ -63,11 +67,20 @@ func projectCommandSummarySchema() map[string]any {
 		"output":        outputPolicySchema(),
 		"selection":     stringSchema(),
 		"name":          stringSchema(),
+		"mode":          map[string]any{"enum": []string{"host", "docker"}},
+		"compose":       projectCommandComposeSchema(),
 		"exec":          map[string]any{"type": "array", "items": stringSchema()},
 		"inject":        map[string]any{"type": "boolean"},
 		"env":           stringSchema(),
 		"serve":         map[string]any{"type": "array", "items": stringSchema()},
-	}, "name", "exec", "inject", "env", "serve")
+	}, "name", "mode", "compose", "exec", "inject", "env", "serve")
+}
+
+// A Compose target's exec is an optional override of the image command.
+func projectCommandComposeSchema() map[string]any {
+	compose := object(map[string]any{"service": stringSchema()}, "service")
+	compose["type"] = []string{"object", "null"}
+	return compose
 }
 
 func projectCommandRequirementsSchema() map[string]any {
@@ -103,7 +116,7 @@ func projectCommandDetailsSchema() map[string]any {
 	fields["bind"] = map[string]any{"type": "object", "additionalProperties": binding}
 	fields["requirements"] = projectCommandRequirementsSchema()
 	fields["ready"] = ready
-	return object(fields, "name", "exec", "inject", "env", "serve", "bind", "requirements", "ready")
+	return object(fields, "name", "mode", "compose", "exec", "inject", "env", "serve", "bind", "requirements", "ready")
 }
 
 func (a *App) registerCommands() {
@@ -213,6 +226,8 @@ func summarizeProjectCommand(name string, command project.Command) projectComman
 		ValuesUpdate: command.ValueUpdatePolicy(),
 		Output:       redact.Policy{Mode: command.Output, Stdout: command.Stdout, Stderr: command.Stderr}.Normalize(),
 		Name:         name,
+		Mode:         command.Mode(),
+		Compose:      command.Compose,
 		Exec:         append([]string{}, command.Exec...),
 		Inject:       command.Inject,
 		Env:          command.Env,
@@ -239,6 +254,8 @@ func describeProjectCommand(name string, command project.Command, requirements p
 		ValuesUpdate: command.ValueUpdatePolicy(),
 		Output:       redact.Policy{Mode: command.Output, Stdout: command.Stdout, Stderr: command.Stderr}.Normalize(),
 		Name:         name,
+		Mode:         command.Mode(),
+		Compose:      command.Compose,
 		Exec:         append([]string{}, command.Exec...),
 		Inject:       command.Inject,
 		Env:          command.Env,

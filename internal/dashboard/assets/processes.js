@@ -98,7 +98,10 @@ async function loadProcesses(version) {
         if(generation!==version)return;
         available.replaceChildren();
         for(const port of details.ports)text("p",`${port.name}: 127.0.0.1:${port.port}`,available);
-        for(const command of details.commands)startProcess(available,current,instance.directory,command.name);
+        for(const command of details.commands){
+          if(command.guidance)text("p",`${command.name} runs as a Compose service. Start it with: ${command.guidance}`,available);
+          else startProcess(available,current,instance.directory,command.name);
+        }
       }catch(e){if(generation===version)notice(e.message);}});
     }
     const table=text("table","",panel);table.className="process-table";

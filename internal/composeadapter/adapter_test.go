@@ -129,7 +129,8 @@ func TestSpecTranslatesManagedService(t *testing.T) {
 	if len(spec.Labels) != 5 || spec.Labels[dockerspec.LabelProject] != "shop" || spec.Labels[dockerspec.LabelService] != "api" || spec.Labels[dockerspec.LabelOneoff] != "False" || spec.Labels[dockerspec.LabelContainerNumber] != "1" || len(spec.Labels[dockerspec.LabelConfigHash]) != 64 {
 		t.Fatalf("labels %v", spec.Labels)
 	}
-	if spec.Provenance.ProjectDirectory != "/workspace" || !strings.HasPrefix(spec.Provenance.ModelHash, "sha256:") {
+	// The directory is recorded as resolved on this host (a drive is added on Windows).
+	if spec.Provenance.ProjectDirectory != realPath("/workspace") || !strings.HasPrefix(spec.Provenance.ModelHash, "sha256:") {
 		t.Fatalf("provenance %+v", spec.Provenance)
 	}
 	// The command line still holds a literal `$` for the shell to expand.
@@ -380,8 +381,15 @@ func TestWatchPathFollowsLinks(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(project, "app"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// A dangling link out of the project, and a link loop.
+	if err := os.Symlink(filepath.Join(outside, "missing"), filepath.Join(project, "dangling")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("loop", filepath.Join(project, "loop")); err != nil {
+		t.Fatal(err)
+	}
 	project = realPath(project)
-	for _, tc := range []struct{ path, want string }{{"esc", "is outside the project directory"}, {"app", ""}} {
+	for _, tc := range []struct{ path, want string }{{"esc", "is outside the project directory"}, {"esc/missing", "is outside the project directory"}, {"dangling", "is outside the project directory"}, {"dangling/below", "is outside the project directory"}, {"loop", "is outside the project directory"}, {"app", ""}, {"app/missing", ""}} {
 		model := strings.ReplaceAll(model, `"path": "/workspace/app"`, `"path": `+strconvQuote(filepath.Join(project, tc.path)))
 		m, err := Parse([]byte(model), project)
 		if err != nil {

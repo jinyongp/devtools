@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -51,10 +52,14 @@ type Model struct {
 	Name      string
 	Hash      string
 	Directory string
-	services  map[string]map[string]json.RawMessage
-	volumes   map[string]topVolume
-	networks  map[string]topNetwork
-	secrets   map[string]topSecret
+	// lexical is the directory before resolving links. Compose on Linux
+	// prints paths under the resolved directory; on other hosts it may keep
+	// the directory as given.
+	lexical  string
+	services map[string]map[string]json.RawMessage
+	volumes  map[string]topVolume
+	networks map[string]topNetwork
+	secrets  map[string]topSecret
 }
 
 type topVolume struct {
@@ -93,19 +98,55 @@ func Parse(data []byte, projectDirectory string) (*Model, error) {
 		return nil, fmt.Errorf("Compose config output has no project name")
 	}
 	sum := sha256.Sum256(data)
-	return &Model{Name: raw.Name, Hash: "sha256:" + hex.EncodeToString(sum[:]), Directory: realPath(projectDirectory), services: raw.Services, volumes: raw.Volumes, networks: raw.Networks, secrets: raw.Secrets}, nil
+	return &Model{Name: raw.Name, Hash: "sha256:" + hex.EncodeToString(sum[:]), Directory: realPath(projectDirectory), lexical: absolute(projectDirectory), services: raw.Services, volumes: raw.Volumes, networks: raw.Networks, secrets: raw.Secrets}, nil
+}
+
+func absolute(path string) string {
+	if resolved, err := filepath.Abs(path); err == nil {
+		return resolved
+	}
+	return filepath.Clean(path)
 }
 
 // realPath resolves symbolic links and relative forms the way Compose does
 // for the paths it prints. A path that does not exist stays lexical.
-func realPath(path string) string {
+func realPath(path string) string { return resolveWithin(path, 40) }
+
+// resolveWithin resolves at most depth links. A missing leaf still resolves
+// through the links of its existing ancestors, and a dangling link through
+// its target, so a link out of the project cannot hide behind a path that
+// does not exist yet. A link loop resolves to "", which no directory contains.
+func resolveWithin(path string, depth int) string {
 	if absolute, err := filepath.Abs(path); err == nil {
 		path = absolute
 	}
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		return resolved
 	}
-	return filepath.Clean(path)
+	if depth == 0 {
+		return ""
+	}
+	path = filepath.Clean(path)
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path
+	}
+	parent = resolveWithin(parent, depth-1)
+	if parent == "" {
+		return ""
+	}
+	path = filepath.Join(parent, filepath.Base(path))
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Readlink(path)
+		if err != nil {
+			return ""
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(parent, target)
+		}
+		return resolveWithin(target, depth-1)
+	}
+	return path
 }
 
 // supportedFields lists every service field a managed service may use.
@@ -444,8 +485,12 @@ func (m *Model) decode(name string, targets map[string]string, p project.Context
 			}
 			// Compose prints the path without resolving links inside the project,
 			// so a link pointing elsewhere is checked by where it resolves.
-			relative, inside := within(m.Directory, rule.Path)
-			if resolved := realPath(rule.Path); inside && resolved != filepath.Clean(rule.Path) {
+			path := absolute(rule.Path)
+			relative, inside := within(m.Directory, path)
+			if !inside {
+				relative, inside = within(m.lexical, path)
+			}
+			if resolved := realPath(path); inside && resolved != path {
 				_, inside = within(m.Directory, resolved)
 			}
 			if !inside {

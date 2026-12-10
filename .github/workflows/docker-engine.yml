@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: docker-desktop-${{ github.ref }}
+  group: docker-engine-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
       - name: Probe engine boundaries
         timeout-minutes: 10
-        run: python3 -B verify/docker_desktop_probe.py --evidence "$RUNNER_TEMP/evidence/engine-linux-rootful.json"
+        run: python3 -B verify/docker_engine_probe.py --evidence "$RUNNER_TEMP/evidence/engine-linux-rootful.json"
       - name: Probe Compose Watch with the runner Compose
         if: always()
         timeout-minutes: 10
@@ -89,7 +89,7 @@ jobs:
           exit 1
       - name: Probe engine boundaries
         timeout-minutes: 10
-        run: python3 -B verify/docker_desktop_probe.py --socket "$XDG_RUNTIME_DIR/docker.sock" --evidence "$RUNNER_TEMP/evidence/engine-linux-rootless.json"
+        run: python3 -B verify/docker_engine_probe.py --socket "$XDG_RUNTIME_DIR/docker.sock" --evidence "$RUNNER_TEMP/evidence/engine-linux-rootless.json"
       - name: Probe Compose Watch
         if: always()
         timeout-minutes: 10
@@ -132,7 +132,7 @@ jobs:
           exit 1
       - name: Probe engine boundaries
         timeout-minutes: 10
-        run: python3 -B verify/docker_desktop_probe.py --docker /Applications/Docker.app/Contents/Resources/bin/docker --evidence "$RUNNER_TEMP/evidence/docker-desktop-macos-intel.json"
+        run: python3 -B verify/docker_engine_probe.py --docker /Applications/Docker.app/Contents/Resources/bin/docker --evidence "$RUNNER_TEMP/evidence/docker-desktop-macos-intel.json"
       - name: Probe Compose Watch
         if: always()
         timeout-minutes: 10
@@ -181,7 +181,7 @@ jobs:
           exit 1
       - name: Probe engine boundaries
         timeout-minutes: 10
-        run: python -B verify/docker_desktop_probe.py --docker 'C:\Program Files\Docker\Docker\resources\bin\docker.exe' --evidence "$env:RUNNER_TEMP\evidence\docker-desktop-windows.json"
+        run: python -B verify/docker_engine_probe.py --docker 'C:\Program Files\Docker\Docker\resources\bin\docker.exe' --evidence "$env:RUNNER_TEMP\evidence\docker-desktop-windows.json"
       - name: Probe Compose Watch
         if: always()
         timeout-minutes: 10

@@ -51,8 +51,11 @@ type Execution struct {
 	// Restarts counts starts observed after Devtools started the container,
 	// such as a Compose Watch sync+restart.
 	Restarts int `json:"restarts,omitempty"`
-	// Logs keeps the output of a finished job whose container was removed.
+	// Logs keeps the output of a finished job whose container was removed,
+	// with the secret values of its input masked.
 	Logs *JobLogs `json:"logs,omitempty"`
+	// Input is set for a service that receives profile values.
+	Input *InputRecord `json:"input,omitempty"`
 }
 
 // JobLogs is the bounded output a job left before its container was removed.

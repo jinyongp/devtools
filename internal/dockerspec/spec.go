@@ -10,6 +10,7 @@ import (
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -210,6 +211,20 @@ var (
 	volumePattern  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 )
 
+// SecretDir is the directory secret files are written into, and LauncherDir
+// where the launcher volume is mounted read-only.
+const (
+	SecretDir   = "/run/secrets"
+	LauncherDir = "/devtools-launcher"
+)
+
+// NeedsInput reports a service that receives profile values: injected
+// values or Compose secrets. Such a service starts through the launcher
+// with an input the devtools service prepared.
+func (s Spec) NeedsInput() bool {
+	return s.Values.Inject || len(s.Secrets) > 0
+}
+
 // Validate checks the spec before any engine effect. Reserved names the
 // volumes of the Devtools and control services, which a managed container
 // must never mount.
@@ -272,7 +287,31 @@ func (s Spec) Validate(reserved map[string]bool) []Rejection {
 		if secret.Mode > 0o777 {
 			reject(field, "mode %o is not a file permission", secret.Mode)
 		}
+		// The launcher writes secret files into a tmpfs it mounts there, so
+		// no image directory is hidden.
+		if path.Dir(secret.Target) != SecretDir || path.Base(secret.Target) != path.Clean(path.Base(secret.Target)) || strings.HasPrefix(path.Base(secret.Target), ".") {
+			reject(field, "target %s must be a file directly in %s", secret.Target, SecretDir)
+		}
+		for _, id := range []string{secret.UID, secret.GID} {
+			if id != "" {
+				if n, err := strconv.Atoi(id); err != nil || n < 0 {
+					reject(field, "uid and gid must be numbers")
+				}
+			}
+		}
 		claim(field, secret.Target)
+	}
+	// The secret tmpfs and the launcher take these directories whole.
+	taken := []string{LauncherDir}
+	if len(s.Secrets) > 0 {
+		taken = append(taken, SecretDir)
+	}
+	for i, v := range s.Volumes {
+		for _, dir := range taken {
+			if target := path.Clean(v.Target); target == dir || strings.HasPrefix(target, dir+"/") {
+				reject(fmt.Sprintf("volumes[%d]", i), "target %s is where Docker mode mounts %s", v.Target, dir)
+			}
+		}
 	}
 	for i, sync := range s.Sync {
 		field := fmt.Sprintf("develop.watch[%d]", i)

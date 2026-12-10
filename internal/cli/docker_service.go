@@ -157,9 +157,10 @@ func (a *App) runController(ctx context.Context, streams IO, base dockermode.Sta
 	guide := dockerGuide(base.Project)
 	recreate := []string{"docker", "compose", "-p", base.Project, "up", "-d", "--wait", controlService.compose}
 	last := ""
-	handle, report := a.controlHandler(base, client, filepath.Join(filepath.Dir(path), "state"), recreate, func(line string) {
+	handle, report, watch := a.controlHandler(base, client, filepath.Join(filepath.Dir(path), "state"), recreate, func(line string) {
 		_, _ = fmt.Fprintf(streams.Err, "devtools docker controller: %s\n", line)
 	})
+	go watch(ctx)
 	write := func(entry dockermode.Record) {
 		if err := dockermode.WriteRecord(record, entry); err != nil {
 			_, _ = fmt.Fprintf(streams.Err, "devtools docker controller: cannot write %s: %v\n", record, err)

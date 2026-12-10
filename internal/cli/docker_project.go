@@ -32,10 +32,6 @@ const dockerModeEnv = "DEVTOOLS_DOCKER_MODE"
 
 func dockerMode() bool { return os.Getenv(dockerModeEnv) == "1" }
 
-// dockerOptionsLater are inputs that Docker mode does not deliver yet; they
-// are refused rather than ignored.
-var dockerOptionsLater = []string{"env", "bundle"}
-
 // dockerTargets splits names into Compose targets and refuses the rest:
 // inside the image only Compose targets run, host commands stay with the
 // devtools installed on the host.
@@ -70,8 +66,9 @@ func dockerComposeTargets(p project.Context) []string {
 }
 
 // callControl sends one operation and turns its refusal or failure into the
-// same errors `docker serve check` reports.
-func (a *App) callControl(ctx context.Context, profile string, request dockermode.Request, out any) *protocol.Error {
+// same errors `docker serve check` reports. prepare, when set, completes the
+// request once the Compose project is known, before anything is sent.
+func (a *App) callControl(ctx context.Context, profile string, request dockermode.Request, out any, prepare ...func(composeProject string, request *dockermode.Request) *protocol.Error) *protocol.Error {
 	// The control channel serves one Compose project; this container's
 	// devtools service names it, as `docker serve check` does.
 	servePath, e := a.dockerSocket(serveService, false)
@@ -112,6 +109,11 @@ func (a *App) callControl(ctx context.Context, profile string, request dockermod
 			if entry.Storage == profile && entry.Name != "" {
 				request.ProfileName = entry.Name
 			}
+		}
+	}
+	for _, complete := range prepare {
+		if e := complete(serve.Project, &request); e != nil {
+			return e
 		}
 	}
 	path, e := a.dockerSocket(controlService, false)
@@ -168,11 +170,6 @@ func (a *App) dockerLifecycle(ctx context.Context, request Request, action strin
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range dockerOptionsLater {
-		if _, explicit := request.OptionOffsets[name]; explicit {
-			return nil, argumentError("--"+name+" is not available in Docker mode yet.", name)
-		}
-	}
 	names := request.Args
 	if action == lifecycle.ActionDown && len(names) == 0 {
 		names = dockerComposeTargets(p)
@@ -198,7 +195,11 @@ func (a *App) dockerLifecycle(ctx context.Context, request Request, action strin
 	}
 	var result dockerctl.Result
 	if len(names) > 0 {
-		if err := a.callControl(ctx, p.Profile, call, &result); err != nil {
+		var prepare []func(string, *dockermode.Request) *protocol.Error
+		if action != lifecycle.ActionDown {
+			prepare = append(prepare, a.withDockerInputs(ctx, p, names, dockerInputChoice(request)))
+		}
+		if err := a.callControl(ctx, p.Profile, call, &result, prepare...); err != nil {
 			return nil, err
 		}
 	} else {
@@ -305,7 +306,27 @@ func (a *App) dockerLogs(ctx context.Context, request Request) (any, *protocol.E
 		Command string `json:"command"`
 		Content string `json:"content"`
 	}
-	if err := a.callControl(ctx, p.Profile, dockermode.Request{Op: "logs", Commands: request.Args[:1]}, &logs); err != nil {
+	// The values of the service, read again, let the control service mask
+	// its logs after it restarted; a locked vault leaves that to the values
+	// it still holds. They are read with the env and bundle the service
+	// started with, which its status names.
+	choice := inputChoice{}
+	var status dockerctl.Status
+	if a.callControl(ctx, p.Profile, dockermode.Request{Op: "services"}, &status) == nil {
+		for _, s := range status.Services {
+			if s.Command == request.Args[0] && s.Values != nil {
+				env, bundle := s.Values.Env, s.Values.Bundle
+				choice = inputChoice{env: &env, bundle: &bundle}
+			}
+		}
+	}
+	reread := func(composeProject string, call *dockermode.Request) *protocol.Error {
+		if inputs, e := a.dockerInputs(ctx, p, composeProject, call.Commands, choice); e == nil {
+			call.Inputs = inputs
+		}
+		return nil
+	}
+	if err := a.callControl(ctx, p.Profile, dockermode.Request{Op: "logs", Commands: request.Args[:1]}, &logs, reread); err != nil {
 		return nil, err
 	}
 	return map[string]any{"id": logs.ID, "command": logs.Command, "content": logs.Content}, nil
@@ -318,7 +339,7 @@ func (a *App) dockerRun(ctx context.Context, streams IO, request Request) (any, 
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range append([]string{"profile", "replace", "proxy", "no-proxy"}, dockerOptionsLater...) {
+	for _, name := range []string{"profile", "replace", "proxy", "no-proxy"} {
 		if _, explicit := request.OptionOffsets[name]; explicit {
 			return nil, argumentError("--"+name+" is not available in Docker mode yet.", name)
 		}
@@ -330,7 +351,7 @@ func (a *App) dockerRun(ctx context.Context, streams IO, request Request) (any, 
 		return nil, err
 	}
 	var result dockerctl.Result
-	if err := a.callControl(ctx, p.Profile, dockermode.Request{Op: "run", RequestID: tasks.ID(), Commands: request.Args}, &result); err != nil {
+	if err := a.callControl(ctx, p.Profile, dockermode.Request{Op: "run", RequestID: tasks.ID(), Commands: request.Args}, &result, a.withDockerInputs(ctx, p, request.Args, dockerInputChoice(request))); err != nil {
 		return nil, err
 	}
 	for _, item := range result.Items {
@@ -375,11 +396,13 @@ func dockerItemError(item dockerctl.Item) *protocol.Error {
 // controlHandler serves lifecycle operations on the control socket. The
 // engine is checked for every operation; the project is read only when a
 // request is new, and everything after works from the recorded specs.
-func (a *App) controlHandler(base dockermode.Status, client *dockermode.EngineClient, state string, recreate []string, log func(string)) (dockermode.Handler, func(context.Context)) {
+func (a *App) controlHandler(base dockermode.Status, client *dockermode.EngineClient, state string, recreate []string, log func(string)) (dockermode.Handler, func(context.Context), func(context.Context)) {
 	guide := dockerGuide(base.Project)
 	// One lock covers the records of every profile: a request reads the
 	// other profiles' records to tell their containers from unknown ones.
 	var store sync.Mutex
+	// The values this service delivered stay in its memory only.
+	inputs := &dockerctl.Inputs{}
 	// controller serves one request. A request without a profile, such as
 	// the startup volume report, works from the shared base, where every
 	// profile's records count as another profile's.
@@ -390,7 +413,7 @@ func (a *App) controlHandler(base dockermode.Status, client *dockermode.EngineCl
 		if condition != nil {
 			return nil, &dockermode.Failure{Code: condition.Code, Message: condition.Message, Next: condition.Next}
 		}
-		c := &dockerctl.Controller{Engine: dockerengine.New(a.dockerEngineSocket()), Store: dockerctl.Store{Root: state, Base: state}, Project: base.Project, EngineID: engine.ID, Workspace: base.Directory, Guide: guide, Lock: &store}
+		c := &dockerctl.Controller{Engine: dockerengine.New(a.dockerEngineSocket()), Store: dockerctl.Store{Root: state, Base: state}, Project: base.Project, EngineID: engine.ID, Workspace: base.Directory, Guide: guide, Lock: &store, Inputs: inputs}
 		if r != nil {
 			id := dockerctl.Identity{Profile: r.Profile, Name: r.ProfileName, ProfileID: r.ProfileID, StorageGeneration: r.StorageGeneration, ReadAt: r.IdentityReadAt}
 			if !id.Valid() {
@@ -449,12 +472,12 @@ func (a *App) controlHandler(base dockermode.Status, client *dockermode.EngineCl
 				tail = 2000
 			}
 			var content bytes.Buffer
-			if err := c.Logs(ctx, r.Commands[0], tail, &content, &content); err != nil {
+			if err := c.Logs(ctx, r.Commands[0], tail, r.Inputs, &content, &content); err != nil {
 				return nil, failure(err)
 			}
 			return map[string]any{"id": "", "command": r.Commands[0], "content": content.String()}, nil
 		}
-		result, err := c.Apply(ctx, dockerctl.Request{Op: r.Op, RequestID: r.RequestID, Commands: r.Commands, NewVolumes: r.NewVolumes, ReadyTimeout: r.ReadyTimeout}, prepare)
+		result, err := c.Apply(ctx, dockerctl.Request{Op: r.Op, RequestID: r.RequestID, Commands: r.Commands, NewVolumes: r.NewVolumes, ReadyTimeout: r.ReadyTimeout, Inputs: r.Inputs}, prepare)
 		return result, failure(err)
 	}
 	// report logs each unrecorded volume once, after the engine checks pass.
@@ -472,7 +495,22 @@ func (a *App) controlHandler(base dockermode.Status, client *dockermode.EngineCl
 			log("volume " + u.ID + " " + u.Reason + ". Next: " + strings.Join(u.Next, " "))
 		}
 	}
-	return handle, report
+	// watch delivers the values again to containers that restart, for as
+	// long as the service runs; it reconnects after the engine goes away.
+	watch := func(ctx context.Context) {
+		for ctx.Err() == nil {
+			if c, err := controller(ctx, nil); err == nil {
+				if err := c.Redeliver(ctx, log); err != nil && ctx.Err() == nil {
+					log("stopped following container restarts: " + err.Error())
+				}
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}
+	return handle, report, watch
 }
 
 // managedServices names the Compose services devtools.toml manages now, so

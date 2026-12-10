@@ -12,6 +12,7 @@ import (
 
 	"github.com/jinyongp/devtools/internal/cli"
 	"github.com/jinyongp/devtools/internal/dashboard"
+	"github.com/jinyongp/devtools/internal/dockerlaunch"
 	"github.com/jinyongp/devtools/internal/expose"
 	"github.com/jinyongp/devtools/internal/hosts"
 	"github.com/jinyongp/devtools/internal/netsetup"
@@ -51,6 +52,9 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	}
+	if len(os.Args) >= 2 && os.Args[1] == dockerlaunch.Command {
+		os.Exit(dockerlaunch.Main(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	if len(os.Args) == 3 && os.Args[1] == "__vault-session" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)

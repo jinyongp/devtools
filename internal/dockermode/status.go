@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/jinyongp/devtools/internal/dockerlaunch"
 )
 
 // Fixed paths inside the official image. The control socket and the control
@@ -67,6 +69,11 @@ type Request struct {
 	IdentityReadAt    time.Time `json:"identity_read_at,omitzero"`
 	// ReadyTimeout is an explicit readiness wait for each started service.
 	ReadyTimeout time.Duration `json:"ready_timeout,omitempty"`
+	// Inputs are the values the devtools service prepared for each Compose
+	// service the request may start; for logs, the values of the service
+	// read again to mask its output. They cross only the control socket
+	// between the two Devtools containers.
+	Inputs map[string]dockerlaunch.Input `json:"inputs,omitempty"`
 }
 
 type response struct {
@@ -114,8 +121,14 @@ const (
 	requestTimeout = 2 * time.Second
 	StatusTimeout  = 10 * time.Second
 	probeTimeout   = 2*StatusTimeout + 5*time.Second
-	requestLimit   = 4096
+	// requestLimit admits MaxInputs bytes of inputs and the rest of the
+	// request.
+	requestLimit = MaxInputs + 1<<20
 )
+
+// MaxInputs bounds the encoded inputs one request carries, with their
+// masking patterns.
+const MaxInputs = 2 * dockerlaunch.MaxPayload
 
 // Serve listens on path until ctx ends. Every connection must come from this
 // process's UID and name project (when project is set); status is computed

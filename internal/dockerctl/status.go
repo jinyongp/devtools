@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jinyongp/devtools/internal/dockerengine"
+	"github.com/jinyongp/devtools/internal/dockerlaunch"
 	"github.com/jinyongp/devtools/internal/dockerspec"
 )
 
@@ -25,8 +26,10 @@ type ServiceStatus struct {
 	ExitCode    *int       `json:"exit_code,omitempty"`
 	Image       string     `json:"image"`
 	Volumes     []string   `json:"volumes,omitempty"`
-	Reason      string     `json:"reason,omitempty"`
-	Next        []string   `json:"next,omitempty"`
+	// Values names the env and bundle the service's values were read with.
+	Values *dockerlaunch.Selection `json:"values,omitempty"`
+	Reason string                  `json:"reason,omitempty"`
+	Next   []string                `json:"next,omitempty"`
 }
 
 // Unrecorded is a container or volume that carries this project's labels
@@ -100,6 +103,10 @@ func (c *Controller) Status(ctx context.Context, managed []string) (Status, erro
 
 func (c *Controller) observe(ctx context.Context, e *Execution) (ServiceStatus, bool, error) {
 	s := ServiceStatus{Command: e.Command, Service: e.Service, ExecutionID: e.ID, ContainerID: e.ContainerID, RequestID: e.RequestID, Image: e.Spec.Image.ID, Reason: e.Reason, Restarts: e.Restarts, StartedAt: e.StartedAt, ExitCode: e.ExitCode}
+	if e.Input != nil {
+		selected := e.Input.Select
+		s.Values = &selected
+	}
 	if s.Reason == "dependency" {
 		s.Reason = ""
 	}
@@ -134,6 +141,19 @@ func (c *Controller) observe(ctx context.Context, e *Execution) (ServiceStatus, 
 		e.StartedAt = &started
 		changed = true
 		s.Restarts, s.StartedAt = e.Restarts, e.StartedAt
+	}
+	if e.Input != nil && ctr.State.Running {
+		// A restart the control service could not deliver to, such as one
+		// after the control service itself restarted, leaves the launcher
+		// waiting and the service's command not started.
+		waiting, err := c.waiting(ctx, e.ContainerID)
+		if err != nil && !dockerengine.IsNotFound(err) {
+			return s, changed, c.engineFailure(err)
+		}
+		if waiting {
+			s.Reason = "started again and waits for its values, which the control service does not hold since it restarted"
+			s.Next = append(c.guide("project", "up", e.Command), e.Input.Select.Args...)
+		}
 	}
 	if !ctr.State.Running && ctr.State.Status == "exited" {
 		code := ctr.State.ExitCode
@@ -257,7 +277,12 @@ func (c *Controller) ReportOnce(ctx context.Context) ([]Unrecorded, error) {
 
 // Logs writes the output of a command's current container, or of its last
 // job when the container is gone.
-func (c *Controller) Logs(ctx context.Context, command string, tail int, stdout, stderr io.Writer) error {
+//
+// The output of a container that received secret values is masked with the
+// values this service delivered or, after the service restarted, with
+// the input given for its service when it is of the same version: the
+// values the devtools service read again.
+func (c *Controller) Logs(ctx context.Context, command string, tail int, inputs map[string]dockerlaunch.Input, stdout, stderr io.Writer) error {
 	if err := c.resolve(false); err != nil {
 		return err
 	}
@@ -290,7 +315,36 @@ func (c *Controller) Logs(ctx context.Context, command string, tail int, stdout,
 	if target == nil {
 		return &Failure{Code: "execution_not_found", Message: command + " has not run in Docker mode yet", Next: c.guide("project", "up", command)}
 	}
-	if target.ContainerID != "" {
+	// A removed container left only its recorded output, masked already.
+	if target.ContainerID != "" && !target.Removed {
+		if target.Input != nil && target.Input.Secret {
+			in, ok := c.Inputs.get(target.ContainerID)
+			given := inputs[target.Service]
+			if !ok && given.Version != "" && given.Version == target.Input.Version {
+				in, ok = given, true
+			}
+			if !ok {
+				if given.Version != "" && target.Kind == dockerspec.KindJob {
+					return &Failure{Code: "redaction_unavailable", Message: "the values of " + command + " changed after it started, so Devtools cannot mask its output; it keeps the output only if it can mask it when the job ends"}
+				}
+				if given.Version != "" {
+					return &Failure{Code: "redaction_unavailable", Message: "the values of " + command + " changed after it started, so Devtools cannot mask its logs; replace it to apply them", Next: append(c.guide("project", "up", command), target.Input.Select.Args...)}
+				}
+				return &Failure{Code: "redaction_unavailable", Message: "the logs of " + command + " are masked with its secret values; unlock the vault and ask again", Next: c.guide("vault", "unlock")}
+			}
+			mo, err := masked(stdout, in.Patterns)
+			if err != nil {
+				return err
+			}
+			me, err := masked(stderr, in.Patterns)
+			if err != nil {
+				_ = mo.Close()
+				return err
+			}
+			defer me.Close()
+			defer mo.Close()
+			stdout, stderr = mo, me
+		}
 		err := c.Engine.Logs(ctx, target.ContainerID, tail, stdout, stderr)
 		if err == nil || !dockerengine.IsNotFound(err) {
 			if err != nil {

@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/jinyongp/devtools/internal/dashboard"
+	"github.com/jinyongp/devtools/internal/dockerctl"
+	"github.com/jinyongp/devtools/internal/dockermode"
 	"github.com/jinyongp/devtools/internal/paths"
 	"github.com/jinyongp/devtools/internal/protocol"
 )
@@ -16,7 +18,20 @@ import (
 // The HTTP consumer uses the same parser, selection, paging and action binder.
 // Its capability is restricted to registered collection queries.
 func (a *App) DashboardContracts() dashboard.Contracts {
-	return dashboard.Contracts{Build: a.build, ResolveAction: a.ResolveAction, Collection: func(ctx context.Context, command, data, cache string, options map[string][]string) (map[string]any, *protocol.Error) {
+	var docker func(context.Context) (any, *protocol.Error)
+	if dockerMode() {
+		docker = func(ctx context.Context) (any, *protocol.Error) {
+			// A hung engine must not hold the whole process page.
+			ctx, cancel := context.WithTimeout(ctx, dockermode.StatusTimeout)
+			defer cancel()
+			var status dockerctl.Status
+			if e := a.callControl(ctx, dockermode.Request{Op: "services"}, &status); e != nil {
+				return nil, e
+			}
+			return status, nil
+		}
+	}
+	return dashboard.Contracts{Build: a.build, ResolveAction: a.ResolveAction, Docker: docker, Collection: func(ctx context.Context, command, data, cache string, options map[string][]string) (map[string]any, *protocol.Error) {
 		if collectionFor(command) == nil {
 			return nil, argumentError("Select a collection query.", "")
 		}

@@ -60,6 +60,30 @@ async function processDetails(section,current,id,version,visible) {
     }));
   }catch(e){if(generation===version&&visible())text("p","Details unavailable: "+e.message,section);}
 }
+// Docker mode: the control service's records, the same ones `project status` shows.
+function dockerServices(panel,data) {
+  const section=text("section","",panel);section.className="docker-services";
+  text("h3","Compose services",section);
+  if(data.docker_error){text("p","Records unavailable: "+data.docker_error.message,section);return;}
+  const {services=[],unrecorded=[]}=data.docker;
+  if(!services.length)text("p","No service started by Devtools yet.",section);
+  else{
+    const table=text("table","",section);table.className="process-table";
+    const header=text("tr","",text("thead","",table));
+    for(const label of ["Command","State","Container","Started","Next step"]){const th=text("th",label,header);th.scope="col";}
+    const body=text("tbody","",table);
+    for(const s of services){
+      const row=text("tr","",body);text("strong",s.command,text("td","",row));
+      const state=[s.state,s.health,s.restarts?s.restarts+" restarts":"",s.exit_code==null?"":"exit "+s.exit_code].filter(Boolean).join(" · ");
+      const badge=text("span",state,text("td","",row));badge.className="process-state";badge.classList.toggle("active",s.state==="running");
+      const container=text("td",(s.container_id||"").slice(0,12),row);container.title=s.container_id||"";
+      text("td",s.started_at||"",row);
+      const next=text("td",s.reason||"",row);
+      if(s.next)text("code",s.next.join(" "),next);
+    }
+  }
+  for(const u of unrecorded){const p=text("p",u.kind+" "+u.id.slice(0,12)+" "+u.reason+". ",section);text("code",u.next.join(" "),p);}
+}
 async function loadProcesses(version) {
   const panel=$("values-panel"),current=profile;panel.replaceChildren();
   if(!current){text("p","Choose a profile above to begin.",panel);return;}
@@ -104,6 +128,7 @@ async function loadProcesses(version) {
         }
       }catch(e){if(generation===version)notice(e.message);}});
     }
+    if(data.docker||data.docker_error)dockerServices(panel,data);
     const table=text("table","",panel);table.className="process-table";
     const header=text("tr","",text("thead","",table));
     for(const label of ["Command",query.view==="current"?"Current state":"State","Last attempt / reason","Environment","Project / worktree","Actions"]){const th=text("th",label,header);th.scope="col";}

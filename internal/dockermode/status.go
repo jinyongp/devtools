@@ -47,16 +47,45 @@ type Status struct {
 }
 
 // Request is one line a client sends. Project names the Compose project the
-// client belongs to; a service bound to another project refuses it.
+// client belongs to; a service bound to another project refuses it. The other
+// fields carry a lifecycle operation for the control service.
 type Request struct {
-	Op      string `json:"op"`
-	Project string `json:"project,omitempty"`
+	Op         string   `json:"op"`
+	Project    string   `json:"project,omitempty"`
+	RequestID  string   `json:"request_id,omitempty"`
+	Commands   []string `json:"commands,omitempty"`
+	NewVolumes []string `json:"new_volumes,omitempty"`
+	Tail       int      `json:"tail,omitempty"`
+	// ReadyTimeout is an explicit readiness wait for each started service.
+	ReadyTimeout time.Duration `json:"ready_timeout,omitempty"`
 }
 
 type response struct {
-	Status  *Status  `json:"status,omitempty"`
-	Refusal *Refusal `json:"refusal,omitempty"`
+	Status  *Status         `json:"status,omitempty"`
+	Refusal *Refusal        `json:"refusal,omitempty"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Failure *Failure        `json:"failure,omitempty"`
 }
+
+// Failure is an operation that ran but could not complete: a broken engine
+// condition, a reused request ID, or a project that cannot be prepared. Next
+// is the one command that resolves it, when there is one.
+type Failure struct {
+	Code    string   `json:"code"`
+	Message string   `json:"message"`
+	Next    []string `json:"next,omitempty"`
+}
+
+func (f *Failure) Error() string { return f.Message }
+
+// Handler answers a lifecycle operation. It runs with the service's context,
+// not the connection's, so an operation finishes and records its outcome even
+// when the client goes away; the client sends the same request ID again to
+// read it.
+type Handler func(ctx context.Context, request Request) (any, error)
+
+// Operations is what a Handler may be asked for besides status.
+var Operations = []string{"up", "restart", "down", "run", "services", "logs"}
 
 // Refusal is returned before any effect when a connection may not use the
 // channel.
@@ -86,7 +115,7 @@ const (
 // the socket decides ownership: only the holder may replace a stale socket
 // file or remove the socket on exit, so a second instance can neither take
 // over nor unlink a live socket.
-func Serve(ctx context.Context, path, project string, status func(context.Context) Status, ready func()) error {
+func Serve(ctx context.Context, path, project string, status func(context.Context) Status, handle Handler, ready func()) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -129,11 +158,11 @@ func Serve(ctx context.Context, path, project string, status func(context.Contex
 			}
 			return err
 		}
-		go answer(ctx, conn.(*net.UnixConn), project, status)
+		go answer(ctx, conn.(*net.UnixConn), project, status, handle)
 	}
 }
 
-func answer(ctx context.Context, conn *net.UnixConn, project string, status func(context.Context) Status) {
+func answer(ctx context.Context, conn *net.UnixConn, project string, status func(context.Context) Status, handle Handler) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(requestTimeout))
 	reply := func(r response) {
@@ -149,7 +178,7 @@ func answer(ctx context.Context, conn *net.UnixConn, project string, status func
 	}
 	line, err := bufio.NewReader(io.LimitReader(conn, requestLimit)).ReadBytes('\n')
 	var request Request
-	if err != nil || json.Unmarshal(line, &request) != nil || request.Op != "status" {
+	if err != nil || json.Unmarshal(line, &request) != nil || request.Op != "status" && (handle == nil || !supported(request.Op)) {
 		reply(response{Refusal: &Refusal{Code: "invalid_request", Message: "The request is not a supported control channel operation."}})
 		return
 	}
@@ -159,8 +188,75 @@ func answer(ctx context.Context, conn *net.UnixConn, project string, status func
 		reply(response{Refusal: &Refusal{Code: "project_mismatch", Message: fmt.Sprintf("This channel serves Compose project %q, not %q.", project, request.Project)}})
 		return
 	}
-	current := status(ctx)
-	reply(response{Status: &current})
+	if request.Op == "status" {
+		current := status(ctx)
+		reply(response{Status: &current})
+		return
+	}
+	// A lifecycle operation may wait for images, healthchecks and stops.
+	_ = conn.SetDeadline(time.Time{})
+	result, err := handle(ctx, request)
+	if err != nil {
+		var failure *Failure
+		if !errors.As(err, &failure) {
+			failure = &Failure{Code: "controller_failed", Message: err.Error()}
+		}
+		reply(response{Failure: failure})
+		return
+	}
+	body, err := json.Marshal(result)
+	if err != nil {
+		reply(response{Failure: &Failure{Code: "controller_failed", Message: err.Error()}})
+		return
+	}
+	reply(response{Result: body})
+}
+
+func supported(op string) bool {
+	for _, known := range Operations {
+		if op == known {
+			return true
+		}
+	}
+	return false
+}
+
+// Call sends a lifecycle operation to the control socket and decodes its
+// result into out. It waits as long as ctx allows; a refusal is returned as
+// *Refusal and an operation that could not complete as *Failure.
+func Call(ctx context.Context, path string, request Request, out any) error {
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(ctx, "unix", path)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	defer stop()
+	body, _ := json.Marshal(request)
+	if _, err := conn.Write(append(body, '\n')); err != nil {
+		return err
+	}
+	line, err := bufio.NewReader(conn).ReadBytes('\n')
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	}
+	var r response
+	if err := json.Unmarshal(line, &r); err != nil {
+		return err
+	}
+	switch {
+	case r.Refusal != nil:
+		return r.Refusal
+	case r.Failure != nil:
+		return r.Failure
+	case r.Result == nil:
+		return errors.New("the control service answered without a result")
+	}
+	return json.Unmarshal(r.Result, out)
 }
 
 // ErrAlreadyServing reports that another process answers on the socket.

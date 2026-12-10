@@ -42,6 +42,9 @@ type Snapshot struct {
 	Project  string           `json:"project"`
 	Revision Revision         `json:"revision"`
 	Commands []ManagedCommand `json:"commands"`
+	// Model and Config are what the read produced, for preparing requests.
+	Model  *composeadapter.Model `json:"-"`
+	Config project.Context       `json:"-"`
 }
 
 // ComposeCLI runs the Compose CLI pinned in the image.
@@ -85,7 +88,7 @@ func ReadProject(ctx context.Context, run composeadapter.Runner, root, name stri
 	if rejections := model.Check(config); len(rejections) > 0 {
 		return Snapshot{}, &Condition{Code: "compose_rejected", Message: rejections[0].Error(), Detected: fmt.Sprintf("%d rejected field(s)", len(rejections)), Next: check}
 	}
-	snapshot := Snapshot{Project: model.Name, Revision: Revision{Config: "sha256:" + file.Revision, Model: model.Hash}, Commands: []ManagedCommand{}}
+	snapshot := Snapshot{Project: model.Name, Revision: Revision{Config: "sha256:" + file.Revision, Model: model.Hash}, Commands: []ManagedCommand{}, Model: model, Config: config}
 	targets := composeadapter.Targets(config)
 	names := make([]string, 0, len(config.Commands))
 	for commandName, command := range config.Commands {

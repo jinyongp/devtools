@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/services"
 	"github.com/jinyongp/devtools/internal/tasks"
 	"net/http"
@@ -66,6 +67,43 @@ func TestQueryErrorUsesJSONContentType(t *testing.T) {
 	}
 	if err := json.Unmarshal(out.Body.Bytes(), &body); err != nil || body.Error == nil || (*body.Error)["code"] != "not_found" {
 		t.Fatalf("query error body = %s err=%v", out.Body.String(), err)
+	}
+}
+
+func TestProcessesIncludeDockerRecords(t *testing.T) {
+	root := privateTempDir(t)
+	records := map[string]any{"services": []map[string]any{{"command": "api", "state": "removed_outside"}}}
+	var failure *protocol.Error
+	s := &Server{registry: Registry{Address: "http://127.0.0.1:1234"}, data: filepath.Join(root, "tasks"), sessions: map[string]time.Time{"session": time.Now().Add(time.Hour)},
+		docker: func(context.Context) (any, *protocol.Error) {
+			if failure != nil {
+				return nil, failure
+			}
+			return records, nil
+		}}
+	read := func() map[string]any {
+		req := httptest.NewRequest("GET", s.registry.Address+"/api/processes?profile=test", nil)
+		req.Header.Set("Authorization", "Bearer session")
+		out := httptest.NewRecorder()
+		s.ServeHTTP(out, req)
+		if out.Code != 200 {
+			t.Fatal(out.Code, out.Body)
+		}
+		var response map[string]any
+		if err := json.Unmarshal(out.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+	got, _ := json.Marshal(read()["docker"])
+	if want, _ := json.Marshal(records); string(got) != string(want) {
+		t.Fatalf("docker records %s, want %s", got, want)
+	}
+	// An unreachable control service still leaves the page and its reason.
+	failure = protocol.NewError("docker_control_unavailable", "The docker-control service is not answering.", 3, nil)
+	response := read()
+	if response["docker"] != nil || response["items"] == nil || response["docker_error"].(map[string]any)["code"] != "docker_control_unavailable" {
+		t.Fatalf("unreachable control: %v", response)
 	}
 }
 

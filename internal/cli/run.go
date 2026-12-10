@@ -21,6 +21,9 @@ import (
 
 func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ any, failure *protocol.Error) {
 	var command execution.Command
+	if len(request.Args) == 1 && dockerMode() {
+		return a.dockerRun(ctx, streams, request)
+	}
 	if len(request.Args) == 1 {
 		p, err := a.resolveStoredProject(".", "")
 		if err != nil {

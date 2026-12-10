@@ -44,10 +44,13 @@ RUN ln -s devtools /usr/local/bin/dvt \
  && useradd --uid 1000 --gid 1000 --home-dir /home/devtools --create-home --shell /usr/sbin/nologin devtools \
  && install -d -o 1000 -g 1000 -m 0700 /var/lib/devtools /var/lib/devtools/config /var/lib/devtools/data /var/lib/devtools/cache /var/lib/devtools/docker /run/dvt-serve /run/dvt-control \
  && install -d -o 1000 -g 1000 -m 0755 /workspace
+# DEVTOOLS_DOCKER_MODE sends `project` and `run` for Compose targets to the
+# docker-control service, which holds the engine socket.
 ENV XDG_CONFIG_HOME=/var/lib/devtools/config \
     XDG_DATA_HOME=/var/lib/devtools/data \
     XDG_CACHE_HOME=/var/lib/devtools/cache \
-    DOCKER_CONFIG=/var/lib/devtools/docker
+    DOCKER_CONFIG=/var/lib/devtools/docker \
+    DEVTOOLS_DOCKER_MODE=1
 USER 1000:1000
 WORKDIR /workspace
 ENTRYPOINT ["devtools"]

@@ -696,6 +696,9 @@ var·sec 목록의 `items`와 var 조회의 `metadata`에는 `key`, `kind`, `sou
 | `invalid_storage` | 저장 데이터 형식 오류 |
 | `command_not_found` | 이름 명령 또는 실행 파일 탐색 실패 |
 | `docker_mode_required` | 선택한 명령이 Compose 대상이라 호스트 바이너리가 실행하지 않음; remedies의 `docker compose exec devtools dvt ...` 실행 |
+| `docker_service_unavailable` | `docker serve check`/`docker controller check`가 서비스 소켓에 연결하지 못함; remedies의 `docker compose logs SERVICE`로 원인 확인 |
+| `docker_service_running` | 같은 컨테이너에서 이미 다른 `docker serve`/`docker controller` 프로세스가 소켓을 사용 중 |
+| `docker_service_failed` | `docker serve`/`docker controller`가 서비스 소켓을 열지 못함 |
 | `execution_failed` | 자식 프로세스 시작 실패 |
 | `requirements_failed` | 선언한 명령 필수 조건이 충족되지 않음; details.checks로 원인 확인 |
 

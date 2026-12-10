@@ -1,0 +1,450 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jinyongp/devtools/internal/composeadapter"
+	"github.com/jinyongp/devtools/internal/dockerctl"
+	"github.com/jinyongp/devtools/internal/dockerengine"
+	"github.com/jinyongp/devtools/internal/dockermode"
+	"github.com/jinyongp/devtools/internal/dockerspec"
+	"github.com/jinyongp/devtools/internal/lifecycle"
+	"github.com/jinyongp/devtools/internal/project"
+	"github.com/jinyongp/devtools/internal/projectfile"
+	"github.com/jinyongp/devtools/internal/protocol"
+	"github.com/jinyongp/devtools/internal/tasks"
+)
+
+// dockerModeEnv is set by the official image. Inside it, project lifecycle
+// commands and `run` for Compose targets go to the control service, which
+// holds the engine socket.
+const dockerModeEnv = "DEVTOOLS_DOCKER_MODE"
+
+func dockerMode() bool { return os.Getenv(dockerModeEnv) == "1" }
+
+// dockerOptionsLater are inputs that Docker mode does not deliver yet; they
+// are refused rather than ignored.
+var dockerOptionsLater = []string{"env", "bundle"}
+
+// dockerTargets splits names into Compose targets and refuses the rest:
+// inside the image only Compose targets run, host commands stay with the
+// devtools installed on the host.
+func dockerTargets(p project.Context, names []string, words []string) ([]string, *protocol.Error) {
+	var host []string
+	for _, name := range names {
+		command, ok := p.Commands[name]
+		if !ok {
+			return nil, protocol.NewError("command_not_found", "devtools.toml has no command "+name+".", 3, map[string]any{"command": name})
+		}
+		if !command.Docker() {
+			host = append(host, name)
+		}
+	}
+	if len(host) > 0 {
+		argv := append(append([]string{"devtools"}, words...), host...)
+		remedy := protocol.Action{Argv: argv, Message: "Run it on the host, outside the devtools service.", Effect: "system_write", Relation: protocol.ManualAction}.Remedy(protocol.InvocationContext{})
+		return nil, protocol.NewError("host_command_in_docker_mode", strings.Join(host, ", ")+" is not a Compose target; the devtools service runs only Compose targets.", 3, map[string]any{"reason": "host_command", "commands": host, "remedies": []protocol.Remedy{remedy}})
+	}
+	return names, nil
+}
+
+func dockerComposeTargets(p project.Context) []string {
+	var names []string
+	for name, command := range p.Commands {
+		if command.Docker() {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// callControl sends one operation and turns its refusal or failure into the
+// same errors `docker serve check` reports.
+func (a *App) callControl(ctx context.Context, request dockermode.Request, out any) *protocol.Error {
+	// The control channel serves one Compose project; this container's
+	// devtools service names it, as `docker serve check` does.
+	servePath, e := a.dockerSocket(serveService, false)
+	if e != nil {
+		return e
+	}
+	serve, err := dockermode.Probe(ctx, servePath, "")
+	if err != nil {
+		if refused := dockerRefused(serveService, err); refused != nil {
+			return refused
+		}
+		return dockerUnavailable(serveService, nil)
+	}
+	request.Project = serve.Project
+	path, e := a.dockerSocket(controlService, false)
+	if e != nil {
+		return e
+	}
+	err = dockermode.Call(ctx, path, request, out)
+	if err == nil {
+		return nil
+	}
+	if refused := dockerRefused(controlService, err); refused != nil {
+		return refused
+	}
+	var refusal *dockermode.Refusal
+	if errors.As(err, &refusal) {
+		return protocol.NewError("docker_service_refused", refusal.Message, 3, map[string]any{"reason": refusal.Code})
+	}
+	var failure *dockermode.Failure
+	if errors.As(err, &failure) {
+		switch failure.Code {
+		case "request_conflict":
+			return protocol.NewError("request_conflict", failure.Message, 3, map[string]any{"reason": "request_conflict", "target": map[string]any{"kind": "request", "request_id": request.RequestID}})
+		case "invalid_request", "controller_failed":
+			return protocol.NewError("docker_control_failed", failure.Message, 1, map[string]any{"reason": failure.Code})
+		}
+		return dockerConditionError(dockermode.Condition{Code: failure.Code, Message: failure.Message, Next: failure.Next}, "")
+	}
+	if ctx.Err() != nil {
+		// The control service carries the request on; the same ID resumes
+		// or replays it.
+		stopped := protocol.ContextError(ctx.Err())
+		if request.Op == "run" && len(request.Commands) == 1 {
+			stopped.Message += " The control service runs the job to its exit; `project logs " + request.Commands[0] + "` shows its output."
+		} else if request.RequestID != "" {
+			stopped.Message += " The control service continues request " + request.RequestID + "; run the same command with --request-id " + request.RequestID + " for its result."
+			stopped.Details = map[string]any{"target": map[string]any{"kind": "request", "request_id": request.RequestID}}
+		}
+		return stopped
+	}
+	// The control service does not answer: the check explains why.
+	remedy := protocol.Action{Argv: []string{"dvt", "docker", "serve", "check"}, Message: "Check the control channel and the engine conditions.", Effect: "read", Relation: protocol.ManualAction}.Remedy(protocol.InvocationContext{})
+	return protocol.NewError("docker_control_unavailable", "The docker-control service is not answering.", 3, map[string]any{"reason": "not_serving", "target": map[string]any{"kind": "service", "name": controlService.compose}, "remedies": []protocol.Remedy{remedy}})
+}
+
+// dockerLifecycleOutput keeps the host lifecycle fields and adds the Docker
+// mode result with container IDs and guidance.
+type dockerLifecycleOutput struct {
+	lifecycle.Result
+	Docker dockerctl.Result `json:"docker"`
+}
+
+func (a *App) dockerLifecycle(ctx context.Context, request Request, action string) (any, *protocol.Error) {
+	p, err := a.resolveLifecycleProject(request.Options["dir"])
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range dockerOptionsLater {
+		if _, explicit := request.OptionOffsets[name]; explicit {
+			return nil, argumentError("--"+name+" is not available in Docker mode yet.", name)
+		}
+	}
+	names := request.Args
+	if action == lifecycle.ActionDown && len(names) == 0 {
+		names = dockerComposeTargets(p)
+	}
+	if names, err = dockerTargets(p, names, []string{"project", action}); err != nil {
+		return nil, err
+	}
+	// The controller keys requests by the lowercase UUID form.
+	id := strings.ToLower(request.Options["request-id"])
+	if id == "" {
+		id = tasks.ID()
+	}
+	call := dockermode.Request{Op: action, RequestID: id, Commands: names, NewVolumes: request.ListOptions["new-volume"]}
+	// The default --timeout is the host process wait; a service with a
+	// Compose healthcheck gets the time its schedule needs unless the user
+	// chose a wait.
+	if _, explicit := request.OptionOffsets["timeout"]; explicit && action != lifecycle.ActionDown {
+		timeout, parseErr := time.ParseDuration(request.Options["timeout"])
+		if parseErr != nil || timeout <= 0 || timeout > 10*time.Minute {
+			return nil, argumentError("Expected a positive duration up to 10m.", "timeout")
+		}
+		call.ReadyTimeout = timeout
+	}
+	var result dockerctl.Result
+	if len(names) > 0 {
+		if err := a.callControl(ctx, call, &result); err != nil {
+			return nil, err
+		}
+	} else {
+		result = dockerctl.Result{Op: action, RequestID: id, Items: []dockerctl.Item{}}
+	}
+	out := dockerLifecycleOutput{Result: lifecycle.Result{Action: action, Profile: p.Profile, Directory: p.Root, Replayed: result.Replayed, Items: []lifecycle.Item{}}, Docker: result}
+	for _, item := range result.Items {
+		converted := lifecycle.Item{Command: item.Command, Changed: item.Changed}
+		switch item.Status {
+		case dockerctl.StatusStarted, dockerctl.StatusReplaced, dockerctl.StatusRunning:
+			converted.Status = "ready"
+		case dockerctl.StatusStopped:
+			converted.Status = "stopped"
+		case dockerctl.StatusAbsent:
+			converted.Status = "failed"
+			converted.Condition = &lifecycle.Condition{Code: "process_not_found", Message: "No Docker mode container is running for this command.", Details: map[string]any{"command": item.Command}}
+			if item.Reason != "" {
+				converted.Condition.Message = item.Reason
+			}
+		default:
+			converted.Status = "failed"
+			code := "docker_start_failed"
+			if item.Status == dockerctl.StatusHeld {
+				code = "docker_start_held"
+			}
+			details := map[string]any{"service": item.Service}
+			if len(item.Next) > 0 {
+				details["next"] = item.Next
+			}
+			converted.Condition = &lifecycle.Condition{Code: code, Message: item.Reason, Details: details}
+		}
+		out.Changed = out.Changed || item.Changed
+		out.Items = append(out.Items, converted)
+	}
+	return out, nil
+}
+
+// dockerStatus answers `project status` from the recorded containers as the
+// engine shows them now.
+func (a *App) dockerStatus(ctx context.Context, request Request) (any, *protocol.Error) {
+	p, err := a.resolveLifecycleProject(request.Options["dir"])
+	if err != nil {
+		return nil, err
+	}
+	if _, err := dockerTargets(p, request.Args, []string{"project", "status"}); err != nil {
+		return nil, err
+	}
+	var status dockerctl.Status
+	if err := a.callControl(ctx, dockermode.Request{Op: "services"}, &status); err != nil {
+		return nil, err
+	}
+	if len(request.Args) > 0 {
+		var selected []dockerctl.ServiceStatus
+		for _, s := range status.Services {
+			if contains(request.Args, s.Command) {
+				selected = append(selected, s)
+			}
+		}
+		status.Services = append([]dockerctl.ServiceStatus{}, selected...)
+	}
+	next := []protocol.Remedy{}
+	for _, s := range status.Services {
+		if len(s.Next) > 0 {
+			// `project logs` reads; `project up` starts a container.
+			effect := "system_write"
+			if contains(s.Next, "logs") {
+				effect = "read"
+			}
+			next = append(next, protocol.Action{Argv: s.Next, Message: s.Command + ": " + firstNonEmpty(s.Reason, s.State), Effect: effect, Relation: protocol.ManualAction}.Remedy(protocol.InvocationContext{}))
+		}
+	}
+	for _, u := range status.Unrecorded {
+		next = append(next, protocol.Action{Argv: u.Next, Message: u.Kind + " " + u.ID + " " + u.Reason, Effect: "system_write", Relation: protocol.ManualAction}.Remedy(protocol.InvocationContext{}))
+	}
+	return map[string]any{
+		"profile": p.Profile, "directory": p.Root, "items": []any{}, "complete": true,
+		"observations": []any{}, "diagnostics": []any{}, "next_actions": next, "docker": status,
+	}, nil
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func (a *App) dockerLogs(ctx context.Context, request Request) (any, *protocol.Error) {
+	p, err := a.resolveLifecycleProject(request.Options["dir"])
+	if err != nil {
+		return nil, err
+	}
+	if _, err := dockerTargets(p, request.Args, []string{"project", "logs"}); err != nil {
+		return nil, err
+	}
+	var logs struct {
+		ID      string `json:"id"`
+		Command string `json:"command"`
+		Content string `json:"content"`
+	}
+	if err := a.callControl(ctx, dockermode.Request{Op: "logs", Commands: request.Args[:1]}, &logs); err != nil {
+		return nil, err
+	}
+	return map[string]any{"id": logs.ID, "command": logs.Command, "content": logs.Content}, nil
+}
+
+// dockerRun runs a Compose target as a one-off job to its exit and passes
+// on its output and exit code.
+func (a *App) dockerRun(ctx context.Context, streams IO, request Request) (any, *protocol.Error) {
+	p, err := a.resolveStoredProject(".", "")
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range append([]string{"profile", "replace", "proxy", "no-proxy"}, dockerOptionsLater...) {
+		if _, explicit := request.OptionOffsets[name]; explicit {
+			return nil, argumentError("--"+name+" is not available in Docker mode yet.", name)
+		}
+	}
+	if len(request.Child) > 0 {
+		return nil, argumentError("Arguments after the command name are not available in Docker mode yet.", "command")
+	}
+	if _, err := dockerTargets(p, request.Args, []string{"run"}); err != nil {
+		return nil, err
+	}
+	var result dockerctl.Result
+	if err := a.callControl(ctx, dockermode.Request{Op: "run", RequestID: tasks.ID(), Commands: request.Args}, &result); err != nil {
+		return nil, err
+	}
+	for _, item := range result.Items {
+		if item.Dependency {
+			if item.Status != dockerctl.StatusStarted && item.Status != dockerctl.StatusReplaced && item.Status != dockerctl.StatusRunning {
+				return nil, dockerItemError(item)
+			}
+			continue
+		}
+		if item.Status != dockerctl.StatusExited || item.ExitCode == nil {
+			return nil, dockerItemError(item)
+		}
+		if item.Logs != nil {
+			_, _ = streams.Out.Write([]byte(item.Logs.Stdout))
+			_, _ = streams.Err.Write([]byte(item.Logs.Stderr))
+		}
+		return processResult{ExitCode: *item.ExitCode}, nil
+	}
+	return nil, protocol.NewError("docker_control_failed", "The control service answered without the job result.", 1, nil)
+}
+
+func dockerItemError(item dockerctl.Item) *protocol.Error {
+	details := map[string]any{"reason": item.Status, "target": map[string]any{"kind": "service", "name": item.Service}}
+	if len(item.Next) > 0 {
+		effect := "system_write"
+		if contains(item.Next, "logs") || contains(item.Next, "check") {
+			effect = "read"
+		}
+		details["remedies"] = []protocol.Remedy{protocol.Action{Argv: item.Next, Message: "Resolve the condition above, then run the command again.", Effect: effect, Relation: protocol.ManualAction}.Remedy(protocol.InvocationContext{})}
+	}
+	code := "docker_start_failed"
+	if item.Status == dockerctl.StatusHeld {
+		code = "docker_start_held"
+	}
+	message := item.Reason
+	if message == "" {
+		message = item.Service + " is " + item.Status + "."
+	}
+	return protocol.NewError(code, message, 3, details)
+}
+
+// controlHandler serves lifecycle operations on the control socket. The
+// engine is checked for every operation; the project is read only when a
+// request is new, and everything after works from the recorded specs.
+func (a *App) controlHandler(base dockermode.Status, client *dockermode.EngineClient, state string, recreate []string, log func(string)) (dockermode.Handler, func(context.Context)) {
+	guide := dockerGuide(base.Project)
+	var mu, store sync.Mutex
+	var current *dockerctl.Controller
+	controller := func(ctx context.Context) (*dockerctl.Controller, error) {
+		check, cancel := context.WithTimeout(ctx, dockermode.StatusTimeout)
+		defer cancel()
+		engine, condition := dockermode.CheckEngine(check, client, recreate)
+		if condition != nil {
+			return nil, &dockermode.Failure{Code: condition.Code, Message: condition.Message, Next: condition.Next}
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if current == nil || current.EngineID != engine.ID {
+			current = &dockerctl.Controller{Engine: dockerengine.New(a.dockerEngineSocket()), Store: dockerctl.Store{Root: state}, Project: base.Project, EngineID: engine.ID, Workspace: base.Directory, Guide: guide, Lock: &store}
+		}
+		return current, nil
+	}
+	prepare := func(ctx context.Context) (dockerctl.Prepared, error) {
+		snapshot, condition := dockermode.ReadProject(ctx, a.composeRunner(), base.Directory, base.Project, guide)
+		if condition != nil {
+			return dockerctl.Prepared{}, &dockermode.Failure{Code: condition.Code, Message: condition.Message, Next: condition.Next}
+		}
+		prepared := dockerctl.Prepared{Specs: map[string]dockerspec.Spec{}, Commands: map[string]string{}}
+		targets := composeadapter.Targets(snapshot.Config)
+		for service, command := range targets {
+			spec, rejections := snapshot.Model.Spec(snapshot.Config, command, dockerspec.KindService)
+			if len(rejections) > 0 {
+				return prepared, &dockermode.Failure{Code: "compose_rejected", Message: rejections[0].Error(), Next: append(append([]string{}, guide...), "docker", "serve", "check")}
+			}
+			spec.Provenance.ConfigRevision = snapshot.Revision.Config
+			prepared.Specs[service], prepared.Commands[service] = spec, command
+		}
+		return prepared, nil
+	}
+	handle := func(ctx context.Context, r dockermode.Request) (any, error) {
+		c, err := controller(ctx)
+		if err != nil {
+			return nil, err
+		}
+		switch r.Op {
+		case "services":
+			status, err := c.Status(ctx, managedServices(base.Directory))
+			return status, failure(err)
+		case "logs":
+			if len(r.Commands) != 1 {
+				return nil, &dockermode.Failure{Code: "invalid_request", Message: "name one command"}
+			}
+			tail := r.Tail
+			if tail <= 0 {
+				tail = 2000
+			}
+			var content bytes.Buffer
+			if err := c.Logs(ctx, r.Commands[0], tail, &content, &content); err != nil {
+				return nil, failure(err)
+			}
+			return map[string]any{"id": "", "command": r.Commands[0], "content": content.String()}, nil
+		}
+		result, err := c.Apply(ctx, dockerctl.Request{Op: r.Op, RequestID: r.RequestID, Commands: r.Commands, NewVolumes: r.NewVolumes, ReadyTimeout: r.ReadyTimeout}, prepare)
+		return result, failure(err)
+	}
+	// report logs each unrecorded volume once, after the engine checks pass.
+	report := func(ctx context.Context) {
+		c, err := controller(ctx)
+		if err != nil {
+			return
+		}
+		fresh, err := c.ReportOnce(ctx)
+		if err != nil {
+			log("cannot list unrecorded volumes: " + err.Error())
+			return
+		}
+		for _, u := range fresh {
+			log("volume " + u.ID + " " + u.Reason + ". Next: " + strings.Join(u.Next, " "))
+		}
+	}
+	return handle, report
+}
+
+// managedServices names the Compose services devtools.toml manages now, so
+// status reports a container Compose made for one before Devtools ran it.
+// An unreadable file leaves only the recorded services; the next request
+// reports why it cannot be read.
+func managedServices(root string) []string {
+	file, e := projectfile.Read(filepath.Join(root, project.Filename))
+	if e != nil {
+		return nil
+	}
+	document, e := project.ParseDocument(file.Bytes, file.Path, root)
+	if e != nil {
+		return nil
+	}
+	services := []string{}
+	for service := range composeadapter.Targets(document.Context) {
+		services = append(services, service)
+	}
+	sort.Strings(services)
+	return services
+}
+
+func failure(err error) error {
+	var f *dockerctl.Failure
+	if errors.As(err, &f) {
+		return &dockermode.Failure{Code: f.Code, Message: f.Message, Next: f.Next}
+	}
+	return err
+}

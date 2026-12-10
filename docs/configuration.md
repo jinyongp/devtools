@@ -271,3 +271,21 @@ docker compose exec devtools dvt project up api
 대상으로 바뀌었다면 호스트에서 실행하지 않고 같은 오류로 거절한다. 바뀌기 전에 호스트에서 시작한
 실행이 남아 있으면 `project status`, `project logs`, `project down`이 이름으로 그 실행을 계속
 다룬다.
+
+공식 이미지의 `devtools` 서비스 안에서는 `project up`, `restart`, `down`, `status`, `logs`와
+`run NAME`이 Compose 대상을 `docker-control` 서비스에 요청한다. 제어 서비스는 요청 ID에서 만든
+이름과 표식으로 컨테이너와 볼륨을 만들고, 생성 기록을 엔진 호출 전에 `controller-state` 볼륨에
+남긴다. 같은 `--request-id`로 다시 보내면 기록한 단계부터 이어 가며 컨테이너를 중복으로 만들지
+않는다. 의존 서비스(`depends_on`)를 먼저 시작하고 조건을 만족하지 못하면 뒤 서비스를 보류한다.
+서비스를 시작하거나 교체할 때마다 `develop.watch`의 `sync` 경로를 `/workspace`에서 새 컨테이너로
+복사하므로, Watch가 멈춘 동안 바꾼 파일도 `project up NAME`으로 교체하면 현재 소스로 실행된다.
+호스트에서 `docker compose --profile managed watch --no-up`을 실행하면 그 컨테이너에 변경을
+동기화한다. 이름 있는 볼륨은 서비스 종료와 교체에서 보존한다.
+
+결과의 `docker` 필드가 실행 ID, 컨테이너 ID와 다음 명령을 담는다. 대시보드의 프로세스 화면도
+같은 기록을 보여 준다. Devtools 밖에서 지운 컨테이너는 `removed_outside`, Compose가 대신 만든
+컨테이너와 기록 없는 Devtools 볼륨은 기록 없는 리소스로 표시하고 자동으로 연결하거나 지우지
+않는다. 이름이나 별칭이 겹치면 시작을 보류하고 `docker container rm -f -v ID`를, 기록한 볼륨이
+사라졌으면 `project up NAME --new-volume VOLUME`을 안내한다. 호스트 실행 전용 명령은
+`host_command_in_docker_mode`로 거절하고 호스트에서 실행할 명령을 안내한다. `--env`, `--bundle`
+값 선택은 아직 Docker 모드에서 쓸 수 없다.

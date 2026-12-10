@@ -119,4 +119,30 @@ exec = ` + fixtureExec(t, "true") + `
 	if !found {
 		t.Fatalf("doctor omitted Compose targets: %v", data["checks"])
 	}
+
+	// --new-volume names a Docker mode volume; the host has none to replace.
+	t.Chdir(root)
+	if code, out, diagnostic := invoke(t, app, "", "--format", "json", "project", "up", "web", "--new-volume", "data"); code != 2 || !strings.Contains(out+diagnostic, "--new-volume applies only inside") {
+		t.Fatalf("host --new-volume: %d %s %s", code, out, diagnostic)
+	}
+
+	// Inside the image, a host command is refused before the control channel
+	// is reached, with the host command that runs it.
+	t.Setenv(dockerModeEnv, "1")
+	for args, want := range map[string][]string{"project up web api": {"devtools", "project", "up", "web"}, "run web": {"devtools", "run", "web"}} {
+		args := strings.Fields(args)
+		code, out, diagnostic := invoke(t, app, "", append([]string{"--format", "json"}, args...)...)
+		var envelope struct {
+			Error struct {
+				Code    string `json:"code"`
+				Details struct {
+					Remedies []remedy `json:"remedies"`
+				} `json:"details"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(out+diagnostic), &envelope); err != nil || code != 3 || envelope.Error.Code != "host_command_in_docker_mode" ||
+			len(envelope.Error.Details.Remedies) != 1 || !slices.Equal(envelope.Error.Details.Remedies[0].Argv, want) {
+			t.Fatalf("%v in Docker mode: %d %s %s", args, code, out, diagnostic)
+		}
+	}
 }

@@ -99,6 +99,8 @@ func lifecycleOutputSchema() map[string]any {
 		"changed":   map[string]any{"type": "boolean"},
 		"replayed":  map[string]any{"type": "boolean"},
 		"items":     map[string]any{"type": "array", "items": lifecycleItemSchema()},
+		// Present only inside the Docker mode devtools service.
+		"docker": map[string]any{"type": "object"},
 	}, "action", "profile", "directory", "changed", "replayed", "items")
 }
 
@@ -117,6 +119,8 @@ func projectStatusSchema() map[string]any {
 		"directory": stringSchema(),
 		"items":     map[string]any{"type": "array", "items": processExecutionSchema()},
 		"complete":  boolSchema(), "observations": arraySchema(observation), "diagnostics": arraySchema(configcontract.Definition("ObservationDiagnostic")), "next_actions": arraySchema(remedySchema()),
+		// Present only inside the Docker mode devtools service.
+		"docker": map[string]any{"type": "object"},
 	}, "profile", "directory", "items", "complete", "observations", "diagnostics", "next_actions")
 }
 
@@ -167,6 +171,7 @@ func (a *App) registerProjectLifecycle() {
 				{Name: "env", Pattern: project.ProfilePattern, Completion: completeEnv, MinLength: 1, Description: "Inject this environment for every selected command."},
 				{Name: "capture-logs", Boolean: true, Description: "Retain bounded redacted output for every selected command."},
 				{Name: "timeout", Default: "30s", Description: "Readiness wait per selected command, greater than zero and at most 10m."},
+				{Name: "new-volume", Repeatable: true, Unique: true, Pattern: `^[A-Za-z0-9][A-Za-z0-9_.-]*$`, Description: "Docker mode: accept a new empty volume for this Compose volume whose recorded volume is gone; repeat for each."},
 				requestIDOption(uuidPattern),
 			},
 			Output: lifecycleOutputSchema(),
@@ -240,6 +245,12 @@ func (a *App) projectUp(ctx context.Context, streams IO, request Request) (any, 
 }
 
 func (a *App) projectMutation(ctx context.Context, streams IO, request Request, action string) (any, *protocol.Error) {
+	if dockerMode() {
+		return a.dockerLifecycle(ctx, request, action)
+	}
+	if len(request.ListOptions["new-volume"]) > 0 {
+		return nil, argumentError("--new-volume applies only inside the Docker mode devtools service.", "new-volume")
+	}
 	input := lifecycle.Request{Action: action, Commands: append([]string{}, request.Args...), RequestID: request.Options["request-id"]}
 	if action != lifecycle.ActionDown {
 		timeout, parseErr := time.ParseDuration(request.Options["timeout"])
@@ -312,6 +323,9 @@ func (a *App) projectDown(ctx context.Context, streams IO, request Request) (any
 }
 
 func (a *App) projectStatus(ctx context.Context, _ IO, request Request) (any, *protocol.Error) {
+	if dockerMode() {
+		return a.dockerStatus(ctx, request)
+	}
 	p, err := a.resolveLifecycleProject(request.Options["dir"])
 	if err != nil {
 		return nil, err
@@ -356,6 +370,9 @@ func (a *App) projectStatus(ctx context.Context, _ IO, request Request) (any, *p
 }
 
 func (a *App) projectLogs(ctx context.Context, _ IO, request Request) (any, *protocol.Error) {
+	if dockerMode() {
+		return a.dockerLogs(ctx, request)
+	}
 	p, err := a.resolveLifecycleProject(request.Options["dir"])
 	if err != nil {
 		return nil, err

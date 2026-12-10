@@ -84,7 +84,7 @@ func (a *App) registerDocker(version, commit string) {
 	a.commands = append(a.commands,
 		Command{Name: "docker serve", Description: "Run the devtools service of a Docker mode project inside the official image until it is stopped.", Options: dockerProjectOptions(), Output: dockerStoppedOutput(), Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 			status := base(serveService.role, r)
-			return a.runDockerService(ctx, streams, serveService, status, func(context.Context) dockermode.Status { return status }, nil)
+			return a.runDockerService(ctx, streams, serveService, status, func(context.Context) dockermode.Status { return status }, nil, nil)
 		}},
 		Command{Name: "docker serve check", Description: "Report whether Docker mode is ready: the devtools service, the control channel, the engine and the mounted checkout.", Options: []Option{}, Output: itemOutput(dockerReadinessSchema()), Run: func(ctx context.Context, _ IO, _ Request) (any, *protocol.Error) {
 			return a.dockerServeCheck(ctx)
@@ -117,13 +117,13 @@ func dockerStoppedOutput() map[string]any {
 }
 
 // runDockerService serves status on the service socket until ctx ends.
-func (a *App) runDockerService(ctx context.Context, streams IO, service dockerService, item dockermode.Status, status func(context.Context) dockermode.Status, started func()) (any, *protocol.Error) {
+func (a *App) runDockerService(ctx context.Context, streams IO, service dockerService, item dockermode.Status, status func(context.Context) dockermode.Status, handle dockermode.Handler, started func()) (any, *protocol.Error) {
 	name := "docker " + service.role
 	path, e := a.dockerSocket(service, true)
 	if e != nil {
 		return nil, e
 	}
-	err := dockermode.Serve(ctx, path, item.Project, status, func() {
+	err := dockermode.Serve(ctx, path, item.Project, status, handle, func() {
 		if started != nil {
 			started()
 		}
@@ -157,6 +157,9 @@ func (a *App) runController(ctx context.Context, streams IO, base dockermode.Sta
 	guide := dockerGuide(base.Project)
 	recreate := []string{"docker", "compose", "-p", base.Project, "up", "-d", "--wait", controlService.compose}
 	last := ""
+	handle, report := a.controlHandler(base, client, filepath.Join(filepath.Dir(path), "state"), recreate, func(line string) {
+		_, _ = fmt.Fprintf(streams.Err, "devtools docker controller: %s\n", line)
+	})
 	write := func(entry dockermode.Record) {
 		if err := dockermode.WriteRecord(record, entry); err != nil {
 			_, _ = fmt.Fprintf(streams.Err, "devtools docker controller: cannot write %s: %v\n", record, err)
@@ -187,6 +190,9 @@ func (a *App) runController(ctx context.Context, streams IO, base dockermode.Sta
 		if line != last {
 			last = line
 			_, _ = fmt.Fprintf(streams.Err, "devtools docker controller: %s\n", line)
+		}
+		if condition == nil {
+			report(ctx)
 		}
 		return status
 	}
@@ -238,7 +244,7 @@ func (a *App) runController(ctx context.Context, streams IO, base dockermode.Sta
 		write(dockermode.Record{Project: base.Project, PID: base.PID, CheckedAt: time.Now().UTC()})
 		go observe(ctx)
 	}
-	return a.runDockerService(ctx, streams, controlService, base, observe, started)
+	return a.runDockerService(ctx, streams, controlService, base, observe, handle, started)
 }
 
 type observation struct {

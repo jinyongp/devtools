@@ -111,8 +111,25 @@ func TestControlChannelRefusesBeforeEffects(t *testing.T) {
 	var calls atomic.Int32
 	ready := make(chan struct{})
 	done := make(chan error, 1)
+	finished := make(chan error, 1)
+	handle := func(ctx context.Context, r Request) (any, error) {
+		calls.Add(1)
+		switch r.Op {
+		case "down":
+			return nil, &Failure{Code: "engine_unreachable", Message: "no engine", Next: []string{"dvt", "docker", "serve", "check"}}
+		case "run":
+			// Outlives the client: the operation keeps the service's context.
+			select {
+			case <-time.After(300 * time.Millisecond):
+				finished <- ctx.Err()
+			case <-ctx.Done():
+				finished <- ctx.Err()
+			}
+		}
+		return map[string]any{"op": r.Op, "request_id": r.RequestID, "commands": r.Commands}, nil
+	}
 	go func() {
-		done <- Serve(ctx, path, "p1", func(context.Context) Status { calls.Add(1); return Status{Role: RoleController, Project: "p1"} }, func() { close(ready) })
+		done <- Serve(ctx, path, "p1", func(context.Context) Status { calls.Add(1); return Status{Role: RoleController, Project: "p1"} }, handle, func() { close(ready) })
 	}()
 	select {
 	case <-ready:
@@ -136,11 +153,35 @@ func TestControlChannelRefusesBeforeEffects(t *testing.T) {
 	if !strings.Contains(string(line[:n]), "invalid_request") {
 		t.Fatalf("unknown op: %s", line[:n])
 	}
+	var out map[string]any
+	if err := Call(ctx, path, Request{Op: "up", Project: "p2", RequestID: "r1", Commands: []string{"api"}}, &out); !errors.As(err, &refusal) || refusal.Code != "project_mismatch" {
+		t.Fatalf("lifecycle for other project: %v", err)
+	}
 	if n := calls.Load(); n != 0 {
 		t.Fatalf("refused requests computed status %d times", n)
 	}
 	if status, err := Probe(ctx, path, "p1"); err != nil || status.Project != "p1" || calls.Load() != 1 {
 		t.Fatalf("same project: %+v %v %d", status, err, calls.Load())
+	}
+	if err := Call(ctx, path, Request{Op: "up", Project: "p1", RequestID: "r1", Commands: []string{"api"}}, &out); err != nil || out["request_id"] != "r1" || out["op"] != "up" {
+		t.Fatalf("up: %+v %v", out, err)
+	}
+	var failure *Failure
+	if err := Call(ctx, path, Request{Op: "down", Commands: []string{"api"}}, &out); !errors.As(err, &failure) || failure.Code != "engine_unreachable" || len(failure.Next) != 4 {
+		t.Fatalf("failure: %v", err)
+	}
+	short, stop := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer stop()
+	if err := Call(short, path, Request{Op: "run", Commands: []string{"job"}}, &out); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("client gave up: %v", err)
+	}
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatalf("operation was cancelled with its client: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("operation did not finish")
 	}
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("socket mode: %v %v", info, err)

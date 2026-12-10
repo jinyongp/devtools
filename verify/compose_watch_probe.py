@@ -53,11 +53,29 @@ def wait_for(docker, container, script, seconds=20, retrigger=None):
     return None
 
 
+def stop(process):
+    if process.poll() is not None:
+        return
+    if os.name == 'nt':
+        # `docker compose` runs the Compose plugin as a child process that a plain terminate leaves running.
+        run(['taskkill', '/T', '/F', '/PID', str(process.pid)], timeout=30)
+    else:
+        process.terminate()
+    try:
+        process.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=20)
+
+
 def observe(docker, compose, project, root, container, global_args, services):
     source = root / 'src'
-    watch = subprocess.Popen([*compose, '-p', project, '-f', str(root / 'compose.yaml'),
-                              '--project-directory', str(root), *global_args, 'watch', '--no-up', *services],
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    log_path = root / f'watch-{uuid.uuid4().hex}.log'
+    # A file instead of a pipe: a surviving plugin process cannot block reading the output.
+    with open(log_path, 'wb') as log:
+        watch = subprocess.Popen([*compose, '-p', project, '-f', str(root / 'compose.yaml'),
+                                  '--project-directory', str(root), *global_args, 'watch', '--no-up', *services],
+                                 stdout=log, stderr=subprocess.STDOUT)
     result = {'status': 'fail', 'arguments': [*global_args, 'watch', '--no-up', *services]}
     try:
         time.sleep(5)
@@ -75,13 +93,8 @@ def observe(docker, compose, project, root, container, global_args, services):
         result['status'] = 'pass' if None not in (added, changed, deleted) else 'fail'
         return result
     finally:
-        if watch.poll() is None:
-            watch.terminate()
-        try:
-            output, _ = watch.communicate(timeout=20)
-        except subprocess.TimeoutExpired:
-            watch.kill()
-            output, _ = watch.communicate()
+        stop(watch)
+        output = log_path.read_text(encoding='utf-8', errors='replace')
         result['output_tail'] = output.strip().splitlines()[-8:]
         if (source / 'a.txt').exists():
             (source / 'a.txt').unlink()

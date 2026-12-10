@@ -25,12 +25,15 @@ jobs:
         with:
           persist-credentials: false
       - name: Probe engine boundaries
+        timeout-minutes: 10
         run: python3 -B verify/docker_desktop_probe.py --evidence "$RUNNER_TEMP/evidence/engine-linux-rootful.json"
       - name: Probe Compose Watch with the runner Compose
         if: always()
+        timeout-minutes: 10
         run: python3 -B verify/compose_watch_probe.py --evidence "$RUNNER_TEMP/evidence/watch-linux-runner.json"
       - name: Probe Compose Watch with the minimum Compose
         if: always()
+        timeout-minutes: 10
         run: |
           dir="$RUNNER_TEMP/compose-$PROBE_COMPOSE_MINIMUM"
           mkdir -p "$dir"
@@ -75,7 +78,8 @@ jobs:
           echo "XDG_RUNTIME_DIR=$root/run" >> "$GITHUB_ENV"
           echo "DOCKER_HOST=unix://$root/run/docker.sock" >> "$GITHUB_ENV"
           export PATH="$root/bin:$PATH" XDG_RUNTIME_DIR="$root/run" DOCKER_HOST="unix://$root/run/docker.sock"
-          nohup dockerd-rootless.sh --data-root "$root/data" > "$root/dockerd.log" 2>&1 &
+          # Hosted runners have no systemd user session, so the systemd cgroup driver cannot start containers.
+          nohup dockerd-rootless.sh --data-root "$root/data" --exec-opt native.cgroupdriver=cgroupfs > "$root/dockerd.log" 2>&1 &
           for _ in $(seq 1 60); do
             if docker info >/dev/null 2>&1; then docker info --format '{{.ServerVersion}} {{.SecurityOptions}}'; exit 0; fi
             sleep 2
@@ -84,9 +88,11 @@ jobs:
           tail -n 40 "$root/dockerd.log"
           exit 1
       - name: Probe engine boundaries
+        timeout-minutes: 10
         run: python3 -B verify/docker_desktop_probe.py --socket "$XDG_RUNTIME_DIR/docker.sock" --evidence "$RUNNER_TEMP/evidence/engine-linux-rootless.json"
       - name: Probe Compose Watch
         if: always()
+        timeout-minutes: 10
         run: python3 -B verify/compose_watch_probe.py --evidence "$RUNNER_TEMP/evidence/watch-linux-rootless.json"
       - name: Preserve evidence
         if: always()
@@ -112,20 +118,24 @@ jobs:
           sudo /Volumes/Docker/Docker.app/Contents/MacOS/install --accept-license --user="$USER"
           sudo hdiutil detach /Volumes/Docker
       - name: Start Docker Desktop
+        timeout-minutes: 12
         run: |
           docker=/Applications/Docker.app/Contents/Resources/bin/docker
           open -a /Applications/Docker.app
           for _ in $(seq 1 120); do
-            if "$docker" info >/dev/null 2>&1; then "$docker" version; exit 0; fi
+            # A single `docker info` can hang while the VM starts; bound each attempt.
+            if perl -e 'alarm shift; exec @ARGV' 20 "$docker" info >/dev/null 2>&1; then "$docker" version; exit 0; fi
             sleep 5
           done
           echo "Docker Desktop engine did not become ready in 10 minutes" >&2
           tail -n 40 "$HOME"/Library/Containers/com.docker.docker/Data/log/host/*.log 2>/dev/null || true
           exit 1
       - name: Probe engine boundaries
+        timeout-minutes: 10
         run: python3 -B verify/docker_desktop_probe.py --docker /Applications/Docker.app/Contents/Resources/bin/docker --evidence "$RUNNER_TEMP/evidence/docker-desktop-macos-intel.json"
       - name: Probe Compose Watch
         if: always()
+        timeout-minutes: 10
         run: python3 -B verify/compose_watch_probe.py --docker /Applications/Docker.app/Contents/Resources/bin/docker --evidence "$RUNNER_TEMP/evidence/watch-macos-intel.json"
       - name: Preserve evidence
         if: always()
@@ -157,6 +167,7 @@ jobs:
           $process = Start-Process $installer -Wait -PassThru -ArgumentList 'install', '--quiet', '--accept-license', '--backend=wsl-2', '--always-run-service'
           if ($process.ExitCode -ne 0) { throw "Installer exited with $($process.ExitCode)" }
       - name: Start Docker Desktop
+        timeout-minutes: 12
         run: |
           $docker = 'C:\Program Files\Docker\Docker\resources\bin\docker.exe'
           Start-Process 'C:\Program Files\Docker\Docker\Docker Desktop.exe'
@@ -169,9 +180,11 @@ jobs:
           Get-ChildItem "$env:LOCALAPPDATA\Docker\log\host" -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Tail 20 }
           exit 1
       - name: Probe engine boundaries
+        timeout-minutes: 10
         run: python -B verify/docker_desktop_probe.py --docker 'C:\Program Files\Docker\Docker\resources\bin\docker.exe' --evidence "$env:RUNNER_TEMP\evidence\docker-desktop-windows.json"
       - name: Probe Compose Watch
         if: always()
+        timeout-minutes: 10
         run: python -B verify/compose_watch_probe.py --docker 'C:\Program Files\Docker\Docker\resources\bin\docker.exe' --evidence "$env:RUNNER_TEMP\evidence\watch-windows.json"
       - name: Preserve evidence
         if: always()

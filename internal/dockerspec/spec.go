@@ -156,6 +156,9 @@ const (
 	OwnerService = OwnerPrefix + "service"
 	OwnerVolume  = OwnerPrefix + "volume"
 	OwnerRequest = OwnerPrefix + "request"
+	// OwnerProfile is the key of the Devtools profile that recorded the
+	// resource; a create answered for another profile is not taken as lost.
+	OwnerProfile = OwnerPrefix + "profile"
 )
 
 // ComposeLabels are the five labels a managed container carries.

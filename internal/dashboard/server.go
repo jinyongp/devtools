@@ -256,7 +256,7 @@ type Server struct {
 	cacheRoot     string
 	collection    func(context.Context, string, string, string, map[string][]string) (map[string]any, *protocol.Error)
 	resolveAction protocol.ActionResolver
-	docker        func(context.Context) (any, *protocol.Error)
+	docker        func(context.Context, string) (any, *protocol.Error)
 	mu            sync.Mutex
 	registry      Registry
 	data          string
@@ -510,7 +510,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if s.docker != nil {
 				// An unreachable control service leaves the rest of the page
 				// readable and says why the records are missing.
-				if records, e := s.docker(r.Context()); e != nil {
+				if records, e := s.docker(r.Context(), profile); e != nil {
 					collection["docker_error"] = e
 				} else {
 					collection["docker"] = records

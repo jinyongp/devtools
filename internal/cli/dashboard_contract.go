@@ -18,14 +18,14 @@ import (
 // The HTTP consumer uses the same parser, selection, paging and action binder.
 // Its capability is restricted to registered collection queries.
 func (a *App) DashboardContracts() dashboard.Contracts {
-	var docker func(context.Context) (any, *protocol.Error)
+	var docker func(context.Context, string) (any, *protocol.Error)
 	if dockerMode() {
-		docker = func(ctx context.Context) (any, *protocol.Error) {
+		docker = func(ctx context.Context, profile string) (any, *protocol.Error) {
 			// A hung engine must not hold the whole process page.
 			ctx, cancel := context.WithTimeout(ctx, dockermode.StatusTimeout)
 			defer cancel()
 			var status dockerctl.Status
-			if e := a.callControl(ctx, dockermode.Request{Op: "services"}, &status); e != nil {
+			if e := a.callControl(ctx, profile, dockermode.Request{Op: "services"}, &status); e != nil {
 				return nil, e
 			}
 			return status, nil

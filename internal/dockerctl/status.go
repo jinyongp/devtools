@@ -33,9 +33,11 @@ type ServiceStatus struct {
 // but that Devtools has no record of creating. It is shown, never adopted or
 // removed automatically.
 type Unrecorded struct {
-	Kind    string   `json:"kind"`
-	ID      string   `json:"id"`
-	Service string   `json:"service,omitempty"`
+	Kind    string `json:"kind"`
+	ID      string `json:"id"`
+	Service string `json:"service,omitempty"`
+	// Profile names another Devtools profile whose records name it.
+	Profile string   `json:"profile,omitempty"`
 	Reason  string   `json:"reason"`
 	Next    []string `json:"next"`
 }
@@ -60,6 +62,9 @@ func (c *Controller) Status(ctx context.Context, managed []string) (Status, erro
 	persist := c.mu().TryLock()
 	if persist {
 		defer c.mu().Unlock()
+	}
+	if err := c.resolve(persist); err != nil {
+		return status, err
 	}
 	state, err := c.Store.Project(c.Project, c.EngineID)
 	if err != nil {
@@ -158,6 +163,10 @@ func (c *Controller) unrecorded(ctx context.Context, state ProjectState, managed
 		}
 		known[e.Service] = true
 	}
+	elsewhere, err := c.Store.Elsewhere()
+	if err != nil {
+		return out, err
+	}
 	seen := map[string]bool{}
 	for _, labels := range []map[string]string{{dockerspec.OwnerProject: c.Project}, {dockerspec.LabelProject: c.Project}} {
 		list, err := c.Engine.ListContainers(ctx, labels)
@@ -178,7 +187,13 @@ func (c *Controller) unrecorded(ctx context.Context, state ProjectState, managed
 				reason = "was created by Compose for the managed service " + service
 			}
 			seen[ctr.ID] = true
-			out = append(out, Unrecorded{Kind: "container", ID: ctr.ID, Service: service, Reason: reason, Next: []string{"docker", "container", "rm", "-f", "-v", ctr.ID}})
+			u := Unrecorded{Kind: "container", ID: ctr.ID, Service: service, Reason: reason, Next: []string{"docker", "container", "rm", "-f", "-v", ctr.ID}}
+			if profile, ok := elsewhere.Containers[ctr.ID]; ok {
+				// Removing it lets this profile start its own; the other
+				// profile starts a new container when it runs the service.
+				u.Profile, u.Reason = profile.Display(), c.foreign(profile)+" and serves "+service+" in this project"
+			}
+			out = append(out, u)
 		}
 	}
 	volumes, err := c.Engine.ListVolumes(ctx, map[string]string{dockerspec.OwnerProject: c.Project})
@@ -194,7 +209,17 @@ func (c *Controller) unrecorded(ctx context.Context, state ProjectState, managed
 		if owned[v.Name] || v.Labels[dockerspec.OwnerEngine] != c.EngineID {
 			continue
 		}
-		out = append(out, Unrecorded{Kind: "volume", ID: v.Name, Service: v.Labels[dockerspec.OwnerVolume], Reason: "is a Devtools volume of this project with no record, such as one left by `docker compose down -v`; its data stays until you remove it", Next: []string{"docker", "volume", "rm", v.Name}})
+		u := Unrecorded{Kind: "volume", ID: v.Name, Service: v.Labels[dockerspec.OwnerVolume], Reason: "is a Devtools volume of this project with no record, such as one left by `docker compose down -v`; its data stays until you remove it", Next: []string{"docker", "volume", "rm", v.Name}}
+		if profile, ok := elsewhere.Volumes[v.Name]; ok {
+			u.Profile = profile.Display()
+			if c.earlier(profile) {
+				u.Reason = c.foreign(profile) + "; no profile uses it now, and its data stays until you remove it"
+			} else {
+				// That profile uses it again when it runs the service.
+				u.Reason, u.Next = c.foreign(profile)+"; its data stays for that profile", []string{}
+			}
+		}
+		out = append(out, u)
 	}
 	return out, nil
 }
@@ -202,7 +227,8 @@ func (c *Controller) unrecorded(ctx context.Context, state ProjectState, managed
 // ReportOnce returns unrecorded volumes not reported before and remembers
 // them, so the controller reports each one once. While a request runs it
 // reports nothing and the next call catches up, so a status check never
-// waits for a long start.
+// waits for a long start. Volumes some profile's records name are its own
+// and not reported here.
 func (c *Controller) ReportOnce(ctx context.Context) ([]Unrecorded, error) {
 	if !c.mu().TryLock() {
 		return nil, nil
@@ -218,7 +244,7 @@ func (c *Controller) ReportOnce(ctx context.Context) ([]Unrecorded, error) {
 	}
 	var fresh []Unrecorded
 	for _, u := range all {
-		if u.Kind == "volume" && !contains(state.Reported, u.ID) {
+		if u.Kind == "volume" && u.Profile == "" && !contains(state.Reported, u.ID) {
 			fresh = append(fresh, u)
 			state.Reported = append(state.Reported, u.ID)
 		}
@@ -232,6 +258,9 @@ func (c *Controller) ReportOnce(ctx context.Context) ([]Unrecorded, error) {
 // Logs writes the output of a command's current container, or of its last
 // job when the container is gone.
 func (c *Controller) Logs(ctx context.Context, command string, tail int, stdout, stderr io.Writer) error {
+	if err := c.resolve(false); err != nil {
+		return err
+	}
 	state, err := c.Store.Project(c.Project, c.EngineID)
 	if err != nil {
 		return err

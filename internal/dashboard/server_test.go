@@ -75,9 +75,14 @@ func TestProcessesIncludeDockerRecords(t *testing.T) {
 	records := map[string]any{"services": []map[string]any{{"command": "api", "state": "removed_outside"}}}
 	var failure *protocol.Error
 	s := &Server{registry: Registry{Address: "http://127.0.0.1:1234"}, data: filepath.Join(root, "tasks"), sessions: map[string]time.Time{"session": time.Now().Add(time.Hour)},
-		docker: func(context.Context) (any, *protocol.Error) {
+		docker: func(_ context.Context, profile string) (any, *protocol.Error) {
 			if failure != nil {
 				return nil, failure
+			}
+			// The control service keeps records per profile: the page's profile
+			// selects them.
+			if profile != "test" {
+				return nil, protocol.NewError("invalid_request", "profile "+profile, 3, nil)
 			}
 			return records, nil
 		}}

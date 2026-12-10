@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -457,6 +458,115 @@ func TestVolumesAcrossLossAndStateReset(t *testing.T) {
 	}
 	if out := docker(t, "volume", "ls", "-q", "--filter", "name="+replacement); out != replacement {
 		t.Fatalf("unrecorded volume removed: %q", out)
+	}
+}
+
+// use switches the fixture's controller to one profile's records.
+// The store is picked per call, as the control service does.
+func (f *fixture) use(base string, id Identity) {
+	f.c = &Controller{Engine: f.c.Engine, Project: f.c.Project, EngineID: f.c.EngineID, Workspace: f.c.Workspace, Guide: f.c.Guide, StopTimeout: f.c.StopTimeout, ReadyTimeout: f.c.ReadyTimeout,
+		Lock: &sync.Mutex{}, Resolve: func(write bool) (Store, error) {
+			if write {
+				return ProfileStore(base, id)
+			}
+			return PeekStore(base, id)
+		}}
+}
+
+func TestRestoredProfileKeepsItsOwnRecords(t *testing.T) {
+	f := newFixture(t)
+	base := filepath.Join(t.TempDir(), "state")
+	// The profile ran db before it stored any value; its first value gives it
+	// an ID, and its records follow.
+	f.use(base, Identity{Profile: "dev"})
+	first := f.must("up", []string{"db"}, request())
+	original := Identity{Profile: "dev", ProfileID: "aaaa", StorageGeneration: "g1"}
+	readBefore := time.Now()
+	f.use(base, original)
+	// A status while a request holds the records reads them where they are,
+	// without waiting.
+	f.c.Lock.Lock()
+	if s := f.status(); len(s.Services) != 1 || s.Services[0].ContainerID != first.Items[0].ContainerID || len(s.Unrecorded) != 0 {
+		t.Fatalf("records before the first value, read during a request: %+v", s)
+	}
+	// Only a call holding the lock moves them.
+	if _, err := os.Stat(filepath.Join(base, "profiles", Identity{Profile: "dev"}.Key())); err != nil {
+		t.Fatalf("records moved while a request held them: %v", err)
+	}
+	f.c.Lock.Unlock()
+	if s := f.status(); len(s.Services) != 1 || s.Services[0].ContainerID != first.Items[0].ContainerID || len(s.Unrecorded) != 0 {
+		t.Fatalf("records before the first value: %+v", s)
+	}
+	// A request that read the profile before the value arrived, without the
+	// ID, still finds the records that moved.
+	f.use(base, Identity{Profile: "dev", ReadAt: readBefore})
+	if s := f.status(); len(s.Services) != 1 || s.Services[0].ContainerID != first.Items[0].ContainerID || len(s.Unrecorded) != 0 {
+		t.Fatalf("request without the ID after the move: %+v", s)
+	}
+	// One that reads no ID after the move, such as a backup without values
+	// restored under the name, does not take them.
+	f.use(base, Identity{Profile: "dev", ReadAt: time.Now()})
+	if s := f.status(); len(s.Services) != 0 || len(s.Unrecorded) == 0 || s.Unrecorded[0].ID != first.Items[0].ContainerID || !strings.Contains(s.Unrecorded[0].Reason, "earlier copy of profile dev") {
+		t.Fatalf("profile without values after the move: %+v", s)
+	}
+	f.use(base, original)
+	docker(t, "exec", first.Items[0].ContainerID, "sh", "-c", "echo original > /data/row")
+	volume := f.service(f.status(), "db").Volumes[0]
+
+	// A backup restored as profile copy: the running db is not its own.
+	f.use(base, Identity{Profile: "copy", Name: "restored", ProfileID: "bbbb", StorageGeneration: "g2"})
+	s := f.status()
+	if len(s.Services) != 0 || len(s.Unrecorded) != 2 {
+		t.Fatalf("restored profile status: %+v", s)
+	}
+	for _, u := range s.Unrecorded {
+		switch {
+		case u.Kind == "container" && u.ID == first.Items[0].ContainerID && u.Profile == "dev" && strings.Join(u.Next, " ") == "docker container rm -f -v "+u.ID:
+		case u.Kind == "volume" && u.ID == volume && u.Profile == "dev" && len(u.Next) == 0:
+		default:
+			t.Fatalf("unrecorded for the restored profile: %+v", u)
+		}
+	}
+	held := f.must("up", []string{"db"}, request())
+	if statuses(held) != "db=held" || !strings.Contains(held.Items[0].Reason, "profile dev") || strings.Join(held.Items[0].Next, " ") != "docker container rm -f -v "+first.Items[0].ContainerID {
+		t.Fatalf("overlap with another profile: %+v", held)
+	}
+	// At startup only a volume no profile records is reported.
+	leftover := "dvt-" + f.project + "-data-leftover"
+	docker(t, "volume", "create", "--label", dockerspec.OwnerEngine+"=engine-test", "--label", dockerspec.OwnerProject+"="+f.project, leftover)
+	boot := &Controller{Engine: f.c.Engine, Store: Store{Root: base, Base: base}, Project: f.c.Project, EngineID: f.c.EngineID}
+	if reported, err := boot.ReportOnce(context.Background()); err != nil || len(reported) != 1 || reported[0].ID != leftover {
+		t.Fatalf("startup report: %+v %v", reported, err)
+	}
+	docker(t, held.Items[0].Next[1:]...)
+	fresh := f.must("up", []string{"db"}, request())
+	if statuses(fresh) != "db=started" {
+		t.Fatalf("after guidance: %+v", fresh)
+	}
+	if v := f.service(f.status(), "db").Volumes[0]; v == volume {
+		t.Fatalf("restored profile took the original volume %s", v)
+	}
+
+	// Back on the original profile: its db was removed, its volume stays,
+	// and the copy's running db is held as another profile's.
+	f.use(base, original)
+	if got := f.service(f.status(), "db"); got.State != PhaseRemovedOutside {
+		t.Fatalf("original db after removal: %+v", got)
+	}
+	held = f.must("up", []string{"db"}, request())
+	// Messages use the name the user sees, not the storage name.
+	if statuses(held) != "db=held" || !strings.Contains(held.Items[0].Reason, "profile restored") {
+		t.Fatalf("original profile beside the copy: %+v", held)
+	}
+	f.use(base, Identity{Profile: "copy", Name: "restored", ProfileID: "bbbb", StorageGeneration: "g2"})
+	f.must("down", []string{"db"}, request())
+	f.use(base, original)
+	back := f.must("up", []string{"db"}, request())
+	if statuses(back) != "db=started" {
+		t.Fatalf("original profile after the copy stopped: %+v", back)
+	}
+	if row := docker(t, "exec", back.Items[0].ContainerID, "cat", "/data/row"); row != "original" {
+		t.Fatalf("original profile lost its volume: %q", row)
 	}
 }
 

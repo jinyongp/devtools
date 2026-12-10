@@ -287,6 +287,13 @@ docker compose exec devtools dvt project up api
 같은 기록을 보여 준다. Devtools 밖에서 지운 컨테이너는 `removed_outside`, Compose가 대신 만든
 컨테이너와 기록 없는 Devtools 볼륨은 기록 없는 리소스로 표시하고 자동으로 연결하거나 지우지
 않는다. 이름이나 별칭이 겹치면 시작을 보류하고 `docker container rm -f -v ID`를, 기록한 볼륨이
-사라졌으면 `project up NAME --new-volume VOLUME`을 안내한다. 호스트 실행 전용 명령은
+사라졌으면 `project up NAME --new-volume VOLUME`을 안내한다.
+
+생성 기록은 요청한 profile의 ID와 저장 세대별로 따로 둔다. 백업을 복원하면 같은 이름이라도 새
+ID를 받으므로, 복원한 profile은 이전 profile이 만든 컨테이너와 볼륨을 자기 것으로 연결하거나
+지우지 않는다. 겹치는 서비스는 그 컨테이너를 만든 profile 이름과 함께 보류하고, 이전 profile의
+볼륨은 상태에 보고만 한다. 안내한 명령으로 컨테이너를 지우면 새 컨테이너와 볼륨으로 시작하고,
+원래 profile로 돌아가면 그 profile의 기록과 볼륨을 그대로 쓴다. 값을 하나도 저장하지 않은
+profile의 기록은 첫 값을 저장한 뒤에도 이어진다. 호스트 실행 전용 명령은
 `host_command_in_docker_mode`로 거절하고 호스트에서 실행할 명령을 안내한다. `--env`, `--bundle`
 값 선택은 아직 Docker 모드에서 쓸 수 없다.

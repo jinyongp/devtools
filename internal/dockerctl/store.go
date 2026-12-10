@@ -107,9 +107,205 @@ type Receipt struct {
 }
 
 // Store keeps controller records under one private directory on the
-// controller-state volume.
+// controller-state volume. A store made by ProfileStore keeps one profile's
+// records and knows where the other profiles keep theirs.
 type Store struct {
 	Root string
+	// Base holds the records of every profile; empty for a lone store.
+	Base string
+	// Identity is the profile this store records for.
+	Identity Identity
+}
+
+// Identity names the Devtools profile a request comes from. A backup
+// restore gives a profile a new ID and storage generation even under the
+// same name, so records kept by them never let a restored profile take the
+// containers and volumes of the profile it was copied from as its own.
+type Identity struct {
+	// Profile is the storage name, which a profile rename keeps.
+	Profile string `json:"profile"`
+	// Name is the name the user sees, for messages.
+	Name              string `json:"name,omitempty"`
+	ProfileID         string `json:"profile_id,omitempty"`
+	StorageGeneration string `json:"storage_generation,omitempty"`
+	// ReadAt is when the request read the identity. A request without an ID
+	// follows records that moved to an ID only when it read before the move.
+	ReadAt time.Time `json:"-"`
+}
+
+// Display is the name messages use.
+func (i Identity) Display() string {
+	if i.Name != "" {
+		return i.Name
+	}
+	return i.Profile
+}
+
+// Key names the profile's record directory and its resource label.
+func (i Identity) Key() string {
+	if i.ProfileID == "" {
+		sum := sha256.Sum256([]byte("unset\n" + i.Profile))
+		return "unset-" + hex.EncodeToString(sum[:8])
+	}
+	sum := sha256.Sum256([]byte(i.ProfileID + "\n" + i.StorageGeneration))
+	return hex.EncodeToString(sum[:16])
+}
+
+// ErrIdentity rejects a request that names no complete profile identity.
+var ErrIdentity = errors.New("the request names no complete profile identity")
+
+// Valid reports a usable identity: a profile name, and an ID only together
+// with its storage generation.
+func (i Identity) Valid() bool {
+	return i.Profile != "" && len(i.Profile) <= 128 && (i.ProfileID == "") == (i.StorageGeneration == "")
+}
+
+// forward is left where a profile's name-keyed records were before they
+// moved to its ID, so a request that read the profile before it had the ID
+// still finds them. A request that reads no ID after the move, such as one
+// from a backup without values restored under the name, starts its own.
+type forward struct {
+	Key     string    `json:"key"`
+	MovedAt time.Time `json:"moved_at"`
+}
+
+// locate finds a profile's records. moveFrom is set when the profile now has
+// an ID and its records are still under its name.
+func locate(base string, id Identity) (root, moveFrom string, stored Identity, err error) {
+	profiles := filepath.Join(base, "profiles")
+	unset := filepath.Join(profiles, Identity{Profile: id.Profile}.Key())
+	if id.ProfileID == "" {
+		var f forward
+		ok, err := read(unset+".moved", &f)
+		if err != nil || !ok || id.ReadAt.IsZero() || !id.ReadAt.Before(f.MovedAt) {
+			return unset, "", id, err
+		}
+		root = filepath.Join(profiles, f.Key)
+		ok, err = read(filepath.Join(root, "profile.json"), &stored)
+		if err == nil && (!ok || !stored.Valid() || stored.Key() != f.Key) {
+			err = fmt.Errorf("the records %s that profile %s moved to are missing", f.Key, id.Display())
+		}
+		if err != nil {
+			return "", "", id, err
+		}
+		stored.Name = id.Name
+		return root, "", stored, nil
+	}
+	root = filepath.Join(profiles, id.Key())
+	if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
+		return root, "", id, err
+	}
+	if _, err := os.Lstat(unset); err == nil {
+		return root, unset, id, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", "", id, err
+	}
+	return root, "", id, nil
+}
+
+// ProfileStore returns the store of one profile under base for a request
+// that may change records; the caller holds the records lock. A profile has
+// no ID until it stores its first value: the records it made before then
+// move to its ID the first time a request carries one, and a request that
+// read the profile before then follows them.
+func ProfileStore(base string, id Identity) (Store, error) {
+	if !id.Valid() {
+		return Store{}, ErrIdentity
+	}
+	root, moveFrom, stored, err := locate(base, id)
+	if err != nil {
+		return Store{}, err
+	}
+	profiles := filepath.Join(base, "profiles")
+	for _, dir := range []string{base, profiles} {
+		if err := tasks.PrivateDir(dir); err != nil {
+			return Store{}, err
+		}
+	}
+	if moveFrom != "" {
+		// The forward goes first: interrupted before the rename, the next
+		// request with the ID moves the records again, and one without it
+		// fails on the missing target instead of starting empty.
+		if err := tasks.WritePrivate(moveFrom+".moved", forward{Key: id.Key(), MovedAt: time.Now().UTC()}); err != nil {
+			return Store{}, err
+		}
+		if err := os.Rename(moveFrom, root); err != nil {
+			return Store{}, err
+		}
+	}
+	s := Store{Root: root, Base: base, Identity: stored}
+	if _, err := s.dir(); err != nil {
+		return Store{}, err
+	}
+	// The display name is written each time, so it follows a profile rename.
+	return s, tasks.WritePrivate(filepath.Join(s.Root, "profile.json"), stored)
+}
+
+// PeekStore returns the store a read finds for the profile without changing
+// anything: records still under the profile's name are read from there.
+func PeekStore(base string, id Identity) (Store, error) {
+	if !id.Valid() {
+		return Store{}, ErrIdentity
+	}
+	root, moveFrom, stored, err := locate(base, id)
+	if err != nil {
+		return Store{}, err
+	}
+	if moveFrom != "" {
+		root = moveFrom
+	}
+	return Store{Root: root, Base: base, Identity: stored}, nil
+}
+
+// Elsewhere maps the containers and volumes that other profiles recorded to
+// the names of those profiles.
+type Elsewhere struct {
+	Containers map[string]Identity
+	Volumes    map[string]Identity
+}
+
+// Elsewhere reads the records of every other profile under Base.
+func (s Store) Elsewhere() (Elsewhere, error) {
+	out := Elsewhere{Containers: map[string]Identity{}, Volumes: map[string]Identity{}}
+	if s.Base == "" {
+		return out, nil
+	}
+	profiles := filepath.Join(s.Base, "profiles")
+	entries, err := os.ReadDir(profiles)
+	if errors.Is(err, os.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	for _, entry := range entries {
+		root := filepath.Join(profiles, entry.Name())
+		if !entry.IsDir() || root == s.Root {
+			continue
+		}
+		var id Identity
+		if _, err := read(filepath.Join(root, "profile.json"), &id); err != nil {
+			return out, err
+		}
+		other := Store{Root: root}
+		executions, err := other.Executions()
+		if err != nil {
+			return out, err
+		}
+		for _, e := range executions {
+			if e.ContainerID != "" {
+				out.Containers[e.ContainerID] = id
+			}
+		}
+		var state ProjectState
+		if _, err := read(filepath.Join(root, "project.json"), &state); err != nil {
+			return out, err
+		}
+		for _, v := range state.Volumes {
+			out.Volumes[v.Name] = id
+		}
+	}
+	return out, nil
 }
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)

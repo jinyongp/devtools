@@ -75,8 +75,24 @@ type Controller struct {
 	// such as one made after the engine changed, share it; nil uses a lock
 	// of this controller's own.
 	Lock *sync.Mutex
+	// Resolve, when set, picks Store for each call: under the lock for a
+	// call that changes records, and without changing anything otherwise.
+	Resolve func(write bool) (Store, error)
 
 	own sync.Mutex
+}
+
+// resolve sets Store from Resolve.
+func (c *Controller) resolve(write bool) error {
+	if c.Resolve == nil {
+		return nil
+	}
+	s, err := c.Resolve(write)
+	if err != nil {
+		return err
+	}
+	c.Store = s
+	return nil
 }
 
 func (c *Controller) mu() *sync.Mutex {
@@ -95,6 +111,35 @@ func (c *Controller) now() time.Time {
 
 func (c *Controller) guide(args ...string) []string {
 	return append(append([]string{}, c.Guide...), args...)
+}
+
+// profileLabel is the OwnerProfile value of this controller's resources;
+// empty for a lone store.
+func (c *Controller) profileLabel() string {
+	if c.Store.Identity.Profile == "" {
+		return ""
+	}
+	return c.Store.Identity.Key()
+}
+
+// ownLabel accepts this profile's OwnerProfile value, including the one
+// under its name from before it stored its first value.
+func (c *Controller) ownLabel(value string) bool {
+	return value == c.profileLabel() || (value != "" && value == Identity{Profile: c.Store.Identity.Profile}.Key())
+}
+
+// earlier reports that another profile's records belong to an earlier copy
+// of this profile, such as one a backup restore replaced.
+func (c *Controller) earlier(other Identity) bool {
+	return other.Profile == c.Store.Identity.Profile
+}
+
+// foreign explains a resource that another profile's records name.
+func (c *Controller) foreign(other Identity) string {
+	if c.earlier(other) {
+		return "was recorded by an earlier copy of profile " + c.Store.Identity.Display() + ", such as one a backup restore replaced"
+	}
+	return "was recorded by Devtools profile " + other.Display()
 }
 
 // Prepared is a request's input, read once from the project when the
@@ -187,6 +232,9 @@ func (c *Controller) Apply(ctx context.Context, r Request, prepare func(context.
 	c.mu().Lock()
 	defer c.mu().Unlock()
 	result := Result{Op: r.Op, RequestID: r.RequestID, Project: c.Project, Items: []Item{}}
+	if err := c.resolve(true); err != nil {
+		return result, err
+	}
 	if !ValidRequestID(r.RequestID) {
 		return result, &Failure{Code: "invalid_request", Message: "request ID must be a lowercase UUID"}
 	}
@@ -800,11 +848,17 @@ func (c *Controller) volumes(ctx context.Context, state *ProjectState, e *Execut
 			return nil, err
 		}
 		labels := dockerspec.VolumeLabels(c.EngineID, c.Project, v.Name, e.RequestID)
+		if profile := c.profileLabel(); profile != "" {
+			labels[dockerspec.OwnerProfile] = profile
+		}
 		volume, err := c.Engine.CreateVolume(ctx, name, labels)
 		if err != nil {
 			return nil, c.engineFailure(err)
 		}
 		for key, value := range labels {
+			if key == dockerspec.OwnerProfile && c.ownLabel(volume.Labels[key]) {
+				continue
+			}
 			if volume.Labels[key] != value {
 				return nil, fmt.Errorf("volume %s exists with labels Devtools did not set", name)
 			}
@@ -851,9 +905,16 @@ func (c *Controller) overlap(ctx context.Context, state *ProjectState, e *Execut
 			ours[x.ContainerID] = true
 		}
 	}
+	elsewhere, err := c.Store.Elsewhere()
+	if err != nil {
+		return nil, err
+	}
 	names := c.aliases(e.Spec)
 	hold := func(id, why string) (*Item, error) {
 		reason := fmt.Sprintf("container %s %s and Devtools has no record of it", short(id), why)
+		if profile, ok := elsewhere.Containers[id]; ok {
+			reason = fmt.Sprintf("container %s %s and %s", short(id), why, c.foreign(profile))
+		}
 		e.Reason = reason
 		if err := c.Store.SaveExecution(*e); err != nil {
 			return nil, err
@@ -916,6 +977,9 @@ func (c *Controller) config(e *Execution) dockerengine.ContainerConfig {
 	labels[dockerspec.OwnerProject] = c.Project
 	labels[dockerspec.OwnerService] = e.Service
 	labels[dockerspec.OwnerRequest] = e.RequestID
+	if profile := c.profileLabel(); profile != "" {
+		labels[dockerspec.OwnerProfile] = profile
+	}
 	if e.Kind == dockerspec.KindJob {
 		// Compose Watch and `docker compose down` leave one-off containers to
 		// their owner.
@@ -996,7 +1060,7 @@ func (c *Controller) create(ctx context.Context, e *Execution) (*Item, error) {
 		// The engine may have created it and lost the answer: look by name.
 		ctr, inspectErr := c.Engine.InspectContainer(ctx, e.Name)
 		switch {
-		case inspectErr == nil && ctr.Config.Labels[dockerspec.OwnerRequest] == e.RequestID && ctr.Config.Labels[dockerspec.OwnerService] == e.Service:
+		case inspectErr == nil && ctr.Config.Labels[dockerspec.OwnerRequest] == e.RequestID && ctr.Config.Labels[dockerspec.OwnerService] == e.Service && c.ownLabel(ctr.Config.Labels[dockerspec.OwnerProfile]):
 			id = ctr.ID
 		case inspectErr == nil:
 			return &Item{Status: StatusHeld, Reason: fmt.Sprintf("container %s already uses the name %s", short(ctr.ID), e.Name), Next: []string{"docker", "container", "rm", "-f", "-v", ctr.ID}}, nil

@@ -82,7 +82,7 @@ function dockerServices(panel,data) {
       if(s.next)text("code",s.next.join(" "),next);
     }
   }
-  for(const u of unrecorded){const p=text("p",u.kind+" "+u.id.slice(0,12)+" "+u.reason+". ",section);text("code",u.next.join(" "),p);}
+  for(const u of unrecorded){const p=text("p",u.kind+" "+u.id.slice(0,12)+" "+u.reason+". ",section);if(u.next&&u.next.length)text("code",u.next.join(" "),p);}
 }
 async function loadProcesses(version) {
   const panel=$("values-panel"),current=profile;panel.replaceChildren();

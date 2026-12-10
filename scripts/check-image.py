@@ -3,8 +3,8 @@
 
 Checks the release identity, pinned Docker CLI and Compose versions, source
 labels, the UID 1000 user, writable state paths (including a fresh volume),
-the `dvt` alias, and that `devtools docker serve` reports readiness and stops
-cleanly on SIGTERM. Every container and volume it creates is removed.
+the `dvt` alias, and that `devtools docker serve` answers for its project,
+guides to the missing control service, and stops cleanly on SIGTERM. Every container and volume it creates is removed.
 """
 
 import argparse
@@ -84,15 +84,20 @@ def main():
     checks.append("writable_state_on_fresh_volume")
 
     name = f"devtools-image-check-{uuid.uuid4().hex[:12]}"
-    docker("run", "--detach", "--platform", platform, "--name", name, image)
+    docker("run", "--detach", "--platform", platform, "--name", name, image, "docker", "serve", "--project", "image-check")
     try:
+        # Without a docker-control service, serve check stops at the control
+        # channel; that answer names the project, so the devtools service
+        # itself answered.
         deadline = time.monotonic() + 30
         while True:
             ready = docker("exec", name, "dvt", "--format", "json", "docker", "serve", "check", check=False)
-            if ready.returncode == 0:
-                status = json.loads(ready.stdout)["data"]["item"]
-                expect(status["role"] == "serve" and status["version"] == args.version, f"serve status {status}")
-                break
+            if ready.returncode == 3:
+                failure = json.loads(ready.stdout or ready.stderr)["error"]
+                if failure["code"] == "docker_control_unavailable":
+                    argv = failure["details"]["remedies"][0]["argv"]
+                    expect(argv == ["docker", "compose", "-p", "image-check", "logs", "docker-control"], f"control guidance {argv}")
+                    break
             expect(time.monotonic() < deadline, f"docker serve never became ready: {ready.stdout}{ready.stderr}")
             time.sleep(0.5)
         docker("stop", "--time", "10", name)

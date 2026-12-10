@@ -8,17 +8,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"time"
 )
 
-// Fixed paths inside the official image. The control socket lives on the
-// control volume that the devtools service mounts; the serve socket stays in
-// the container's own runtime directory.
+// Fixed paths inside the official image. The control socket and the control
+// status record live on the control volume, which the devtools service mounts
+// read-only; the serve socket stays in the container's own runtime directory.
 const (
 	ControlSocket = "/run/dvt-control/control.sock"
+	ControlRecord = "/run/dvt-control/status.json"
 	ServeSocket   = "/run/dvt-serve/serve.sock"
 )
 
@@ -29,24 +31,62 @@ const (
 )
 
 // Status is what a running service reports on its socket. A successful
-// connection is the readiness signal: a stale socket file left by a stopped
+// exchange is the readiness signal: a stale socket file left by a stopped
 // or killed process refuses connections, so no record can claim readiness
 // for a process that is gone.
 type Status struct {
-	Role      string    `json:"role"`
-	Version   string    `json:"version"`
-	Commit    string    `json:"commit"`
-	PID       int       `json:"pid"`
-	StartedAt time.Time `json:"started_at"`
+	Role      string     `json:"role"`
+	Version   string     `json:"version"`
+	Commit    string     `json:"commit"`
+	PID       int        `json:"pid"`
+	StartedAt time.Time  `json:"started_at"`
+	Project   string     `json:"project,omitempty"`
+	Directory string     `json:"directory,omitempty"`
+	Engine    *Engine    `json:"engine,omitempty"`
+	Condition *Condition `json:"condition,omitempty"`
 }
 
-const probeTimeout = 2 * time.Second
+// Request is one line a client sends. Project names the Compose project the
+// client belongs to; a service bound to another project refuses it.
+type Request struct {
+	Op      string `json:"op"`
+	Project string `json:"project,omitempty"`
+}
 
-// Serve listens on path until ctx ends and answers every connection with
-// status. An exclusive lock next to the socket decides ownership: only the
-// holder may replace a stale socket file or remove the socket on exit, so a
-// second instance can neither take over nor unlink a live socket.
-func Serve(ctx context.Context, path string, status Status, ready func()) error {
+type response struct {
+	Status  *Status  `json:"status,omitempty"`
+	Refusal *Refusal `json:"refusal,omitempty"`
+}
+
+// Refusal is returned before any effect when a connection may not use the
+// channel.
+type Refusal struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func (r *Refusal) Error() string { return r.Message }
+
+// A status answer may run the engine checks and `compose config`. Each such
+// observation is bounded by StatusTimeout, and a request may wait for the one
+// in progress before its own starts; the client waits longer than both, so a
+// slow engine is reported live as a condition instead of as a silent
+// channel.
+const (
+	requestTimeout = 2 * time.Second
+	StatusTimeout  = 10 * time.Second
+	probeTimeout   = 2*StatusTimeout + 5*time.Second
+	requestLimit   = 4096
+)
+
+// Serve listens on path until ctx ends. Every connection must come from this
+// process's UID and name project (when project is set); status is computed
+// per request so it reflects the current state, and status must bound its own
+// work by StatusTimeout. An exclusive lock next to
+// the socket decides ownership: only the holder may replace a stale socket
+// file or remove the socket on exit, so a second instance can neither take
+// over nor unlink a live socket.
+func Serve(ctx context.Context, path, project string, status func(context.Context) Status, ready func()) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -78,12 +118,6 @@ func Serve(ctx context.Context, path string, status Status, ready func()) error 
 		<-ctx.Done()
 		_ = listener.Close()
 	}()
-	body, err := json.Marshal(status)
-	if err != nil {
-		_ = listener.Close()
-		return err
-	}
-	body = append(body, '\n')
 	if ready != nil {
 		ready()
 	}
@@ -95,19 +129,45 @@ func Serve(ctx context.Context, path string, status Status, ready func()) error 
 			}
 			return err
 		}
-		go func() {
-			defer conn.Close()
-			_ = conn.SetWriteDeadline(time.Now().Add(probeTimeout))
-			_, _ = conn.Write(body)
-		}()
+		go answer(ctx, conn.(*net.UnixConn), project, status)
 	}
+}
+
+func answer(ctx context.Context, conn *net.UnixConn, project string, status func(context.Context) Status) {
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(requestTimeout))
+	reply := func(r response) {
+		_ = conn.SetWriteDeadline(time.Now().Add(requestTimeout))
+		body, _ := json.Marshal(r)
+		_, _ = conn.Write(append(body, '\n'))
+	}
+	// The socket mode already limits access; the peer check also covers a
+	// directory or volume shared with another user.
+	if uid, err := peerUID(conn); err != nil || uid != os.Getuid() {
+		reply(response{Refusal: &Refusal{Code: "peer_rejected", Message: "The control channel accepts only connections from the service user."}})
+		return
+	}
+	line, err := bufio.NewReader(io.LimitReader(conn, requestLimit)).ReadBytes('\n')
+	var request Request
+	if err != nil || json.Unmarshal(line, &request) != nil || request.Op != "status" {
+		reply(response{Refusal: &Refusal{Code: "invalid_request", Message: "The request is not a supported control channel operation."}})
+		return
+	}
+	// A client in another container always names its project; an empty
+	// project is a diagnostic from inside the serving container itself.
+	if request.Project != "" && request.Project != project {
+		reply(response{Refusal: &Refusal{Code: "project_mismatch", Message: fmt.Sprintf("This channel serves Compose project %q, not %q.", project, request.Project)}})
+		return
+	}
+	current := status(ctx)
+	reply(response{Status: &current})
 }
 
 // ErrAlreadyServing reports that another process answers on the socket.
 var ErrAlreadyServing = errors.New("another process is already serving on this socket")
 
-// Probe connects to a service socket and reads its status.
-func Probe(ctx context.Context, path string) (Status, error) {
+// Probe asks a service socket for its status on behalf of project.
+func Probe(ctx context.Context, path, project string) (Status, error) {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	var dialer net.Dialer
@@ -117,15 +177,25 @@ func Probe(ctx context.Context, path string) (Status, error) {
 	}
 	defer conn.Close()
 	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetReadDeadline(deadline)
+		_ = conn.SetDeadline(deadline)
+	}
+	body, _ := json.Marshal(Request{Op: "status", Project: project})
+	if _, err := conn.Write(append(body, '\n')); err != nil {
+		return Status{}, err
 	}
 	line, err := bufio.NewReader(conn).ReadBytes('\n')
 	if err != nil {
 		return Status{}, err
 	}
-	var status Status
-	if err := json.Unmarshal(line, &status); err != nil {
+	var r response
+	if err := json.Unmarshal(line, &r); err != nil {
 		return Status{}, err
 	}
-	return status, nil
+	if r.Refusal != nil {
+		return Status{}, r.Refusal
+	}
+	if r.Status == nil {
+		return Status{}, errors.New("the service answered without a status")
+	}
+	return *r.Status, nil
 }

@@ -86,6 +86,10 @@ type App struct {
 	isolatedRoot     string
 	// configureHosts lets tests replace the OS hosts file and its writer.
 	configureHosts func(*hosts.Manager)
+	// Docker mode test seams; empty values use the image's Compose CLI and
+	// engine socket.
+	dockerCompose func(context.Context, ...string) ([]byte, error)
+	engineSocket  string
 }
 
 type Argument struct {

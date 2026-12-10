@@ -53,12 +53,12 @@ def wait_for(docker, container, script, seconds=20, retrigger=None):
     return None
 
 
-def observe(docker, compose, project, root, container, profile_args):
+def observe(docker, compose, project, root, container, global_args, services):
     source = root / 'src'
     watch = subprocess.Popen([*compose, '-p', project, '-f', str(root / 'compose.yaml'),
-                              '--project-directory', str(root), *profile_args, 'watch', '--no-up', 'api'],
+                              '--project-directory', str(root), *global_args, 'watch', '--no-up', *services],
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    result = {'status': 'fail', 'arguments': profile_args}
+    result = {'status': 'fail', 'arguments': [*global_args, 'watch', '--no-up', *services]}
     try:
         time.sleep(5)
         if watch.poll() is not None:
@@ -112,11 +112,16 @@ def main():
             label_args = [item for label in labels for item in ('--label', label)]
             container = run([args.docker, 'run', '-d', '--name', f'{project}-api-devtools', *label_args,
                              IMAGE, 'sleep', '600'], check=True).stdout.strip()
-            variants = {'service_name_only': [], 'with_profile': ['--profile', 'managed']}
-            for name, profile_args in variants.items():
-                report['variants'][name] = observe(args.docker, compose, project, root, container, profile_args)
-            # The plan needs one invocation that works on every supported Compose version.
-            report['result'] = report['variants']['with_profile']['status']
+            profile = ['--profile', 'managed']
+            variants = {'service_name_only': ([], ['api']),
+                        'service_with_profile': (profile, ['api']),
+                        'all_services_without_profile': ([], []),
+                        'all_services_with_profile': (profile, [])}
+            for name, (global_args, services) in variants.items():
+                report['variants'][name] = observe(args.docker, compose, project, root, container,
+                                                   global_args, services)
+            # The plan's example watches every service with the managed profile and no service argument.
+            report['result'] = report['variants']['all_services_with_profile']['status']
     except Exception as caught:
         report['error'] = str(caught)[-600:]
     finally:

@@ -359,17 +359,19 @@ func (a *App) controlHandler(base dockermode.Status, client *dockermode.EngineCl
 		}
 		return current, nil
 	}
+	// prepare reports a project it cannot use as a dockerctl.Failure, which
+	// a resumed request recognizes and answers with its recorded plan.
 	prepare := func(ctx context.Context) (dockerctl.Prepared, error) {
 		snapshot, condition := dockermode.ReadProject(ctx, a.composeRunner(), base.Directory, base.Project, guide)
 		if condition != nil {
-			return dockerctl.Prepared{}, &dockermode.Failure{Code: condition.Code, Message: condition.Message, Next: condition.Next}
+			return dockerctl.Prepared{}, &dockerctl.Failure{Code: condition.Code, Message: condition.Message, Next: condition.Next}
 		}
 		prepared := dockerctl.Prepared{Specs: map[string]dockerspec.Spec{}, Commands: map[string]string{}}
 		targets := composeadapter.Targets(snapshot.Config)
 		for service, command := range targets {
 			spec, rejections := snapshot.Model.Spec(snapshot.Config, command, dockerspec.KindService)
 			if len(rejections) > 0 {
-				return prepared, &dockermode.Failure{Code: "compose_rejected", Message: rejections[0].Error(), Next: append(append([]string{}, guide...), "docker", "serve", "check")}
+				return prepared, &dockerctl.Failure{Code: "compose_rejected", Message: rejections[0].Error(), Next: append(append([]string{}, guide...), "docker", "serve", "check")}
 			}
 			spec.Provenance.ConfigRevision = snapshot.Revision.Config
 			prepared.Specs[service], prepared.Commands[service] = spec, command

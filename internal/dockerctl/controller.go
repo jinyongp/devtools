@@ -179,9 +179,10 @@ func oneLine(s string) string {
 	return s
 }
 
-// Apply runs an up, restart, down, or run request. prepare is called only
-// for a request ID the controller has not seen; a known ID resumes from its
-// recorded executions without reading the project again.
+// Apply runs an up, restart, down, or run request. prepare reads the
+// project for a request ID the controller has not seen, and again for a
+// known ID only while some of its executions have had no engine effect;
+// everything that reached the engine resumes from its recorded spec.
 func (c *Controller) Apply(ctx context.Context, r Request, prepare func(context.Context) (Prepared, error)) (Result, error) {
 	c.mu().Lock()
 	defer c.mu().Unlock()
@@ -220,10 +221,14 @@ func (c *Controller) Apply(ctx context.Context, r Request, prepare func(context.
 		result.Items, err = c.down(ctx, &state, r)
 	} else {
 		if !known {
-			receipt, err = c.prepare(ctx, &state, r, print, prepare)
-			if err != nil {
-				return result, err
+			if receipt, err = c.plan(ctx, &state, r, print, prepare); err == nil {
+				err = c.Store.SaveReceipt(receipt)
 			}
+		} else {
+			receipt, err = c.reprepare(ctx, &state, r, print, receipt, prepare)
+		}
+		if err != nil {
+			return result, err
 		}
 		result.Items, err = c.run(ctx, &state, r, receipt)
 	}
@@ -241,10 +246,10 @@ func (c *Controller) Apply(ctx context.Context, r Request, prepare func(context.
 	return result, c.Store.SaveReceipt(receipt)
 }
 
-// prepare pins the specs of the requested commands and of the dependencies
+// plan pins the specs of the requested commands and of the dependencies
 // they need that are not already running, and records one execution for
-// each before any container exists.
-func (c *Controller) prepare(ctx context.Context, state *ProjectState, r Request, print string, prepare func(context.Context) (Prepared, error)) (Receipt, error) {
+// each before any container exists. The caller saves the receipt.
+func (c *Controller) plan(ctx context.Context, state *ProjectState, r Request, print string, prepare func(context.Context) (Prepared, error)) (Receipt, error) {
 	input, err := prepare(ctx)
 	if err != nil {
 		return Receipt{}, err
@@ -298,9 +303,16 @@ func (c *Controller) prepare(ctx context.Context, state *ProjectState, r Request
 	receipt := Receipt{RequestID: r.RequestID, Fingerprint: print, Op: r.Op, CreatedAt: c.now()}
 	for _, service := range order {
 		id := ExecutionID(r.RequestID, service)
-		if _, found, err := c.Store.Execution(id); err != nil {
+		if e, found, err := c.Store.Execution(id); err != nil {
 			return Receipt{}, err
-		} else if !found {
+		} else if found {
+			// Recorded before an interruption that came ahead of the receipt.
+			if c.pin(&e, input) {
+				if err := c.Store.SaveExecution(e); err != nil {
+					return Receipt{}, err
+				}
+			}
+		} else {
 			spec := input.Specs[service]
 			spec.Engine = c.EngineID
 			kind := dockerspec.KindService
@@ -318,7 +330,71 @@ func (c *Controller) prepare(ctx context.Context, state *ProjectState, r Request
 		}
 		receipt.Executions = append(receipt.Executions, id)
 	}
-	return receipt, c.Store.SaveReceipt(receipt)
+	return receipt, nil
+}
+
+// untouched reports whether an execution has had no engine effect yet: no
+// create was sent, so its spec can still change.
+func untouched(e Execution) bool {
+	return e.Phase == PhasePreparing && e.ContainerID == "" && e.Intent == ""
+}
+
+// pin takes the current spec for an execution that has had no effect, so a
+// retried request runs the project as it is now rather than as it was read
+// before an interruption.
+func (c *Controller) pin(e *Execution, input Prepared) bool {
+	spec, ok := input.Specs[e.Service]
+	if !ok || !untouched(*e) {
+		return false
+	}
+	spec.Engine, spec.Kind = c.EngineID, e.Kind
+	e.Spec, e.Volumes = spec, nil
+	return true
+}
+
+// reprepare plans a resumed request again from the project as it is now
+// while some of its executions have had no engine effect, so a changed
+// dependency is started first just as for a new request. Executions that
+// reached the engine keep their spec and settle first. When the project
+// cannot be read, the request continues as recorded.
+func (c *Controller) reprepare(ctx context.Context, state *ProjectState, r Request, print string, receipt Receipt, prepare func(context.Context) (Prepared, error)) (Receipt, error) {
+	var touched []string
+	pending := false
+	for _, id := range receipt.Executions {
+		e, found, err := c.Store.Execution(id)
+		if err != nil {
+			return receipt, err
+		}
+		if found && untouched(e) {
+			pending = true
+		} else {
+			touched = append(touched, id)
+		}
+	}
+	if !pending {
+		return receipt, nil
+	}
+	fresh, err := c.plan(ctx, state, r, print, prepare)
+	if err != nil {
+		var f *Failure
+		if errors.As(err, &f) {
+			return receipt, nil
+		}
+		return receipt, err
+	}
+	planned := map[string]bool{}
+	for _, id := range fresh.Executions {
+		planned[id] = true
+	}
+	var executions []string
+	for _, id := range touched {
+		if !planned[id] {
+			executions = append(executions, id)
+		}
+	}
+	fresh.Executions = append(executions, fresh.Executions...)
+	fresh.CreatedAt = receipt.CreatedAt
+	return fresh, c.Store.SaveReceipt(fresh)
 }
 
 func containerName(project, service, request string, kind dockerspec.Kind) string {

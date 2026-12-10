@@ -699,6 +699,9 @@ var·sec 목록의 `items`와 var 조회의 `metadata`에는 `key`, `kind`, `sou
 | `docker_service_unavailable` | `docker serve check`/`docker controller check`가 서비스 소켓에 연결하지 못함; remedies의 `docker compose logs SERVICE`로 원인 확인 |
 | `docker_service_running` | 같은 컨테이너에서 이미 다른 `docker serve`/`docker controller` 프로세스가 소켓을 사용 중 |
 | `docker_service_failed` | `docker serve`/`docker controller`가 서비스 소켓을 열지 못함 |
+| `docker_control_unavailable` | `docker serve check`에서 `docker-control`이 응답하지 않고 실패 조건 기록도 없음(제어 채널 미준비); remedies의 `docker compose -p PROJECT logs docker-control` 실행 |
+| `docker_service_refused` | 서비스 소켓이 연결을 효과 전에 거절함: 이미지 사용자(UID 1000)가 아닌 실행(`details.reason` `peer_rejected`, remedies는 `--user` 없이 다시 확인)이나 다른 Compose 프로젝트의 제어 채널(`project_mismatch`) |
+| `docker_condition_failed` | 엔진 소켓 미마운트, 소켓 그룹 권한, Engine API 1.48 미만, 작업공간 파일 읽기, `devtools.toml`·Compose 모델 거절 중 깨진 조건 하나; `details.reason`이 조건, `facts.observed`가 감지 값, `facts.state`가 `live` 또는 응답하지 않는 제어 서비스의 마지막 기록(`recorded`)이며 remedies에 설정을 바꾼 뒤 실행할 명령 하나가 있음 |
 | `execution_failed` | 자식 프로세스 시작 실패 |
 | `requirements_failed` | 선언한 명령 필수 조건이 충족되지 않음; details.checks로 원인 확인 |
 

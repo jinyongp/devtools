@@ -83,6 +83,10 @@ type App struct {
 	portProbe        ports.AvailabilityProbe
 	lifecycleManager func(string) lifecycle.Manager
 	isolatedRoot     string
+	// Docker mode test seams; empty values use the image's Compose CLI and
+	// engine socket.
+	dockerCompose func(context.Context, ...string) ([]byte, error)
+	engineSocket  string
 }
 
 type Argument struct {

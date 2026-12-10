@@ -51,4 +51,6 @@ ENV XDG_CONFIG_HOME=/var/lib/devtools/config \
 USER 1000:1000
 WORKDIR /workspace
 ENTRYPOINT ["devtools"]
-CMD ["docker", "serve"]
+# Compose sets the service command, which names its project:
+# ["docker", "serve", "--project", "${COMPOSE_PROJECT_NAME}"].
+CMD ["docker", "--help"]

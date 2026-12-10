@@ -556,16 +556,16 @@ var reviewedExamples = map[string][]helpExample{
 		{Purpose: "Stop local dashboard server", Command: "devtools dashboard stop"},
 	},
 	"docker serve": {
-		{Purpose: "Run as the devtools service command in Compose", Command: "devtools docker serve"},
+		{Purpose: "Run as the devtools service command in Compose", Command: "devtools docker serve --project shop"},
 	},
 	"docker serve check": {
-		{Purpose: "Check the devtools service inside its container", Command: "devtools docker serve check"},
+		{Purpose: "Check Docker mode readiness inside the devtools container", Command: "devtools docker serve check"},
 	},
 	"docker controller": {
-		{Purpose: "Run as the docker-control service command in Compose", Command: "devtools docker controller"},
+		{Purpose: "Run as the docker-control service command in Compose", Command: "devtools docker controller --project shop --project-directory /workspace"},
 	},
 	"docker controller check": {
-		{Purpose: "Check the control service inside its container", Command: "devtools docker controller check"},
+		{Purpose: "Check the control service and engine conditions inside its container", Command: "devtools docker controller check"},
 	},
 	"task sync": {
 		{Purpose: "Acknowledge current definition for this run", Command: "devtools task sync TASK_ID --if-revision PROFILE_REVISION --reason \"Reviewed definition changes\""},

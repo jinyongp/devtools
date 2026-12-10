@@ -276,7 +276,8 @@ docker compose exec devtools dvt project up api
 `run NAME`이 Compose 대상을 `docker-control` 서비스에 요청한다. 제어 서비스는 요청 ID에서 만든
 이름과 표식으로 컨테이너와 볼륨을 만들고, 생성 기록을 엔진 호출 전에 `controller-state` 볼륨에
 남긴다. 같은 `--request-id`로 다시 보내면 기록한 단계부터 이어 가며 컨테이너를 중복으로 만들지
-않는다. 의존 서비스(`depends_on`)를 먼저 시작하고 조건을 만족하지 못하면 뒤 서비스를 보류한다.
+않는다. 아직 엔진에 생성 요청을 보내지 않은 실행은 그 사이 바뀐 `devtools.toml`과 Compose
+정의를 다시 읽어 준비하고, 이미 만든 컨테이너는 만들 때의 명세로 이어 간다. 의존 서비스(`depends_on`)를 먼저 시작하고 조건을 만족하지 못하면 뒤 서비스를 보류한다.
 서비스를 시작하거나 교체할 때마다 `develop.watch`의 `sync` 경로를 `/workspace`에서 새 컨테이너로
 복사하므로, Watch가 멈춘 동안 바꾼 파일도 `project up NAME`으로 교체하면 현재 소스로 실행된다.
 호스트에서 `docker compose --profile managed watch --no-up`을 실행하면 그 컨테이너에 변경을

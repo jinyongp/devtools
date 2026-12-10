@@ -104,6 +104,8 @@ type fixture struct {
 	specs     map[string]dockerspec.Spec
 	// cancelNext interrupts the next request right after a create.
 	cancelNext bool
+	// prepareErr makes reading the project fail.
+	prepareErr error
 }
 
 func docker(t *testing.T, args ...string) string {
@@ -183,6 +185,9 @@ func (f *fixture) cleanup() {
 
 func (f *fixture) prepare(ctx context.Context) (Prepared, error) {
 	p := Prepared{Specs: map[string]dockerspec.Spec{}, Commands: map[string]string{}}
+	if f.prepareErr != nil {
+		return p, f.prepareErr
+	}
 	for service, spec := range f.specs {
 		spec.Command = service
 		p.Specs[service] = spec
@@ -560,6 +565,74 @@ func TestResumedRequestKeepsTheCurrentService(t *testing.T) {
 	var conflict *Failure
 	if !errors.As(err, &conflict) || conflict.Code != "request_conflict" {
 		t.Fatalf("reused ID with another --timeout: %v", err)
+	}
+}
+
+// A retried request reads the project again for executions that have not
+// reached the engine, and keeps the spec of one the engine already created.
+func TestRetryReadsTheCurrentSpecBeforeEffects(t *testing.T) {
+	f := newFixture(t)
+	env := func(id string) string {
+		return docker(t, "inspect", "--format", "{{range .Config.Env}}{{println .}}{{end}}", id)
+	}
+	early := request()
+	f.engine.failVolume.Store(1)
+	if _, err := f.apply("up", []string{"db"}, early); err == nil {
+		t.Fatal("failed volume create was not reported")
+	}
+	db := f.specs["db"]
+	db.Env = map[string]string{"MARK": "edited"}
+	f.specs["db"] = db
+	r := f.must("up", []string{"db"}, early)
+	if statuses(r) != "db=started" || !strings.Contains(env(r.Items[0].ContainerID), "MARK=edited") {
+		t.Fatalf("retry before effects ran the old spec: %+v %s", r, env(r.Items[0].ContainerID))
+	}
+	late := request()
+	f.engine.failStart.Store(1)
+	if _, err := f.apply("up", []string{"api"}, late); err == nil {
+		t.Fatal("failed start was not reported")
+	}
+	api := f.specs["api"]
+	api.Env = map[string]string{"GREETING": "edited"}
+	f.specs["api"] = api
+	r = f.must("up", []string{"api"}, late)
+	if statuses(r) != "api=started" || !strings.Contains(env(r.Items[0].ContainerID), "GREETING=hi") {
+		t.Fatalf("retry after create changed the created container's spec: %+v", r)
+	}
+	if e, _, err := f.c.Store.Execution(r.Items[0].ExecutionID); err != nil || e.Spec.Env["GREETING"] != "hi" {
+		t.Fatalf("recorded spec of the created container: %v %v", e.Spec.Env, err)
+	}
+}
+
+// A dependency added while an interrupted request waited starts first on its
+// retry, as it would for a new request.
+func TestRetryFollowsChangedDependencies(t *testing.T) {
+	f := newFixture(t)
+	cache := f.specs["db"]
+	cache.Service, cache.Volumes, cache.Ready, cache.Cmd = "cache", nil, nil, []string{"sleep", "3600"}
+	cache.Labels = dockerspec.ComposeLabels(f.project, "cache", "hash-cache")
+	f.specs["cache"] = cache
+	id := request()
+	f.engine.failVolume.Store(1)
+	if _, err := f.apply("up", []string{"api"}, id); err == nil {
+		t.Fatal("failed volume create was not reported")
+	}
+	api := f.specs["api"]
+	api.DependsOn = append(append([]dockerspec.Dependency{}, api.DependsOn...), dockerspec.Dependency{Service: "cache", Condition: "service_started"})
+	f.specs["api"] = api
+	if r := f.must("up", []string{"api"}, id); statuses(r) != "db=started,cache=started,api=started" {
+		t.Fatalf("retry after a dependency was added: %+v", r)
+	}
+	// A project that cannot be read leaves the retry to the recorded plan.
+	g := newFixture(t)
+	id = request()
+	g.engine.failVolume.Store(1)
+	if _, err := g.apply("up", []string{"api"}, id); err == nil {
+		t.Fatal("failed volume create was not reported")
+	}
+	g.prepareErr = &Failure{Code: "config_invalid", Message: "devtools.toml is not valid"}
+	if r := g.must("up", []string{"api"}, id); statuses(r) != "db=started,api=started" {
+		t.Fatalf("retry with an unreadable project: %+v", r)
 	}
 }
 

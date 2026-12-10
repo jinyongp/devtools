@@ -1,0 +1,404 @@
+package composeadapter
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/jinyongp/devtools/internal/dockerspec"
+	"github.com/jinyongp/devtools/internal/project"
+)
+
+// model mirrors `docker compose --profile managed config --format json`
+// from Compose v5.1.3 for a project read at /workspace: `$$` stays escaped,
+// secret modes are octal strings, unset fields are null.
+const model = `{
+  "name": "shop",
+  "networks": {"default": {"name": "shop_default", "ipam": {}}},
+  "secrets": {
+    "token": {"name": "shop_token", "environment": "TOKEN_SRC"},
+    "keyfile": {"name": "shop_keyfile", "file": "/workspace/key.pem"}
+  },
+  "volumes": {
+    "data": {"name": "shop_data"},
+    "state": {"name": "shop_state"},
+    "outside": {"name": "outside", "external": true},
+    "hostdir": {"name": "shop_hostdir", "driver_opts": {"type": "none", "o": "bind", "device": "/srv"}}
+  },
+  "services": {
+    "devtools": {
+      "command": null, "entrypoint": null, "image": "ghcr.io/jinyongp/devtools:1",
+      "networks": {"default": null},
+      "volumes": [{"type": "volume", "source": "state", "target": "/var/lib/devtools", "volume": {}},
+                  {"type": "bind", "source": "/workspace", "target": "/workspace", "read_only": true, "bind": {}}]
+    },
+    "api": {
+      "profiles": ["managed"],
+      "develop": {"watch": [{"path": "/workspace/app", "action": "sync+restart", "target": "/app", "exec": {"command": null}, "ignore": ["node_modules"]}]},
+      "command": ["sh", "-c", "echo $$HOME"],
+      "depends_on": {"db": {"condition": "service_healthy", "required": true}},
+      "entrypoint": null,
+      "environment": {"A": "1", "PRICE": "$$5", "UNSET": null},
+      "healthcheck": {"test": ["CMD", "true"], "interval": "5s", "retries": 3},
+      "image": "busybox:1.2",
+      "networks": {"default": {"aliases": ["api-alias"]}},
+      "secrets": [{"source": "token", "target": "/run/secrets/token", "uid": "1000", "mode": "0400"}],
+      "volumes": [{"type": "volume", "source": "data", "target": "/data", "volume": {}},
+                  {"type": "tmpfs", "target": "/tmp/cache"}],
+      "working_dir": "/app"
+    },
+    "db": {
+      "profiles": ["managed"], "command": null, "entrypoint": null,
+      "healthcheck": {"test": ["CMD-SHELL", "pg_isready"]},
+      "build": {"context": "/workspace/db", "dockerfile": "Dockerfile"}, "pull_policy": "build",
+      "networks": {"default": null}
+    }
+  }
+}`
+
+func shopContext(services map[string]string) project.Context {
+	commands := map[string]project.Command{}
+	for command, service := range services {
+		commands[command] = project.Command{Compose: &project.ComposeService{Service: service}}
+	}
+	return project.Context{Commands: commands, Compose: &project.ComposeSettings{SecretEnv: map[string]string{"TOKEN_SRC": "API_TOKEN"}}}
+}
+
+func parse(t *testing.T, data string) *Model {
+	t.Helper()
+	m, err := Parse([]byte(data), "/workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestSpecTranslatesManagedService(t *testing.T) {
+	m := parse(t, model)
+	p := shopContext(map[string]string{"api": "api", "db": "db"})
+	api := p.Commands["api"]
+	api.Env, api.Bundle, api.Exec = "dev", "web", []string{"node", "server.js"}
+	api.Bind = map[string]project.Binding{"PUBLIC_URL": {Proxy: "api"}}
+	p.Commands["api"] = api
+	if rejections := m.Check(p); len(rejections) != 0 {
+		t.Fatal(rejections)
+	}
+	spec, rejections := m.Spec(p, "api", dockerspec.KindService)
+	if len(rejections) != 0 {
+		t.Fatal(rejections)
+	}
+	if spec.Project != "shop" || spec.Service != "api" || spec.Command != "api" || spec.Kind != dockerspec.KindService {
+		t.Fatalf("identity %+v", spec)
+	}
+	if spec.Image.Ref != "busybox:1.2" || spec.Image.Build || spec.WorkingDir != "/app" {
+		t.Fatalf("image/workdir %+v", spec.Image)
+	}
+	// devtools.toml exec replaces the Compose command; the entrypoint is kept.
+	if !reflect.DeepEqual(spec.Cmd, []string{"node", "server.js"}) || spec.Entrypoint != nil {
+		t.Fatalf("command %q entrypoint %q", spec.Cmd, spec.Entrypoint)
+	}
+	if !reflect.DeepEqual(spec.Env, map[string]string{"A": "1", "PRICE": "$5"}) {
+		t.Fatalf("env %v", spec.Env)
+	}
+	if spec.Values.Env != "dev" || spec.Values.Bundle != "web" || spec.Values.Bind["PUBLIC_URL"].Proxy != "api" {
+		t.Fatalf("values %+v", spec.Values)
+	}
+	if spec.Ready == nil || !reflect.DeepEqual(spec.Ready.Test, []string{"CMD", "true"}) || spec.Ready.Retries != 3 || spec.Ready.Interval != "5s" {
+		t.Fatalf("ready %+v", spec.Ready)
+	}
+	if !reflect.DeepEqual(spec.Networks, []dockerspec.Network{{Name: "shop_default", Aliases: []string{"api-alias"}}}) {
+		t.Fatalf("networks %+v", spec.Networks)
+	}
+	if !reflect.DeepEqual(spec.Volumes, []dockerspec.Volume{{Type: "volume", Name: "data", Target: "/data"}, {Type: "tmpfs", Target: "/tmp/cache"}}) {
+		t.Fatalf("volumes %+v", spec.Volumes)
+	}
+	if !reflect.DeepEqual(spec.Secrets, []dockerspec.Secret{{Name: "token", Vault: "API_TOKEN", Target: "/run/secrets/token", UID: "1000", Mode: 0o400}}) {
+		t.Fatalf("secrets %+v", spec.Secrets)
+	}
+	if !reflect.DeepEqual(spec.Sync, []dockerspec.Sync{{Path: "app", Target: "/app", Action: "sync+restart", Ignore: []string{"node_modules"}}}) {
+		t.Fatalf("sync %+v", spec.Sync)
+	}
+	if !reflect.DeepEqual(spec.DependsOn, []dockerspec.Dependency{{Service: "db", Condition: "service_healthy"}}) {
+		t.Fatalf("depends_on %+v", spec.DependsOn)
+	}
+	if len(spec.Labels) != 5 || spec.Labels[dockerspec.LabelProject] != "shop" || spec.Labels[dockerspec.LabelService] != "api" || spec.Labels[dockerspec.LabelOneoff] != "False" || spec.Labels[dockerspec.LabelContainerNumber] != "1" || len(spec.Labels[dockerspec.LabelConfigHash]) != 64 {
+		t.Fatalf("labels %v", spec.Labels)
+	}
+	if spec.Provenance.ProjectDirectory != "/workspace" || !strings.HasPrefix(spec.Provenance.ModelHash, "sha256:") {
+		t.Fatalf("provenance %+v", spec.Provenance)
+	}
+	// The command line still holds a literal `$` for the shell to expand.
+	if spec.Cmd[0] != "node" {
+		t.Fatal(spec.Cmd)
+	}
+	db, rejections := m.Spec(p, "db", dockerspec.KindJob)
+	if len(rejections) != 0 || db.Image.Ref != "shop-db" || !db.Image.Build || db.Kind != dockerspec.KindJob {
+		t.Fatalf("built image %+v %v", db.Image, rejections)
+	}
+	// Same service input, same config hash; the hash follows the service.
+	again, _ := m.Spec(p, "api", dockerspec.KindService)
+	if again.Labels[dockerspec.LabelConfigHash] != spec.Labels[dockerspec.LabelConfigHash] || db.Labels[dockerspec.LabelConfigHash] == spec.Labels[dockerspec.LabelConfigHash] {
+		t.Fatal("config hash is not per service and stable")
+	}
+}
+
+func TestComposeCommandUnescapesDollar(t *testing.T) {
+	m := parse(t, model)
+	p := shopContext(map[string]string{"api": "api", "db": "db"})
+	spec, rejections := m.Spec(p, "api", dockerspec.KindService)
+	if len(rejections) != 0 || !reflect.DeepEqual(spec.Cmd, []string{"sh", "-c", "echo $HOME"}) {
+		t.Fatalf("%q %v", spec.Cmd, rejections)
+	}
+}
+
+// edit applies a change to the api service of the fixture.
+func edit(t *testing.T, change func(services map[string]map[string]any, top map[string]any)) *Model {
+	t.Helper()
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(model), &doc); err != nil {
+		t.Fatal(err)
+	}
+	services := map[string]map[string]any{}
+	for name, value := range doc["services"].(map[string]any) {
+		services[name] = value.(map[string]any)
+	}
+	change(services, doc)
+	doc["services"] = services
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parse(t, string(data))
+}
+
+func TestCheckRejectsBeforeEffects(t *testing.T) {
+	cases := []struct {
+		name, want string
+		targets    map[string]string
+		change     func(map[string]map[string]any, map[string]any)
+	}{
+		{"host mount", `"api": volumes[0] is a host mount`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			// Compose v5.1.3 emits an empty bind object for every bind mount.
+			s["api"]["volumes"] = []any{map[string]any{"type": "bind", "source": "/srv", "target": "/data", "bind": map[string]any{}}}
+		}},
+		{"published port", `"api": ports is not supported for managed services; publish through proxies.NAME.compose`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["ports"] = []any{map[string]any{"target": 80, "published": "8080"}}
+		}},
+		{"privileged", `"api": privileged is not supported for managed services`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["privileged"] = true
+		}},
+		{"rebuild", `"api": develop.watch[0] action rebuild recreates the container outside Devtools`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["develop"] = map[string]any{"watch": []any{map[string]any{"path": "/workspace/app", "action": "rebuild"}}}
+		}},
+		{"watch outside", `"api": develop.watch[0] path /elsewhere is outside the project directory`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["develop"] = map[string]any{"watch": []any{map[string]any{"path": "/elsewhere", "action": "sync", "target": "/app"}}}
+		}},
+		{"missing profile", `"api": profiles must include "managed"`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			delete(s["api"], "profiles")
+		}},
+		{"unmanaged dependency", `"api": depends_on.db is not a Compose target in devtools.toml; add commands.db.compose = { service = "db" }`, map[string]string{"api": "api"}, nil},
+		{"cycle", `forms a cycle`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["db"]["depends_on"] = map[string]any{"api": map[string]any{"condition": "service_started"}}
+		}},
+		{"external volume", `"api": volumes[0] volume "outside" is external`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["volumes"] = []any{map[string]any{"type": "volume", "source": "outside", "target": "/data"}}
+		}},
+		{"driver options", `"api": volumes[0] volume "hostdir" sets a driver or driver_opts`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["volumes"] = []any{map[string]any{"type": "volume", "source": "hostdir", "target": "/data"}}
+		}},
+		{"state volume reuse", `"api": volumes[0] reuses volume "state" of services Devtools does not manage`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["volumes"] = []any{map[string]any{"type": "volume", "source": "state", "target": "/data"}}
+		}},
+		{"file secret", `"api": secrets[0] secret "keyfile" must use environment:`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["secrets"] = []any{map[string]any{"source": "keyfile"}}
+		}},
+		{"unmapped secret", `"api": secrets[0] secret "token" reads OTHER, which [compose] secret_env does not map`, nil, func(_ map[string]map[string]any, top map[string]any) {
+			top["secrets"].(map[string]any)["token"] = map[string]any{"name": "shop_token", "environment": "OTHER"}
+		}},
+		{"external network", `"api": networks.default is external`, nil, func(_ map[string]map[string]any, top map[string]any) {
+			top["networks"] = map[string]any{"default": map[string]any{"name": "shared", "external": true}}
+		}},
+		{"nested option", `"api": uses an option Devtools cannot map: unknown field "ipv4_address"`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["networks"] = map[string]any{"default": map[string]any{"ipv4_address": "172.20.0.5"}}
+		}},
+		{"missing service", `"web": is selected by commands.web.compose but is not a service in Compose profile "managed"; add profiles: [managed] to it`, map[string]string{"api": "api", "db": "db", "web": "web"}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := parse(t, model)
+			if tc.change != nil {
+				m = edit(t, tc.change)
+			}
+			targets := tc.targets
+			if targets == nil {
+				targets = map[string]string{"api": "api", "db": "db"}
+			}
+			p := shopContext(targets)
+			var lines []string
+			for _, r := range m.Check(p) {
+				lines = append(lines, r.Error())
+			}
+			joined := strings.Join(lines, "\n")
+			if !strings.Contains(joined, tc.want) {
+				t.Fatalf("want %q in:\n%s", tc.want, joined)
+			}
+			for _, line := range lines {
+				if strings.Contains(line, "\n") {
+					t.Fatalf("rejection spans lines: %q", line)
+				}
+			}
+		})
+	}
+}
+
+func TestConfigArgsSelectManagedProfile(t *testing.T) {
+	want := []string{"compose", "--project-directory", "/workspace", "--project-name", "shop", "--profile", "managed", "config", "--format", "json"}
+	if got := ConfigArgs("/workspace", "shop"); !reflect.DeepEqual(got, want) {
+		t.Fatal(got)
+	}
+}
+
+// TestComposeCLIOutput reads the real Compose CLI so that a change in its
+// JSON form fails here rather than in a running controller.
+func TestComposeCLIOutput(t *testing.T) {
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Skip("docker CLI is not installed")
+	}
+	if out, err := exec.Command("docker", "compose", "version", "--short").Output(); err != nil || strings.TrimSpace(string(out)) == "" {
+		t.Skip("docker compose is not available")
+	}
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".env", "TAG=1.2\n")
+	write("app.env", "FROM_FILE=1\n")
+	write("app/.keep", "")
+	write("compose.yaml", `name: adapterprobe
+services:
+  devtools:
+    image: busybox:1.37
+  api:
+    profiles: [managed]
+    image: busybox:${TAG}
+    command: ["sh", "-c", "echo $$HOME"]
+    env_file: app.env
+    environment:
+      PRICE: "$$5"
+    healthcheck:
+      test: ["CMD-SHELL", "test -n $$HOME"]
+    networks:
+      default:
+        aliases: ["api$$x"]
+    volumes: ["data:/data$$v"]
+    secrets:
+      - source: token
+        mode: 0400
+      - source: token
+        target: "t$$s"
+    develop:
+      watch:
+        - action: sync
+          path: ./app
+          target: /app$$t
+          ignore: ["x$$y"]
+  worker:
+    profiles: [managed]
+    build: ./worker
+    pull_policy: build
+    volumes: [data:/data]
+volumes:
+  data: {}
+secrets:
+  token:
+    environment: TOKEN_SRC
+`)
+	write("worker/Dockerfile", "FROM busybox:1.37\n")
+	run := func(ctx context.Context, args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, "docker", args...)
+		cmd.Env = append(os.Environ(), "COMPOSE_PROJECT_NAME=")
+		return cmd.Output()
+	}
+	// Compose prints resolved paths, so a linked project directory must
+	// still place the watch path inside the project.
+	link := filepath.Join(t.TempDir(), "checkout")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Load(context.Background(), run, link, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// worker shares data with api; managed services may share volumes.
+	p := shopContext(map[string]string{"api": "api", "worker": "worker"})
+	if rejections := m.Check(p); len(rejections) != 0 {
+		t.Fatal(rejections)
+	}
+	spec, rejections := m.Spec(p, "api", dockerspec.KindService)
+	if len(rejections) != 0 {
+		t.Fatal(rejections)
+	}
+	if spec.Project != "adapterprobe" || spec.Image.Ref != "busybox:1.2" || spec.Env["FROM_FILE"] != "1" {
+		t.Fatalf("interpolation and env_file %+v %v", spec.Image, spec.Env)
+	}
+	// Compose re-escapes `$$` in every string field of its JSON output.
+	if !reflect.DeepEqual(spec.Cmd, []string{"sh", "-c", "echo $HOME"}) || spec.Env["PRICE"] != "$5" || spec.Ready == nil || spec.Ready.Test[1] != "test -n $HOME" {
+		t.Fatalf("dollar escape %q %v %+v", spec.Cmd, spec.Env, spec.Ready)
+	}
+	if len(spec.Secrets) != 2 || spec.Secrets[0].Mode != 0o400 || spec.Secrets[0].Target != "/run/secrets/token" || spec.Secrets[1].Target != "/run/secrets/t$s" || spec.Secrets[1].Mode != 0o444 {
+		t.Fatalf("secret %+v", spec.Secrets)
+	}
+	if len(spec.Sync) != 1 || spec.Sync[0].Path != "app" || spec.Sync[0].Target != "/app$t" || !reflect.DeepEqual(spec.Sync[0].Ignore, []string{"x$y"}) {
+		t.Fatalf("watch %+v", spec.Sync)
+	}
+	if len(spec.Volumes) != 1 || spec.Volumes[0].Target != "/data$v" || len(spec.Networks) != 1 || !reflect.DeepEqual(spec.Networks[0].Aliases, []string{"api$x"}) {
+		t.Fatalf("volume and alias escapes %+v %+v", spec.Volumes, spec.Networks)
+	}
+	worker, rejections := m.Spec(p, "worker", dockerspec.KindJob)
+	if len(rejections) != 0 || worker.Image.Ref != "adapterprobe-worker" || !worker.Image.Build {
+		t.Fatalf("built worker %+v %v", worker.Image, rejections)
+	}
+}
+
+// TestWatchPathFollowsLinks rejects a watch path that is a link inside the
+// project pointing outside it; Compose prints such paths unresolved.
+func TestWatchPathFollowsLinks(t *testing.T) {
+	project, outside := t.TempDir(), t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(project, "esc")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(project, "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	project = realPath(project)
+	for _, tc := range []struct{ path, want string }{{"esc", "is outside the project directory"}, {"app", ""}} {
+		model := strings.ReplaceAll(model, `"path": "/workspace/app"`, `"path": `+strconvQuote(filepath.Join(project, tc.path)))
+		m, err := Parse([]byte(model), project)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var lines []string
+		for _, r := range m.Check(shopContext(map[string]string{"api": "api", "db": "db"})) {
+			lines = append(lines, r.Error())
+		}
+		joined := strings.Join(lines, "\n")
+		if tc.want == "" && joined != "" || tc.want != "" && !strings.Contains(joined, tc.want) {
+			t.Fatalf("%s: want %q, got %q", tc.path, tc.want, joined)
+		}
+	}
+}
+
+func strconvQuote(s string) string {
+	data, _ := json.Marshal(s)
+	return string(data)
+}

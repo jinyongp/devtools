@@ -1,0 +1,324 @@
+// Package dockerspec defines the Devtools execution spec of a Docker mode
+// service or job. The spec carries everything the controller needs to create
+// one container, so lifecycle and recovery never read the Compose model again.
+// Validation, field rejection and ownership rules live here, on the controller
+// side; the Compose adapter only translates.
+package dockerspec
+
+import (
+	"fmt"
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Kind is chosen by the invocation, not by configuration: `project up NAME`
+// keeps a service running, `run NAME` runs a job until it exits.
+type Kind string
+
+const (
+	KindService Kind = "service"
+	KindJob     Kind = "job"
+)
+
+// Spec is the complete, Compose-independent input for one managed container.
+type Spec struct {
+	// Engine and Project scope every resource the spec creates.
+	Engine  string `json:"engine"`
+	Project string `json:"project"`
+	Service string `json:"service"`
+	// Command is the devtools.toml command that selected this service.
+	Command    string            `json:"command"`
+	Kind       Kind              `json:"kind"`
+	Image      Image             `json:"image"`
+	Entrypoint []string          `json:"entrypoint,omitempty"`
+	Cmd        []string          `json:"cmd,omitempty"`
+	WorkingDir string            `json:"working_dir,omitempty"`
+	User       string            `json:"user,omitempty"`
+	Env        map[string]string `json:"env,omitempty"`
+	Values     Values            `json:"values"`
+	Networks   []Network         `json:"networks,omitempty"`
+	Volumes    []Volume          `json:"volumes,omitempty"`
+	Secrets    []Secret          `json:"secrets,omitempty"`
+	Ready      *Healthcheck      `json:"ready,omitempty"`
+	Sync       []Sync            `json:"sync,omitempty"`
+	DependsOn  []Dependency      `json:"depends_on,omitempty"`
+	// Labels are the Compose labels that let Compose Watch find the container.
+	Labels     map[string]string `json:"labels"`
+	Provenance Provenance        `json:"provenance"`
+}
+
+// Image is resolved to an exact ID and platform when a request is prepared.
+type Image struct {
+	Ref      string `json:"ref"`
+	Build    bool   `json:"build,omitempty"`
+	ID       string `json:"id,omitempty"`
+	Platform string `json:"platform,omitempty"`
+}
+
+// Values is the devtools.toml value selection for the container.
+type Values struct {
+	Env          string             `json:"env,omitempty"`
+	Bundle       string             `json:"bundle,omitempty"`
+	Inject       bool               `json:"inject,omitempty"`
+	ValuesUpdate string             `json:"values_update,omitempty"`
+	Bind         map[string]Binding `json:"bind,omitempty"`
+}
+
+// Binding is a devtools.toml bind entry: a Compose proxy URL or a template.
+type Binding struct {
+	Proxy    string  `json:"proxy,omitempty"`
+	Format   string  `json:"format,omitempty"`
+	Profile  string  `json:"profile,omitempty"`
+	Instance string  `json:"instance,omitempty"`
+	Template *string `json:"template,omitempty"`
+}
+
+type Network struct {
+	Name    string   `json:"name"`
+	Aliases []string `json:"aliases,omitempty"`
+}
+
+// Volume is a named Devtools volume or a tmpfs. Name is the logical Compose
+// volume key; the engine volume name comes from VolumeName at creation.
+type Volume struct {
+	Type     string `json:"type"`
+	Name     string `json:"name,omitempty"`
+	Target   string `json:"target"`
+	ReadOnly bool   `json:"read_only,omitempty"`
+}
+
+// Secret is written by the launcher into the container's tmpfs.
+type Secret struct {
+	Name   string `json:"name"`
+	Vault  string `json:"vault"`
+	Target string `json:"target"`
+	UID    string `json:"uid,omitempty"`
+	GID    string `json:"gid,omitempty"`
+	Mode   uint32 `json:"mode"`
+}
+
+type Healthcheck struct {
+	Test          []string `json:"test"`
+	Interval      string   `json:"interval,omitempty"`
+	Timeout       string   `json:"timeout,omitempty"`
+	StartPeriod   string   `json:"start_period,omitempty"`
+	StartInterval string   `json:"start_interval,omitempty"`
+	Retries       int      `json:"retries,omitempty"`
+}
+
+// Sync copies a source path from the read-only checkout into a fresh volume
+// on every start; Compose Watch keeps it current while it runs.
+type Sync struct {
+	Path   string   `json:"path"`
+	Target string   `json:"target"`
+	Action string   `json:"action"`
+	Ignore []string `json:"ignore,omitempty"`
+	Exec   []string `json:"exec,omitempty"`
+}
+
+type Dependency struct {
+	Service   string `json:"service"`
+	Condition string `json:"condition"`
+}
+
+// Provenance records which inputs produced the spec.
+type Provenance struct {
+	ProjectDirectory string `json:"project_directory"`
+	ModelHash        string `json:"model_hash"`
+	ConfigRevision   string `json:"config_revision,omitempty"`
+}
+
+// Watch actions that keep the container Devtools created. `rebuild`
+// recreates the container through Compose and leaves an unrecorded resource.
+var WatchActions = []string{"sync", "sync+restart", "sync+exec"}
+
+// DependencyConditions are the Compose depends_on conditions the controller
+// can observe on the containers it created.
+var DependencyConditions = []string{"service_started", "service_healthy", "service_completed_successfully"}
+
+// Compose labels that Compose Watch filters on.
+const (
+	LabelProject         = "com.docker.compose.project"
+	LabelService         = "com.docker.compose.service"
+	LabelOneoff          = "com.docker.compose.oneoff"
+	LabelContainerNumber = "com.docker.compose.container-number"
+	LabelConfigHash      = "com.docker.compose.config-hash"
+)
+
+// Ownership labels mark resources Devtools created. Anyone can set labels, so
+// they identify candidates; ownership is decided against stored records.
+const (
+	OwnerPrefix  = "io.github.jinyongp.devtools."
+	OwnerEngine  = OwnerPrefix + "engine"
+	OwnerProject = OwnerPrefix + "project"
+	OwnerService = OwnerPrefix + "service"
+	OwnerVolume  = OwnerPrefix + "volume"
+	OwnerRequest = OwnerPrefix + "request"
+)
+
+// ComposeLabels are the five labels a managed container carries.
+func ComposeLabels(project, service, configHash string) map[string]string {
+	return map[string]string{
+		LabelProject:         project,
+		LabelService:         service,
+		LabelOneoff:          "False",
+		LabelContainerNumber: "1",
+		LabelConfigHash:      configHash,
+	}
+}
+
+var requestPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// VolumeName never takes Compose's `<project>_<volume>` form, so Compose
+// neither adopts nor removes it, and includes the creating request because
+// `docker volume create` silently returns an existing volume of the same name.
+func VolumeName(project, volume, request string) (string, error) {
+	if !requestPattern.MatchString(request) {
+		return "", fmt.Errorf("volume request ID must be a lowercase UUID")
+	}
+	return "dvt-" + project + "-" + volume + "-" + strings.ReplaceAll(request, "-", ""), nil
+}
+
+// VolumeLabels carry ownership and deliberately omit the Compose project
+// label, so `docker compose down -v` leaves Devtools volumes alone.
+func VolumeLabels(engine, project, volume, request string) map[string]string {
+	return map[string]string{OwnerEngine: engine, OwnerProject: project, OwnerVolume: volume, OwnerRequest: request}
+}
+
+// Rejection explains, in one line, why a spec cannot be applied.
+type Rejection struct {
+	Service string `json:"service"`
+	Field   string `json:"field"`
+	Reason  string `json:"reason"`
+}
+
+func (r Rejection) Error() string {
+	if r.Field == "" {
+		return fmt.Sprintf("Compose service %q: %s", r.Service, r.Reason)
+	}
+	return fmt.Sprintf("Compose service %q: %s %s", r.Service, r.Field, r.Reason)
+}
+
+var (
+	namePattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+	servicePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+	volumePattern  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+)
+
+// Validate checks the spec before any engine effect. Reserved names the
+// volumes of the Devtools and control services, which a managed container
+// must never mount.
+func (s Spec) Validate(reserved map[string]bool) []Rejection {
+	var out []Rejection
+	reject := func(field, format string, args ...any) {
+		out = append(out, Rejection{Service: s.Service, Field: field, Reason: fmt.Sprintf(format, args...)})
+	}
+	if !namePattern.MatchString(s.Project) {
+		reject("project", "is not a Compose project name")
+	}
+	if !servicePattern.MatchString(s.Service) {
+		reject("service", "is not a Compose service name")
+	}
+	if s.Kind != KindService && s.Kind != KindJob {
+		reject("kind", "must be service or job")
+	}
+	if s.Image.Ref == "" {
+		reject("image", "is missing; set image or build")
+	}
+	if s.WorkingDir != "" && !path.IsAbs(s.WorkingDir) {
+		reject("working_dir", "must be an absolute container path")
+	}
+	targets := map[string]bool{}
+	claim := func(field, target string) {
+		if !path.IsAbs(target) {
+			reject(field, "target must be an absolute container path")
+			return
+		}
+		target = path.Clean(target)
+		if targets[target] {
+			reject(field, "mounts %s twice", target)
+		}
+		targets[target] = true
+	}
+	for i, v := range s.Volumes {
+		field := fmt.Sprintf("volumes[%d]", i)
+		switch v.Type {
+		case "volume":
+			if v.Name != "" && !volumePattern.MatchString(v.Name) {
+				reject(field, "has an invalid volume name")
+			}
+			if reserved[v.Name] {
+				reject(field, "reuses volume %q of services Devtools does not manage, such as its own state; declare a separate volume", v.Name)
+			}
+		case "tmpfs":
+			if v.Name != "" {
+				reject(field, "tmpfs cannot name a volume")
+			}
+		default:
+			reject(field, "type %q is not supported; use a named volume or tmpfs", v.Type)
+		}
+		claim(field, v.Target)
+	}
+	for i, secret := range s.Secrets {
+		field := fmt.Sprintf("secrets[%d]", i)
+		if secret.Vault == "" {
+			reject(field, "has no vault secret")
+		}
+		if secret.Mode > 0o777 {
+			reject(field, "mode %o is not a file permission", secret.Mode)
+		}
+		claim(field, secret.Target)
+	}
+	for i, sync := range s.Sync {
+		field := fmt.Sprintf("develop.watch[%d]", i)
+		if !contains(WatchActions, sync.Action) {
+			reject(field, "action %q is not supported; use %s", sync.Action, strings.Join(WatchActions, ", "))
+		}
+		if sync.Path == "" || path.IsAbs(sync.Path) || sync.Path != path.Clean(sync.Path) || sync.Path == ".." || strings.HasPrefix(sync.Path, "../") {
+			reject(field, "path must stay inside the project directory")
+		}
+		if !path.IsAbs(sync.Target) {
+			reject(field, "target must be an absolute container path")
+		}
+		if (sync.Action == "sync+exec") != (len(sync.Exec) > 0) {
+			reject(field, "exec.command is required exactly for sync+exec")
+		}
+	}
+	for i, network := range s.Networks {
+		if network.Name == "" {
+			reject(fmt.Sprintf("networks[%d]", i), "has no name")
+		}
+	}
+	for i, dep := range s.DependsOn {
+		field := fmt.Sprintf("depends_on[%d]", i)
+		if !servicePattern.MatchString(dep.Service) || dep.Service == s.Service {
+			reject(field, "must name another Compose service")
+		}
+		if !contains(DependencyConditions, dep.Condition) {
+			reject(field, "condition %q is not supported; use %s", dep.Condition, strings.Join(DependencyConditions, ", "))
+		}
+	}
+	want := ComposeLabels(s.Project, s.Service, s.Labels[LabelConfigHash])
+	if s.Labels[LabelConfigHash] == "" || len(s.Labels) != len(want) {
+		reject("labels", "must be exactly the five Compose labels")
+	} else {
+		for key, value := range want {
+			if s.Labels[key] != value {
+				reject("labels", "%s must be %q", key, value)
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Field < out[j].Field })
+	return out
+}
+
+func contains(list []string, value string) bool {
+	for _, item := range list {
+		if item == value {
+			return true
+		}
+	}
+	return false
+}

@@ -62,8 +62,8 @@ def engine_facts(probe):
     }
 
 
-def socket_group(probe):
-    mount = 'type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock'
+def socket_group(probe, socket):
+    mount = f'type=bind,source={socket},target=/var/run/docker.sock'
     stat = probe.once('--mount', mount, PYTHON_IMAGE, 'stat', '-c', '%u %g %a', '/var/run/docker.sock')
     if stat.returncode != 0:
         return {'status': 'fail', 'reason': 'socket_not_mountable', 'stderr': stat.stderr.strip()[-600:]}
@@ -153,6 +153,8 @@ def loopback_publish(probe):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--docker', default='docker', help='Docker CLI executable')
+    parser.add_argument('--socket', default='/var/run/docker.sock',
+                        help='Engine socket path as the daemon sees it, mounted into probe containers')
     parser.add_argument('--evidence', type=Path, required=True)
     args = parser.parse_args()
     label = f'dev.devtools.docker-probe={uuid.uuid4().hex}'
@@ -163,7 +165,7 @@ def main():
         for image in (PYTHON_IMAGE, CLI_IMAGE):
             probe.run('pull', '-q', image, timeout=600, check=True)
         with tempfile.TemporaryDirectory(prefix='dvt-probe-', dir=os.environ.get('RUNNER_TEMP')) as directory:
-            checks = {'socket_group': lambda: socket_group(probe),
+            checks = {'socket_group': lambda: socket_group(probe, args.socket),
                       'bind_updates': lambda: bind_updates(probe, Path(directory).resolve()),
                       'loopback_publish': lambda: loopback_publish(probe)}
             for name, check in checks.items():

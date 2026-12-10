@@ -1,4 +1,4 @@
-name: Docker Desktop probe
+name: Docker engine probe
 
 on:
   workflow_dispatch:
@@ -10,7 +10,92 @@ concurrency:
   group: docker-desktop-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  # Oldest Compose that watches a service without a build section (sync only).
+  PROBE_COMPOSE_MINIMUM: 2.32.0
+  ROOTLESS_DOCKER: 29.4.1
+
 jobs:
+  linux-rootful:
+    name: Linux x64 / Docker Engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Probe engine boundaries
+        run: python3 -B verify/docker_desktop_probe.py --evidence "$RUNNER_TEMP/evidence/engine-linux-rootful.json"
+      - name: Probe Compose Watch with the runner Compose
+        if: always()
+        run: python3 -B verify/compose_watch_probe.py --evidence "$RUNNER_TEMP/evidence/watch-linux-runner.json"
+      - name: Probe Compose Watch with the minimum Compose
+        if: always()
+        run: |
+          dir="$RUNNER_TEMP/compose-$PROBE_COMPOSE_MINIMUM"
+          mkdir -p "$dir"
+          base="https://github.com/docker/compose/releases/download/v$PROBE_COMPOSE_MINIMUM/docker-compose-linux-x86_64"
+          curl -fsSL -o "$dir/docker-compose-linux-x86_64" "$base"
+          curl -fsSL -o "$dir/docker-compose-linux-x86_64.sha256" "$base.sha256"
+          (cd "$dir" && sha256sum -c docker-compose-linux-x86_64.sha256)
+          chmod +x "$dir/docker-compose-linux-x86_64"
+          python3 -B verify/compose_watch_probe.py --compose "$dir/docker-compose-linux-x86_64" --evidence "$RUNNER_TEMP/evidence/watch-linux-minimum.json"
+      - name: Preserve evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docker-engine-linux-rootful
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: ignore
+
+  linux-rootless:
+    name: Linux x64 / rootless Docker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start rootless Docker
+        run: |
+          sudo apt-get install -y uidmap slirp4netns
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          user="$(id -un)"
+          grep -q "^$user:" /etc/subuid || echo "$user:100000:65536" | sudo tee -a /etc/subuid
+          grep -q "^$user:" /etc/subgid || echo "$user:100000:65536" | sudo tee -a /etc/subgid
+          root="$RUNNER_TEMP/rootless"
+          mkdir -p "$root/bin" "$root/run" "$root/data"
+          chmod 700 "$root/run"
+          for archive in docker docker-rootless-extras; do
+            curl -fsSL -o "$root/$archive.tgz" "https://download.docker.com/linux/static/stable/x86_64/$archive-$ROOTLESS_DOCKER.tgz"
+            sha256sum "$root/$archive.tgz"
+            tar -xzf "$root/$archive.tgz" -C "$root/bin" --strip-components=1
+          done
+          echo "$root/bin" >> "$GITHUB_PATH"
+          echo "XDG_RUNTIME_DIR=$root/run" >> "$GITHUB_ENV"
+          echo "DOCKER_HOST=unix://$root/run/docker.sock" >> "$GITHUB_ENV"
+          export PATH="$root/bin:$PATH" XDG_RUNTIME_DIR="$root/run" DOCKER_HOST="unix://$root/run/docker.sock"
+          nohup dockerd-rootless.sh --data-root "$root/data" > "$root/dockerd.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            if docker info >/dev/null 2>&1; then docker info --format '{{.ServerVersion}} {{.SecurityOptions}}'; exit 0; fi
+            sleep 2
+          done
+          echo "Rootless Docker did not become ready in 2 minutes" >&2
+          tail -n 40 "$root/dockerd.log"
+          exit 1
+      - name: Probe engine boundaries
+        run: python3 -B verify/docker_desktop_probe.py --socket "$XDG_RUNTIME_DIR/docker.sock" --evidence "$RUNNER_TEMP/evidence/engine-linux-rootless.json"
+      - name: Probe Compose Watch
+        if: always()
+        run: python3 -B verify/compose_watch_probe.py --evidence "$RUNNER_TEMP/evidence/watch-linux-rootless.json"
+      - name: Preserve evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docker-engine-linux-rootless
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: ignore
+
   macos-intel:
     name: macOS Intel / Docker Desktop
     runs-on: macos-15-intel
@@ -39,6 +124,9 @@ jobs:
           exit 1
       - name: Probe engine boundaries
         run: python3 -B verify/docker_desktop_probe.py --docker /Applications/Docker.app/Contents/Resources/bin/docker --evidence "$RUNNER_TEMP/evidence/docker-desktop-macos-intel.json"
+      - name: Probe Compose Watch
+        if: always()
+        run: python3 -B verify/compose_watch_probe.py --docker /Applications/Docker.app/Contents/Resources/bin/docker --evidence "$RUNNER_TEMP/evidence/watch-macos-intel.json"
       - name: Preserve evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -82,6 +170,9 @@ jobs:
           exit 1
       - name: Probe engine boundaries
         run: python -B verify/docker_desktop_probe.py --docker 'C:\Program Files\Docker\Docker\resources\bin\docker.exe' --evidence "$env:RUNNER_TEMP\evidence\docker-desktop-windows.json"
+      - name: Probe Compose Watch
+        if: always()
+        run: python -B verify/compose_watch_probe.py --docker 'C:\Program Files\Docker\Docker\resources\bin\docker.exe' --evidence "$env:RUNNER_TEMP\evidence\watch-windows.json"
       - name: Preserve evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -20,7 +20,7 @@ var detailFieldMembership = map[string]map[string]string{
 	},
 	"command inspect": {
 		"":     "item profile values",
-		"item": "bind env exec inject name output ready requirements selection serve values_update",
+		"item": "bind compose env exec inject mode name output ready requirements selection serve values_update",
 	},
 	"config inspect": {
 		"": "config_path document format revision",

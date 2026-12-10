@@ -152,7 +152,8 @@ func (a *App) registerProcesses() {
 			}
 			if action == "start" || action == "restart" {
 				defer func() {
-					if condition != nil {
+					// A Compose target is refused before any effect, so it leaves no attempt.
+					if condition != nil && condition.Code != "docker_mode_required" {
 						_ = s.RecordPreparationFailure(ctx, q, condition)
 					}
 				}()
@@ -179,6 +180,9 @@ func (a *App) registerProcesses() {
 						return nil, services.RequestRecoveryError("process", q.RequestID)
 					}
 					return nil, resolveErr
+				}
+				if e := execution.DockerModeError(p, []string{q.Command}, dockerDirectory(r, p.Root), "system_write", dockerArgv([]string{"process", "start"}, r)); e != nil {
+					return nil, e
 				}
 				startProject, q.Directory = p, p.Root
 				command, env := q.Command, q.Env
@@ -273,7 +277,7 @@ func serveProcess(ctx context.Context, data, id string, lease *os.File, build st
 		if p.Root != r.Directory || p.Profile != r.Profile {
 			return protocol.NewError("instance_conflict", "Project identity changed.", 3, nil)
 		}
-		command, err := execution.ResolveConfigured(p, r.Command, r.EnvOverride, nil)
+		command, err := execution.ResolveHostExecution(p, r.Command, r.EnvOverride, nil)
 		if err != nil {
 			return err
 		}

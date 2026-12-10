@@ -35,14 +35,14 @@ var readViews = map[string]Definition{
 		Family: "list", Title: "Commands",
 		Required:     []Requirement{{"profile", "string"}, {"items", "array"}, {"items.*.name", "string"}, {"items.*.exec", "strings"}, {"items.*.inject", "boolean"}, {"items.*.env", "string"}, {"items.*.serve", "strings"}},
 		Columns:      []ViewColumn{{"name", "Command", ""}, {"exec", "Exec", "command_exec"}},
-		Optional:     []string{"items.*.selection", "items.*.values_update", "items.*.output"},
-		KnownOmitted: []Omission{{"items.*.serve", "empty-array"}, {"items.*.values_update", "notify"}, {"items.*.output", "default-output"}},
+		Optional:     []string{"items.*.selection", "items.*.values_update", "items.*.output", "items.*.mode", "items.*.compose"},
+		KnownOmitted: []Omission{{"items.*.serve", "empty-array"}, {"items.*.values_update", "notify"}, {"items.*.output", "default-output"}, {"items.*.mode", "host"}, {"items.*.compose", "null"}},
 	},
 	"command inspect": {
 		Family: "command", Title: "Command",
 		Required:     []Requirement{{"profile", "string"}, {"item", "object"}, {"item.name", "string"}, {"item.exec", "strings"}, {"item.env", "string"}, {"item.inject", "boolean"}},
-		Optional:     []string{"values", "item.selection", "item.serve", "item.bind", "item.requirements", "item.ready", "item.output", "item.values_update"},
-		KnownOmitted: []Omission{{"item.serve", "empty-array"}, {"item.bind", "empty-object"}, {"item.ready", "null"}, {"item.requirements", "empty-requirements"}, {"item.values_update", "notify"}, {"item.output", "default-output"}},
+		Optional:     []string{"values", "item.selection", "item.serve", "item.bind", "item.requirements", "item.ready", "item.output", "item.values_update", "item.mode", "item.compose"},
+		KnownOmitted: []Omission{{"item.serve", "empty-array"}, {"item.bind", "empty-object"}, {"item.ready", "null"}, {"item.requirements", "empty-requirements"}, {"item.values_update", "notify"}, {"item.output", "default-output"}, {"item.mode", "host"}, {"item.compose", "null"}},
 	},
 	"command explain": {Family: "detail", Title: "Command execution", Required: []Requirement{{"", "object"}},
 		KnownOmitted: []Omission{{"item.requirements", "empty-requirements"}, {"item.output", "default-output"}, {"item.values_update", "notify"}}},
@@ -328,6 +328,8 @@ func omit(path string, value any, definition Definition) bool {
 			return value == nil
 		case "notify":
 			return value == "notify"
+		case "host":
+			return value == "host"
 		case "default-output":
 			v, ok := value.(map[string]any)
 			return ok && v["mode"] == "auto" && (len(v) == 1 || len(v) == 3 && v["stdout"] == "" && v["stderr"] == "")
@@ -441,10 +443,25 @@ func commandInventoryExecution(row map[string]any) cliui.Text {
 		settings = append(settings, "restart on value changes")
 	}
 	exec := cliui.Styled(argvDisplay(argv), cliui.Muted)
+	if service := composeService(row); service != "" {
+		exec = cliui.Styled("Compose service "+service, cliui.Muted)
+		if len(argv) > 0 {
+			exec.Spans = append(exec.Spans, cliui.Span{Text: ": " + argvDisplay(argv)})
+		}
+	}
 	if len(settings) > 0 {
 		exec.Spans = append(exec.Spans, cliui.Span{Text: "  [" + strings.Join(settings, "; ") + "]"})
 	}
 	return exec
+}
+
+// composeService names a Docker mode target's service; host commands have none.
+func composeService(row map[string]any) string {
+	if row["mode"] != "docker" {
+		return ""
+	}
+	compose, _ := row["compose"].(map[string]any)
+	return text(compose["service"])
 }
 
 func commandInspectView(definition Definition, data map[string]any) (cliui.Document, bool) {
@@ -460,6 +477,12 @@ func commandInspectView(definition Definition, data map[string]any) (cliui.Docum
 	blocks = append(blocks, scope(data, consumed)...)
 	argv, _ := stringArray(item["exec"])
 	fields := []cliui.Field{{Label: cliui.Literal("Exec"), Value: cliui.Styled(argvDisplay(argv), cliui.Muted)}}
+	if service := composeService(item); service != "" {
+		fields = []cliui.Field{{Label: cliui.Literal("Compose service"), Value: cliui.Literal(service)}}
+		if len(argv) > 0 {
+			fields = append(fields, cliui.Field{Label: cliui.Literal("Exec"), Value: cliui.Styled(argvDisplay(argv), cliui.Muted)})
+		}
+	}
 	valueInputs := "Disabled"
 	environment := item["env"].(string)
 	if environment == "" {
@@ -487,7 +510,7 @@ func commandInspectView(definition Definition, data map[string]any) (cliui.Docum
 		fields = append(fields, cliui.Field{Label: cliui.Literal("Value selection"), Value: cliui.Literal(label)})
 	}
 	blocks = append(blocks, cliui.Fields(fields...))
-	used := map[string]bool{"name": true, "exec": true, "inject": true, "env": true, "selection": true}
+	used := map[string]bool{"name": true, "exec": true, "inject": true, "env": true, "selection": true, "mode": true, "compose": true}
 	blocks = append(blocks, remaining(item, used, "item", definition)...)
 	if observation, ok := data["values"].(map[string]any); ok {
 		if observation["reason"] == "declared_only" && observation["state"] == "unknown" && observation["delivered"] == nil {

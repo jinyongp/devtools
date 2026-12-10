@@ -32,10 +32,13 @@ type Config struct {
 	Requirements Requirements       `toml:"requirements,omitempty"`
 	Profile      string             `toml:"profile"`
 	Commands     map[string]Command `toml:"commands,omitempty"`
+	Compose      *ComposeSettings   `toml:"compose,omitempty"`
+	Ingress      *Ingress           `toml:"ingress,omitempty"`
 }
 
 type Command struct {
 	Selection
+	Compose       *ComposeService    `toml:"compose,omitempty" json:",omitempty"`
 	ToolOverrides map[string]Tool    `toml:"tool_overrides,omitempty"`
 	ValuesUpdate  string             `toml:"values_update,omitempty"`
 	Bundle        string             `toml:"bundle,omitempty"`
@@ -71,6 +74,11 @@ type Context struct {
 	ConfigPath   string             `json:"config_path,omitempty"`
 	Root         string             `json:"root,omitempty"`
 	Commands     map[string]Command `json:"-"`
+	// DockerProxies are served by the Docker mode gateway. Host routing reads
+	// only Proxies, so it never prepares a route for a Compose endpoint.
+	DockerProxies map[string]Proxy `json:"-"`
+	Compose       *ComposeSettings `json:"-"`
+	Ingress       *Ingress         `json:"-"`
 }
 
 const ProfilePattern = `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`
@@ -166,6 +174,7 @@ func parseTyped(data []byte, path, root string) (Context, *protocol.Error) {
 		}
 		return Context{}, protocol.NewError("invalid_config", "Invalid TOML type or unknown configuration fields. Run devtools config check.", 3, details)
 	}
+	requirements := declaredRequirements(config)
 	if e := resolveRegistry(&config); e != nil {
 		return Context{}, e
 	}
@@ -173,6 +182,7 @@ func parseTyped(data []byte, path, root string) (Context, *protocol.Error) {
 	add := func(reason string, source []string, message string) {
 		issues = append(issues, registryIssue(reason, source, message))
 	}
+	validateDocker(config, requirements, add)
 	if !ValidProfile(config.Profile) {
 		add("invalid_value", []string{"profile"}, "A valid profile identifier is required.")
 	}
@@ -209,7 +219,7 @@ func parseTyped(data []byte, path, root string) (Context, *protocol.Error) {
 		if !ValidCommand(name) {
 			add("invalid_value", base, "The command name is invalid.")
 		}
-		if len(command.Exec) == 0 || command.Exec[0] == "" {
+		if !command.Docker() && len(command.Exec) == 0 || len(command.Exec) > 0 && command.Exec[0] == "" {
 			add("invalid_value", field("exec"), "Provide a nonempty executable argv.")
 		}
 		if command.Env != "" && !ValidProfile(command.Env) {
@@ -233,14 +243,15 @@ func parseTyped(data []byte, path, root string) (Context, *protocol.Error) {
 		proxy := config.Proxies[name]
 		proxy.HostPolicy = proxy.HostPolicy.Canonical()
 		config.Proxies[name] = proxy
-		if !ValidProfile(name) || !config.Proxies[name].Valid(config.Ports) {
+		if !ValidProfile(name) || !config.Proxies[name].Valid(config.Ports) && !dockerProxyReported(proxy) {
 			add("invalid_value", []string{"proxies", name}, "The proxy declaration is invalid.")
 		}
 	}
 	if e := registryError(issues); e != nil {
 		return Context{}, e
 	}
-	return Context{Bundle: config.Bundle, Profile: config.Profile, Source: "file", ConfigPath: path, Root: root, Commands: config.Commands, Requirements: config.Requirements, Ports: config.Ports, Proxies: config.Proxies, EnvFiles: config.EnvFiles}, nil
+	hostProxies, dockerProxies := splitProxies(config.Proxies)
+	return Context{Bundle: config.Bundle, Profile: config.Profile, Source: "file", ConfigPath: path, Root: root, Commands: config.Commands, Requirements: config.Requirements, Ports: config.Ports, Proxies: hostProxies, DockerProxies: dockerProxies, EnvFiles: config.EnvFiles, Compose: config.Compose, Ingress: config.Ingress}, nil
 }
 
 func ioError(path string, cause error) *protocol.Error {

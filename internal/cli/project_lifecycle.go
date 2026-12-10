@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jinyongp/devtools/internal/configcontract"
+	"github.com/jinyongp/devtools/internal/execution"
 	"github.com/jinyongp/devtools/internal/lifecycle"
 	"github.com/jinyongp/devtools/internal/network"
 	"github.com/jinyongp/devtools/internal/project"
@@ -284,6 +285,15 @@ func (a *App) projectMutation(ctx context.Context, streams IO, request Request, 
 		}
 		return nil, err
 	}
+	guarded := p
+	if action == lifecycle.ActionDown {
+		if guarded, err = withHostRuns(ctx, manager, p, input.Commands); err != nil {
+			return nil, err
+		}
+	}
+	if e := execution.DockerModeError(guarded, input.Commands, dockerDirectory(request, p.Root), "system_write", dockerArgv([]string{"project", action}, request)); e != nil {
+		return nil, e
+	}
 	input.Project = p
 	if action != lifecycle.ActionDown {
 		if err := a.prepareLifecycle(ctx, &manager, &input, mode, streams, request.Options["dir"]); err != nil {
@@ -313,13 +323,20 @@ func (a *App) projectStatus(ctx context.Context, _ IO, request Request) (any, *p
 	if parseErr != nil || timeout <= 0 {
 		return nil, argumentError("--timeout requires a positive Go duration.", "timeout")
 	}
-	parent := ctx
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	manager, err := a.projectLifecycleManager()
 	if err != nil {
 		return nil, err
 	}
+	guarded, err := withHostRuns(ctx, manager, p, request.Args)
+	if err != nil {
+		return nil, err
+	}
+	if e := execution.DockerModeError(guarded, request.Args, dockerDirectory(request, p.Root), "read", dockerArgv([]string{"project", "status"}, request)); e != nil {
+		return nil, e
+	}
+	parent := ctx
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	if inspector, ok := manager.Processes.(interface {
 		InspectProject(context.Context, project.Context, []string) (services.ProjectInspection, *protocol.Error)
 	}); ok {
@@ -346,6 +363,13 @@ func (a *App) projectLogs(ctx context.Context, _ IO, request Request) (any, *pro
 	manager, err := a.projectLifecycleManager()
 	if err != nil {
 		return nil, err
+	}
+	guarded, err := withHostRuns(ctx, manager, p, request.Args)
+	if err != nil {
+		return nil, err
+	}
+	if e := execution.DockerModeError(guarded, request.Args, dockerDirectory(request, p.Root), "read", dockerArgv([]string{"project", "logs"}, request)); e != nil {
+		return nil, e
 	}
 	command := request.Args[0]
 	items, statusErr := manager.Status(ctx, p, []string{command})

@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -560,7 +561,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			sort.Strings(names)
 			for _, name := range names {
 				c := p.Commands[name]
-				commands = append(commands, map[string]any{"name": name, "env": c.Env, "inject": c.Inject, "serve": c.Serve})
+				item := map[string]any{"name": name, "env": c.Env, "inject": c.Inject, "serve": c.Serve, "mode": c.Mode()}
+				if c.Docker() {
+					// This dashboard runs on the host, which never operates Docker.
+					// The browser has no working directory, so name the checkout.
+					item["guidance"] = "docker compose --project-directory " + guidanceWord(p.Root) + " exec devtools dvt project up " + guidanceWord(name)
+				}
+				commands = append(commands, item)
 			}
 			assignments := []ports.Assignment{}
 			for _, a := range st.Assignments {
@@ -739,4 +746,21 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/svg+xml")
 	}
 	_, _ = w.Write(b)
+}
+
+// guidanceWord quotes a word for display only when a shell would split it.
+// Both POSIX shells and PowerShell take single quotes; they differ only in how
+// a quote inside the word is written.
+func guidanceWord(word string) string {
+	// A backslash separates Windows paths but escapes in POSIX shells.
+	safe, inner := "._-/:", `'\''`
+	if runtime.GOOS == "windows" {
+		safe, inner = safe+`\`, "''"
+	}
+	if word != "" && strings.IndexFunc(word, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune(safe, r))
+	}) < 0 {
+		return word
+	}
+	return "'" + strings.ReplaceAll(word, "'", inner) + "'"
 }

@@ -210,3 +210,64 @@ devtools config fmt
 게시 결과를 확정할 수 없으면 `config_commit_uncertain`과 `effects`, `retry:inspect_first`를
 반환한다. 무조건 재시도하지 말고 파일을 다시 조회해 후보 반영 여부와 복구 안내를 확인한다.
 파일 게시·권한 보존의 자세한 규칙은 [저장 계약](config-edit-contract.md#저장동시성권한)을 따른다.
+
+## Docker 모드 Compose 대상
+
+protocol 27 빌드는 Compose 서비스를 관리 대상으로 선언하는 필드를 읽는다. 이전 빌드는
+모르는 필드로 설정 전체를 거절하므로 이 필드를 쓰는 프로젝트는 protocol 27 이상의
+Devtools를 사용한다. `devtools version`의 `protocol_version`으로 확인한다.
+
+```toml
+[compose]
+secret_env = { DVT_DB_PASSWORD = "DB_PASSWORD" }
+
+[ingress]
+dashboard_host = "devtools.${instance.alias}.${profile}.localhost"
+service = "devtools"
+port = 8443
+
+[proxies.api]
+host = "api.${instance.alias}.${profile}.localhost"
+compose = { service = "api", port = 3000 }
+
+[commands.api]
+compose = { service = "api" }
+secs = ["DB_PASSWORD"]
+bind = { PUBLIC_URL = { proxy = "api" } }
+
+[commands.test]
+compose = { service = "tools" }
+exec = ["pnpm", "test"]
+```
+
+- `commands.NAME.compose`의 서비스를 공식 이미지의 `devtools` 서비스가 관리한다.
+  `exec`는 선택이며 지정하면 이미지의 명령을 대신한다.
+- Compose 대상은 값 선택(`env`, `bundle`, `vars`, `secs`, `requires`, `tools`), `inject`,
+  `values_update`, 출력 정책을 쓴다. `bind`는 같은 모드의 proxy(`{ proxy = NAME }`)와
+  `template`만 쓴다.
+- 호스트 실행 전용인 `ready`(준비는 Compose healthcheck로 판정), `serve`(포트는 Compose가
+  게시), `{ port = NAME }` bind, `requirements`, `tool_overrides`는 거절한다.
+- `proxies.NAME`은 `port`와 `compose` 중 하나만 쓴다. Compose proxy는 Docker 게이트웨이가
+  제공하므로 `listener`와 `dns`를 쓰지 않으며 호스트 route 목록에 나타나지 않는다.
+- `[ingress]`는 게이트웨이 서비스와 컨테이너 안 수신 포트, 대시보드 호스트를 정하며 생략한
+  필드는 위 기본값을 쓴다. `[compose] secret_env`는 Compose 시크릿 환경 이름과 vault
+  시크릿 이름을 연결한다.
+
+호스트에 설치한 Devtools는 Docker Engine을 조작하지 않는다. `command list`와
+`command inspect`는 Compose 대상을 `mode: docker`로 표시한다. `run`, `project up`,
+`process start`, `doctor NAME` 같은 실행·점검 요청은 효과 없이 거절하고, 같은 체크아웃에서
+실행할 명령을 하나 안내한다.
+
+```sh
+docker compose exec devtools dvt project up api
+```
+
+`-p`를 붙이지 않으므로 Compose가 작업 디렉터리에서 위로 올라가며 찾은 Compose 파일의
+디렉터리를 기준으로 `COMPOSE_PROJECT_NAME`, `.env`, `name:`, 디렉터리 이름 순서로 프로젝트를
+정한다. 하위 디렉터리에서 실행해도 같은 프로젝트를 가리킨다. `--dir`로 다른 체크아웃을 고른
+요청과 대시보드의 안내에는 `--project-directory`로 그 체크아웃을 붙인다.
+인자 없는 `doctor`는 Compose 대상을 호스트 판정과 요약에서 빼고, 필수가 아닌 검사 하나로
+대상 이름과 확인 명령을 알린다. 호스트에서 저장된 실행을 다시 시작할 때 그 명령이 Compose
+대상으로 바뀌었다면 호스트에서 실행하지 않고 같은 오류로 거절한다. 바뀌기 전에 호스트에서 시작한
+실행이 남아 있으면 `project status`, `project logs`, `project down`이 이름으로 그 실행을 계속
+다룬다.

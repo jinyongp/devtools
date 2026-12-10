@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:devtools:config-contract:protocol-26",
-  "title": "Project configuration, editing and diagnostic contract (protocol 26)",
+  "$id": "urn:devtools:config-contract:protocol-27",
+  "title": "Project configuration, editing and diagnostic contract (protocol 27)",
   "description": "Protocol-13 configuration, editing and diagnostic structures. Transport requires strict Unicode and signed-64-bit decimal integer tokens. x-maxUtf8Bytes asserts a UTF-8 byte constraint; x-npmRange asserts bounded nonempty npm SemVer range syntax. Linked normative contracts define references, state and filesystem checks.",
   "$ref": "#/$defs/Project",
   "$defs": {
@@ -609,6 +609,9 @@
         "exec": {
           "$ref": "#/$defs/Argv"
         },
+        "compose": {
+          "$ref": "#/$defs/ComposeService"
+        },
         "inject": {
           "type": "boolean",
           "default": false
@@ -728,16 +731,190 @@
           "default": {}
         }
       },
+      "required": [],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "not": {
+              "required": [
+                "compose"
+              ]
+            }
+          },
+          "then": {
+            "required": [
+              "exec"
+            ]
+          }
+        }
+      ]
+    },
+    "ComposeService": {
+      "type": "object",
+      "properties": {
+        "service": {
+          "$ref": "#/$defs/ComposeServiceName"
+        }
+      },
       "required": [
-        "exec"
+        "service"
       ],
       "additionalProperties": false
+    },
+    "ComposeServiceName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "not": {
+        "pattern": "[^A-Za-z0-9._-]"
+      }
+    },
+    "ComposeEndpoint": {
+      "type": "object",
+      "properties": {
+        "service": {
+          "$ref": "#/$defs/ComposeServiceName"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "service",
+        "port"
+      ],
+      "additionalProperties": false
+    },
+    "ComposeSettings": {
+      "type": "object",
+      "properties": {
+        "secret_env": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/ValueKey"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ValueKey"
+          }
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "ComposeSettingsPatch": {
+      "type": "object",
+      "properties": {
+        "secret_env": {
+          "anyOf": [
+            {
+              "type": "object",
+              "propertyNames": {
+                "$ref": "#/$defs/ValueKey"
+              },
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/ValueKey"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "minProperties": 1
+    },
+    "Ingress": {
+      "type": "object",
+      "properties": {
+        "dashboard_host": {
+          "type": "string",
+          "pattern": "^[^\\x00]*$",
+          "minLength": 1,
+          "default": "devtools.${instance.alias}.${profile}.localhost"
+        },
+        "service": {
+          "$ref": "#/$defs/ComposeServiceName",
+          "default": "devtools"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 8443
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "IngressPatch": {
+      "type": "object",
+      "properties": {
+        "dashboard_host": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[^\\x00]*$",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "service": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ComposeServiceName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "port": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "minProperties": 1
     },
     "CommandPatch": {
       "type": "object",
       "properties": {
         "exec": {
           "$ref": "#/$defs/Argv"
+        },
+        "compose": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ComposeService"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "inject": {
           "anyOf": [
@@ -1099,13 +1276,31 @@
             "hosts",
             "external"
           ]
+        },
+        "compose": {
+          "$ref": "#/$defs/ComposeEndpoint"
         }
       },
       "required": [
-        "host",
-        "port"
+        "host"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "not": {
+              "required": [
+                "compose"
+              ]
+            }
+          },
+          "then": {
+            "required": [
+              "port"
+            ]
+          }
+        }
+      ]
     },
     "ProxyPatch": {
       "type": "object",
@@ -1119,7 +1314,24 @@
           "minLength": 1
         },
         "port": {
-          "$ref": "#/$defs/Name"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Name"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "compose": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ComposeEndpoint"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "listener": {
           "anyOf": [
@@ -1221,6 +1433,12 @@
           "additionalProperties": {
             "$ref": "#/$defs/Proxy"
           }
+        },
+        "compose": {
+          "$ref": "#/$defs/ComposeSettings"
+        },
+        "ingress": {
+          "$ref": "#/$defs/Ingress"
         }
       },
       "required": [
@@ -1270,6 +1488,26 @@
           "anyOf": [
             {
               "$ref": "#/$defs/SelectionPatch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "compose": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ComposeSettingsPatch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ingress": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IngressPatch"
             },
             {
               "type": "null"
@@ -3177,7 +3415,7 @@
       "type": "object",
       "properties": {
         "protocol_version": {
-          "const": 26
+          "const": 27
         },
         "schema": {
           "type": "object"

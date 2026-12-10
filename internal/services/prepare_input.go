@@ -22,7 +22,7 @@ func PrepareFrozenInput(ctx context.Context, data string, r Record, n *network.E
 	if p.Profile != r.Profile || p.Root != r.Directory {
 		return execution.Prepared{}, protocol.NewError("instance_conflict", "Project identity changed.", 3, nil)
 	}
-	command, e := execution.ResolveConfigured(p, r.Command, r.EnvOverride, nil)
+	command, e := execution.ResolveHostExecution(p, r.Command, r.EnvOverride, nil)
 	if e != nil {
 		return execution.Prepared{}, e
 	}

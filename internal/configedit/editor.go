@@ -408,7 +408,25 @@ func impact(a, b project.Context) Impact {
 	bc := after["commands"].(map[string]any)
 	delete(before, "commands")
 	delete(after, "commands")
+	// Docker mode settings reach only Compose targets, and host ports and
+	// proxies reach only host commands; the rest is shared context.
+	changed := func(keys ...string) bool {
+		result := false
+		for _, key := range keys {
+			result = result || !reflect.DeepEqual(before[key], after[key])
+			delete(before, key)
+			delete(after, key)
+		}
+		return result
+	}
+	dockerChanged := changed("docker_proxies", "compose", "ingress")
+	hostChanged := changed("ports", "proxies")
 	contextChanged := !reflect.DeepEqual(before, after)
+	docker := func(command any) bool {
+		fields, _ := command.(map[string]any)
+		target, _ := fields["compose"].(*project.ComposeService)
+		return target != nil
+	}
 	names := map[string]bool{}
 	for n := range ac {
 		names[n] = true
@@ -418,7 +436,9 @@ func impact(a, b project.Context) Impact {
 	}
 	out := Impact{Commands: []string{}, ExternalUsage: "not_checked", RunningProcesses: "not_checked"}
 	for n := range names {
-		if contextChanged || !reflect.DeepEqual(ac[n], bc[n]) {
+		isDocker := docker(ac[n]) || docker(bc[n])
+		isHost := ac[n] != nil && !docker(ac[n]) || bc[n] != nil && !docker(bc[n])
+		if contextChanged || dockerChanged && isDocker || hostChanged && isHost || !reflect.DeepEqual(ac[n], bc[n]) {
 			out.Commands = append(out.Commands, n)
 		}
 	}

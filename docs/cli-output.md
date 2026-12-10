@@ -2,7 +2,7 @@
 
 [문서 목록](README.md) · [설치와 첫 실행](../README.ko.md)
 
-이 문서는 현재 소스의 CLI protocol v26 입력·출력 규칙을 설명합니다. v6의 run 인자 규칙은 유지합니다.
+이 문서는 현재 소스의 CLI protocol v27 입력·출력 규칙을 설명합니다. v6의 run 인자 규칙은 유지합니다.
 이전 v0.22.3은 protocol v5입니다. 이전 protocol 전환과 JSON 경로 변경은
 아래 마이그레이션 절에 정리했습니다. 저장 파일 형식과 dashboard HTTP API는 CLI protocol
 버전과 별개이며, `devtools.toml`에는 버전 필드를 두지 않습니다.
@@ -25,6 +25,13 @@ Protocol 25의 `project status`는 실행 기록과 서비스 claim, TCP 리스�
 오래 걸리는 일반 명령의 공통 진행 UI는 텍스트 stderr 전용이며 JSON에는 추가 데이터를 쓰지 않습니다.
 입력과 foreground 프로그램 출력 중에는 일시 중단합니다.
 [진행 표시의 명령별 범위와 계약](cli-progress-coverage.md)을 따릅니다.
+
+Protocol 27은 `devtools.toml`의 Compose 대상(`commands.NAME.compose`, `proxies.NAME.compose`,
+`[compose]`, `[ingress]`)을 추가합니다. `command list`와 `command inspect`의 각 명령은 `mode`
+(`host` 또는 `docker`)와 `compose`(`{ service }` 또는 `null`)를 반환합니다. 호스트에 설치한
+바이너리는 Compose 대상을 실행하지 않고 `docker_mode_required` 오류와 함께 공식 이미지의
+`devtools` 서비스에서 실행할 `docker compose exec devtools dvt ...` 수동 단계를 안내합니다.
+[Docker 모드 설정](configuration.md#docker-모드-compose-대상)을 따릅니다.
 
 ## 변경 요청 ID
 
@@ -120,7 +127,7 @@ stdout 선택이 JSON이면 stderr만 TTY여도 JSON 오류입니다. 기존 pro
 
 `ok: true`는 요청을 처리했다는 뜻이지 진단 대상이 정상이라는 뜻은 아닙니다. `doctor`의 `data.ready`, `process check`의 `data.readiness.ready`, 작업 검사의 `valid` 등은 별도로 확인해야 합니다. 기존 종료 코드와 진단 판정 규칙은 유지합니다.
 
-`schema_version`은 envelope 버전 1이며 CLI machine contract는 현재 `protocol_version: 26`입니다.
+`schema_version`은 envelope 버전 1이며 CLI machine contract는 현재 `protocol_version: 27`입니다.
 
 v23은 현재 서비스·실행 이력 분리, 명시적 목록 범위·필터·정렬·페이지·text 열 선택,
 `ready`/`needs_input`/`manual` 복구 행동과 공유 압축 이력 저장을 추가합니다.

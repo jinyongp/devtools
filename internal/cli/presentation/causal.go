@@ -597,7 +597,35 @@ func doctorReport(data map[string]any, heading bool) diagnosticOutput {
 		}
 		blocks = append(blocks, cliui.Paragraph(cliui.Styled(message, cliui.Muted)))
 	}
+	blocks = append(blocks, dockerModeNote(data["checks"])...)
 	output := diagnosticOutput{blocks: blocks, actions: actions}
 	output.addReportNotes(data)
 	return output
+}
+
+// dockerModeNote shows the Compose targets the host binary left unchecked and
+// the one command that checks them in the devtools service.
+func dockerModeNote(checks any) []cliui.Block {
+	list, _ := checks.([]any)
+	for _, value := range list {
+		check, _ := value.(map[string]any)
+		if check["reason"] != "docker_mode" {
+			continue
+		}
+		blocks := []cliui.Block{cliui.Paragraph(cliui.Styled("Not checked on the host: "+text(check["message"]), cliui.Muted))}
+		remedies, _ := check["remedies"].([]any)
+		for _, value := range remedies {
+			remedy, _ := value.(map[string]any)
+			argv := []string{}
+			words, _ := remedy["argv"].([]any)
+			for _, word := range words {
+				argv = append(argv, text(word))
+			}
+			if command, err := cliui.CommandLine(argv); err == nil {
+				blocks = append(blocks, command)
+			}
+		}
+		return blocks
+	}
+	return nil
 }

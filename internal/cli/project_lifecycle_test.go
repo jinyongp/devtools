@@ -290,6 +290,41 @@ exec=["/bin/sh","-c","true"]
 	}
 }
 
+// A host execution started before its command became a Compose target stays
+// reachable by name on the host: the devtools service could not stop it.
+func TestProjectDownReachesHostRunOfComposeTarget(t *testing.T) {
+	root := privateTempDir(t)
+	write := func(config string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, "devtools.toml"), []byte(config), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("profile=\"app\"\n[commands.web]\nexec=" + fixtureExec(t, "true") + "\n[commands.api]\ncompose={service=\"api\"}\n")
+	app := testApp(t)
+	processes := &cliLifecycleProcesses{}
+	app.lifecycleManager = func(data string) lifecycle.Manager { return lifecycle.Manager{Data: data, Processes: processes} }
+	outputData(t, app, []string{"project", "up", "web", "--dir", root, "--request-id", tasks.ID()})
+	write("profile=\"app\"\n[commands.web]\ncompose={service=\"web\"}\n[commands.api]\ncompose={service=\"api\"}\n")
+
+	if status := outputData(t, app, []string{"project", "status", "web", "--dir", root}); len(status["items"].([]any)) != 1 {
+		t.Fatalf("host run of the Compose target is hidden: %#v", status)
+	}
+	code, out, diagnostic := invoke(t, app, "", "--format", "json", "project", "down", "web", "api", "--dir", root, "--request-id", tasks.ID())
+	if code != 3 || !strings.Contains(out+diagnostic, `"docker_mode_required"`) || !strings.Contains(out+diagnostic, "Run web on the host separately.") {
+		t.Fatalf("mixed down: %d %s %s", code, out, diagnostic)
+	}
+	if code, out, diagnostic := invoke(t, app, "", "--format", "json", "project", "restart", "web", "--dir", root, "--request-id", tasks.ID()); code != 3 || !strings.Contains(out+diagnostic, `"docker_mode_required"`) {
+		t.Fatalf("restart would launch the Compose target on the host: %d %s %s", code, out, diagnostic)
+	}
+	if down := outputData(t, app, []string{"project", "down", "web", "--dir", root, "--request-id", tasks.ID()}); down["changed"] != true {
+		t.Fatalf("host run was not stopped: %#v", down)
+	}
+	if code, out, diagnostic := invoke(t, app, "", "--format", "json", "project", "status", "web", "--dir", root); code != 3 || !strings.Contains(out+diagnostic, `"docker_mode_required"`) {
+		t.Fatalf("status after the host run ended: %d %s %s", code, out, diagnostic)
+	}
+}
+
 func TestProjectUpPreflightDoesNotMutateOnMissingSecret(t *testing.T) {
 	root := privateTempDir(t)
 	t.Chdir(root)

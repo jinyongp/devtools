@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/signal"
 	"syscall"
 
 	"github.com/jinyongp/devtools/internal/terminal"
@@ -153,7 +154,13 @@ func (t *ttySession) clientAvailable() bool {
 
 // PauseForegroundJob is called in the terminal client. Only that client can
 // suspend its own job without suspending the owner that must still serve stop.
+// It returns after the job has been continued. kill alone can return while
+// another thread has yet to stop the process, and resuming the service then
+// makes it read a terminal the shell still owns.
 func PauseForegroundJob() error {
+	continued := make(chan os.Signal, 1)
+	signal.Notify(continued, syscall.SIGCONT)
+	defer signal.Stop(continued)
 	// Stop the wrapper job group when this process is its leader so pipeline
 	// peers stop with it. If the caller shares a non-job-control parent pgrp,
 	// stop only this process to avoid suspending the parent shell.
@@ -161,5 +168,9 @@ func PauseForegroundJob() error {
 	if syscall.Getpgrp() == target {
 		target = 0
 	}
-	return syscall.Kill(target, syscall.SIGSTOP)
+	if err := syscall.Kill(target, syscall.SIGSTOP); err != nil {
+		return err
+	}
+	<-continued
+	return nil
 }

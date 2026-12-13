@@ -291,7 +291,7 @@ func (x *exposureRuntime) serve(w http.ResponseWriter, request *http.Request) {
 	}
 	req = req.WithContext(context.WithValue(req.Context(), ingressKey{}, publicIngress{Authority: u.Host, Scheme: scheme, Authenticated: record.Auth}))
 	h := Handler{Transport: x.transport}
-	h.forward(writer, req, record.Pin.Port, record.Pin.HostPolicy)
+	h.forward(writer, req, record.Pin.Route.Key(), record.Pin.Port, record.Pin.HostPolicy)
 }
 
 func (x *exposureRuntime) stop(reason string) (expose.Public, *protocol.Error) {

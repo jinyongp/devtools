@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -24,6 +25,7 @@ type Handler struct {
 	Listener  string
 	HTTPSPort int
 	Guard     func(*http.Request, Item) bool
+	observe   func(upstreamEvent)
 }
 
 func NewHandler(routes RouteLister) *Handler {
@@ -68,15 +70,31 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 		http.Redirect(response, request, redirect.String(), http.StatusTemporaryRedirect)
 		return
 	}
-	h.forward(response, request, *decision.item.TargetPort, decision.item.HostPolicy)
+	h.forward(response, request, decision.item.Ref().Key(), *decision.item.TargetPort, decision.item.HostPolicy)
 }
 
-func (h *Handler) forward(response http.ResponseWriter, request *http.Request, port int, policy network.HostPolicy) {
+func (h *Handler) forward(response http.ResponseWriter, request *http.Request, route string, port int, policy network.HostPolicy) {
 	if !policy.Valid() {
 		writeProxyError(response, request, routeUnavailablePage)
 		return
 	}
 	target := &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", fmt.Sprint(port))}
+	started := time.Now()
+	attempt := &upstreamAttempt{next: h.Transport, client: request.Context()}
+	if attempt.next == nil {
+		attempt.next = http.DefaultTransport
+	}
+	observe := func(category, phase string, status int) {
+		if h.observe == nil {
+			return
+		}
+		safe := false
+		switch request.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace:
+			safe = true
+		}
+		h.observe(upstreamEvent{Route: route, Port: port, Category: category, Phase: phase, Status: status, Safe: safe, Elapsed: time.Since(started)})
+	}
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(proxyRequest *httputil.ProxyRequest) {
 			proxyRequest.SetURL(target)
@@ -103,10 +121,28 @@ func (h *Handler) forward(response http.ResponseWriter, request *http.Request, p
 			}
 			proxyRequest.Out.Header.Del("Forwarded")
 		},
-		Transport:     h.Transport,
+		Transport:     attempt,
 		FlushInterval: -1,
-		ErrorHandler: func(writer http.ResponseWriter, _ *http.Request, _ error) {
+		ErrorHandler: func(writer http.ResponseWriter, _ *http.Request, err error) {
+			category, phase := attempt.classify(err)
+			observe(category, phase, 0)
 			writeBackendUnavailable(writer, request, target.Host)
+		},
+		ModifyResponse: func(upstream *http.Response) error {
+			if upstream.StatusCode >= http.StatusInternalServerError {
+				observe(UpstreamBackendStatus, "", upstream.StatusCode)
+			}
+			// An upgraded body is the backend connection itself and has to
+			// stay writable.
+			if upstream.StatusCode != http.StatusSwitchingProtocols {
+				upstream.Body = &observedBody{ReadCloser: upstream.Body, failed: func(err error) {
+					// The reverse proxy aborts the response after this read.
+					if request.Context().Err() == nil && !errors.Is(err, context.Canceled) {
+						observe(UpstreamResponseAborted, UpstreamPhaseStreamBody, 0)
+					}
+				}}
+			}
+			return nil
 		},
 	}
 	proxy.ServeHTTP(response, request)

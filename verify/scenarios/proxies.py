@@ -338,5 +338,71 @@ try:
 finally:
     api(*scope, "proxy", "stop", "--all", "--request-id", str(uuid.uuid4()), cwd=ops)
 
+# A removed declaration and a changed one, followed only through the commands
+# the queries suggest. The isolated root keeps the OS hosts file out of reach.
+records = home / "records"
+records.mkdir()
+record_scope = ["--isolated-root", str(home / "records-state")]
+
+def declare(*routes):
+    (records / "devtools.toml").write_text('profile="records"\n[ports.web]\nrange=[47000,55000]\n' + "".join(
+        f'[proxies.{name}]\nhost="{host}"\nport="web"\n' for name, host in routes))
+
+def scoped(*args, **kwargs):
+    return api(*record_scope, *args, cwd=records, **kwargs)
+
+def follow(remedy):
+    assert remedy["state"] == "ready" and remedy["argv"][0] == "devtools", remedy
+    assert str(home / "records-state") in remedy["argv"], remedy
+    return execute(*remedy["argv"], cwd=records)["data"]
+
+declare(("app", "app.records.localhost"), ("old", "old.records.localhost"))
+with socket.socket() as candidate:
+    candidate.bind(("127.0.0.1", 0))
+    records_port = candidate.getsockname()[1]
+try:
+    scoped("proxy", "configure", "--http-address", f"127.0.0.1:{records_port}", "--request-id", str(uuid.uuid4()))
+    scoped("instance", "name", "main")
+    scoped("port", "allocate", "web")
+    for name in ("app", "old"):
+        scoped("proxy", "up", name, "--request-id", str(uuid.uuid4()))
+    quiet = scoped("proxy", "hosts", "status")
+    assert "orphaned_records" not in quiet and quiet["next_actions"] == [], quiet
+    assert all(check["id"] != "proxy_records" for check in scoped("doctor")["checks"])
+
+    declare(("app", "new.records.localhost"))
+    listed = scoped("proxy", "list")
+    assert listed["items"][0]["activation_drift"] == ["host"], listed
+    follow(listed["next_actions"][0])
+    listed = scoped("proxy", "list")
+    assert "activation_drift" not in listed["items"][0] and "next_actions" not in listed, listed
+
+    removal = scoped("proxy", "hosts", "remove", "old", "--request-id", str(uuid.uuid4()), expected=3)
+    assert removal["code"] == "route_not_found", removal
+    narrowed = follow(removal["details"]["remedies"][0])
+    assert [item["route_ref"]["proxy"] for item in narrowed["item"]["activations"]] == ["old"], narrowed
+
+    teardown = scoped("proxy", "teardown")["item"]
+    assert [ref["proxy"] for ref in teardown["orphaned_routes"]] == ["old"], teardown
+    assert {row["route_ref"]["proxy"]: row["reason"] for row in teardown["route_details"]} == {
+        "app": "effective_listener", "old": "activation_record"}, teardown
+
+    check = next(check for check in scoped("doctor")["checks"] if check["id"] == "proxy_records")
+    assert check["reason"] == "orphaned_proxy_records" and not check["required"], check
+    status = scoped("proxy", "hosts", "status")
+    assert status["orphaned_records"] == {"hosts_owners": 0, "activations": 1}, status
+    preview = follow(status["next_actions"][0])
+    assert preview["dry_run"] and [item["status"] for item in preview["item"]["activations"]] == ["route_undeclared"], preview
+    applied = follow(preview["next_actions"][0])
+    assert applied["changed"] and not applied["replayed"], applied
+    assert follow(preview["next_actions"][0])["replayed"]
+    status = scoped("proxy", "hosts", "status")
+    assert "orphaned_records" not in status and status["next_actions"] == [], status
+    routes = scoped("proxy", "list")["items"]
+    assert [(row["host"], row["status"]) for row in routes] == [("new.records.localhost", "ready")], routes
+finally:
+    scoped("proxy", "stop", "--all", "--request-id", str(uuid.uuid4()))
+
 print("Installed proxy routes, conflict and backend failures, WebSocket, dynamic assignments, restart and persistent reservation verified")
+print("Installed activation drift, removed-route guidance, teardown detail and prune preview/apply/replay verified")
 print("Packaged proxy inventory labels, missing locations, scoping, pagination and empty hosts status verified")

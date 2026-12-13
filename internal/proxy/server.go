@@ -97,6 +97,7 @@ func (h *Handler) forward(response http.ResponseWriter, request *http.Request, r
 		family, _, _ := attempt.connection()
 		h.observe(upstreamEvent{Route: route, Port: port, Category: category, Phase: phase, Status: status, Safe: safe, Elapsed: time.Since(started), Attempts: attempts, Waited: waited, Family: family})
 	}
+	request, attempt.single = holdBody(request)
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(proxyRequest *httputil.ProxyRequest) {
 			proxyRequest.SetURL(target)

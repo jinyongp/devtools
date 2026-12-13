@@ -77,6 +77,8 @@ type upstreamAttempt struct {
 	next   http.RoundTripper
 	client context.Context
 	stats  *dialStats
+	// single dials once instead of waiting for a restarting backend.
+	single bool
 
 	mu          sync.Mutex
 	attempted   bool
@@ -96,7 +98,7 @@ func (a *upstreamAttempt) update(change func()) {
 }
 
 func (a *upstreamAttempt) RoundTrip(request *http.Request) (*http.Response, error) {
-	stats := &dialStats{client: a.client}
+	stats := &dialStats{client: a.client, single: a.single}
 	a.update(func() { a.attempted, a.stats = true, stats })
 	trace := &httptrace.ClientTrace{
 		// The transport may retry on another connection, so each attempt

@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
@@ -183,6 +184,34 @@ func TestUpstreamStopsDialingWhenTheClientLeaves(t *testing.T) {
 
 // ipv6Backend listens on ::1 only, after the gap. It answers with the Host it
 // received.
+// A request the client gave up while its backend restarts must not reach the
+// backend afterwards, or the client's own retry runs the operation twice.
+func TestUpstreamDoesNotDeliverAnAbandonedBody(t *testing.T) {
+	for name, body := range map[string]func() io.Reader{
+		"small":  func() io.Reader { return strings.NewReader("buy") },
+		"large":  func() io.Reader { return bytes.NewReader(make([]byte, heldBodyLimit+1)) },
+		"stream": func() io.Reader { return io.MultiReader(strings.NewReader("buy")) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			port := closedBackendPort(t)
+			front, log := observedFront(t, port, loopbackTransport())
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			defer cancel()
+			received := restartBackend(t, port, 900*time.Millisecond)
+			request, _ := http.NewRequestWithContext(ctx, http.MethodPost, front.URL, body())
+			request.Host = "app.localhost"
+			if response, err := front.Client().Do(request); err == nil {
+				_ = response.Body.Close()
+			}
+			log.wait(t)
+			time.Sleep(1500 * time.Millisecond)
+			if got := received.Load(); got != 0 {
+				t.Fatalf("backend received %d abandoned requests", got)
+			}
+		})
+	}
+}
+
 func ipv6Backend(t *testing.T, port int, gap time.Duration) int {
 	t.Helper()
 	listen := func() (net.Listener, error) {

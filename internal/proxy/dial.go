@@ -1,9 +1,12 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"sync"
 	"time"
 
@@ -18,6 +21,35 @@ const (
 	connectFirstDelay = 25 * time.Millisecond
 	connectMaxDelay   = 200 * time.Millisecond
 )
+
+// heldBodyLimit is the largest HTTP/1 body read before connecting.
+const heldBodyLimit = 1 << 20
+
+// holdBody prepares a request for waiting on a restarting backend. An HTTP/1
+// server notices that the client left only once the body has been read, and a
+// request given up meanwhile must not be delivered. A small body is therefore
+// read first; any other HTTP/1 body keeps streaming and gets a single dial.
+func holdBody(request *http.Request) (*http.Request, bool) {
+	if request.ProtoMajor != 1 || request.Body == nil || request.Body == http.NoBody || request.ContentLength == 0 {
+		return request, false
+	}
+	if request.ContentLength < 0 || request.ContentLength > heldBodyLimit {
+		return request, true
+	}
+	body, err := io.ReadAll(request.Body)
+	var rest io.Reader = bytes.NewReader(body)
+	if err != nil {
+		// Forwarding reports the client's failed body as it did before.
+		rest = io.MultiReader(rest, failedReader{err})
+	}
+	held := request.WithContext(request.Context())
+	held.Body = io.NopCloser(rest)
+	return held, err != nil
+}
+
+type failedReader struct{ err error }
+
+func (r failedReader) Read([]byte) (int, error) { return 0, r.err }
 
 // loopbackDialer connects one backend connection pool. A backend that kept
 // refusing for the whole budget is down: until a dial succeeds, each request
@@ -39,6 +71,7 @@ func newLoopbackDialer() *loopbackDialer {
 // its cancellation and receives the counts through them.
 type dialStats struct {
 	client context.Context
+	single bool
 
 	mu          sync.Mutex
 	attempts    int
@@ -95,7 +128,7 @@ func (d *loopbackDialer) DialContext(ctx context.Context, network, address strin
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if !ports.Refused(err) {
+		if !ports.Refused(err) || stats.single {
 			return nil, err
 		}
 		remaining := time.Until(deadline)

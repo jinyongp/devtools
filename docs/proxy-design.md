@@ -100,6 +100,10 @@ transport는 부모의 `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`를 사용하지 
 ## 연결 수명과 정리
 
 listener와 exposure는 각자 backend 연결 풀을 소유한다.
+풀은 backend마다 유휴 연결을 64개(전체 256개)까지 1초 동안 재사용한다. 개발 서버가 keep-alive를
+닫기 전에 proxy가 먼저 버려, 재전송할 수 없는 POST가 닫히는 연결에 실리지 않게 한다. keep-alive가
+1초보다 짧은 backend에서는 이 경합이 남으며 `reused_connection_closed`로 기록된다.
+연결 수 자체는 제한하지 않는다.
 선택한 listener 중지, 공유 해제와 source 변경은 해당 범위의 요청·stream·idle 연결을 정리한다.
 다른 listener나 공유의 정상 연결은 유지한다.
 동시 provider 변경, 열린 stream의 취소와 CA 정리는 [전체 계약](network-design.md#exposure-replay-and-cleanup)을 따른다.

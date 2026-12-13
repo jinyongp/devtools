@@ -191,9 +191,14 @@ func loopbackTransport() *http.Transport {
 			}
 			return dialer.DialContext(ctx, network, address)
 		},
-		ForceAttemptHTTP2:   false,
-		MaxIdleConns:        100,
-		MaxIdleConnsPerHost: 2,
-		IdleConnTimeout:     90 * time.Second,
+		ForceAttemptHTTP2: false,
+		// A page load fans out to many backend connections; keep them for the
+		// burst instead of dialing each one again.
+		MaxIdleConns:        256,
+		MaxIdleConnsPerHost: 64,
+		// Give up an idle connection before a development server does (Node and
+		// uvicorn default to 5s, gunicorn to 2s). A request with a body is not
+		// retried when the backend closes the connection it is written to.
+		IdleConnTimeout: time.Second,
 	}
 }

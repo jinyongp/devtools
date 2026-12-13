@@ -351,8 +351,11 @@ daemon control 버전, `proxy logs`와 기존 필드는 유지합니다.
   listener로 고르며 `--all`은 모든 활성 기록을 포함합니다. `routes`는 비활성화할 라우트이고,
   `route_details`(`route_ref`, `profile_name`, `directory`, `status`, `effective_listener`,
   `reason`: `effective_listener`, `all`, `activation_record`)와 `orphaned_routes`를 추가합니다.
-  text의 라우트 동작은 `Deactivate`입니다. 이전 버전이 저장한 요청의 재전송에는 두 배열이
-  비어 있습니다.
+  text의 라우트 동작은 `Deactivate`입니다. 이전 버전이 저장한 요청의 재전송에는 두 필드가
+  없을 수 있습니다.
+- 아래 proxy 동작은 새 daemon에 적용됩니다. `devtools update`와 script installer는 실행 중인
+  daemon을 교체합니다([설치 문서](install.md)). binary만 바꾼 경우에는 공유를 중지하고
+  `proxy restart --all`을 실행하세요.
 - `proxy hosts remove`는 listener나 환경 입력 없이 라우트의 기록된 매핑을 지웁니다. 선언에 없는
   라우트는 `route_not_found`와 `proxy prune` 미리보기 안내를 반환합니다.
 - proxy가 만든 502와 전달할 수 없는 Upgrade header·본문의 400에는
@@ -360,6 +363,7 @@ daemon control 버전, `proxy logs`와 기존 필드는 유지합니다.
   공유·원격 요청에는 `proxy`라는 표식만 있으며 port와 명령을 보여주지 않습니다. backend가
   보낸 `X-Devtools-Proxy-Error`는 제거합니다.
 - 연결 거절은 dial 단계에서 최대 2초 다시 시도하고, `127.0.0.1`이 거절하면 `::1`도 씁니다.
+  1 MiB를 넘거나 길이를 모르는 HTTP/1 본문은 한 번만 연결합니다.
   유휴 backend 연결은 1초 뒤 버립니다. 세부 조건은 [HTTP proxy 전달 계약](proxy-design.md)을
   따릅니다.
 

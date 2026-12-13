@@ -120,6 +120,25 @@ func (j *Journal) Get(key string, value any) (bool, *protocol.Error) {
 	return true, nil
 }
 
+// Recorded reports whether request id is journaled for exactly this input. A
+// command whose input changed shape uses it to recognize an earlier request;
+// Apply still checks the journal under its lock.
+func (s Store) Recorded(id string, input any) bool {
+	if !uuid.MatchString(id) {
+		return false
+	}
+	encoded, err := json.Marshal(input)
+	if err != nil {
+		return false
+	}
+	digest := sha256.Sum256(encoded)
+	var j Journal
+	if tasks.ReadPrivate(filepath.Join(s.Data, "network-operations", strings.ToLower(id)+".json"), &j) != nil {
+		return false
+	}
+	return j.Fingerprint == hex.EncodeToString(digest[:])
+}
+
 func (s Store) Apply(ctx context.Context, id string, input any, resources []string, fn func(*Journal) (any, *protocol.Error)) (any, *protocol.Error) {
 	if !uuid.MatchString(id) {
 		return nil, protocol.NewError("invalid_argument", "A request UUID is required.", 2, nil)

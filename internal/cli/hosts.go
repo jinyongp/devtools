@@ -253,6 +253,10 @@ func (a *App) registerHosts() {
 					definition = resolved.Context.Proxies[name]
 				} else if _, declared := p.Proxies[name]; !declared {
 					return nil, undeclaredHostsRoute(st, hm, ref, r.Invocation)
+				} else if resolved, e := p.ResolveNetwork(os.Environ(), alias, name); e == nil {
+					// Only an earlier request's replay reads this; removal
+					// itself needs no resolvable declaration.
+					definition = resolved.Context.Proxies[name]
 				}
 			}
 			owner, listenerID := ref.Key(), ""
@@ -290,10 +294,27 @@ func (a *App) registerHosts() {
 				result["next_actions"] = actions
 				return result, nil
 			}
-			return (netops.Store{Data: m.Data}).Apply(ctx, r.Options["request-id"], struct {
+			type change struct {
 				Action, Owner, Digest string
 				Mappings              any
-			}{action, owner, r.Options["apply"], desired}, []string{"hosts-repair"}, func(*netops.Journal) (any, *protocol.Error) {
+			}
+			store := netops.Store{Data: m.Data}
+			input := change{action, owner, r.Options["apply"], desired}
+			// v0.54.1 journaled a removal with the declared listener and its
+			// mappings. The same request must still resume or replay.
+			if listener := st.Listener(definition.Listener); removing && listener != nil {
+				dns := definition.DNS
+				if dns == "" {
+					dns = "auto"
+				}
+				if mappings, e := proxy.DNSMapping(definition.Host, dns, *listener); e == nil {
+					earlier := change{action, ref.Key() + "/" + listener.ID, r.Options["apply"], mappings}
+					if store.Recorded(r.Options["request-id"], earlier) {
+						input, listenerID = earlier, listener.ID
+					}
+				}
+			}
+			return store.Apply(ctx, r.Options["request-id"], input, []string{"hosts-repair"}, func(*netops.Journal) (any, *protocol.Error) {
 				hm := hm.ForRequest(r.Options["request-id"], "hosts-"+action, ref, listenerID)
 				var result map[string]any
 				if action == "remove" {

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/jinyongp/devtools/internal/hosts"
+	"github.com/jinyongp/devtools/internal/netops"
 	"github.com/jinyongp/devtools/internal/network"
 	"github.com/jinyongp/devtools/internal/paths"
 	"github.com/jinyongp/devtools/internal/ports"
@@ -130,6 +131,32 @@ func (f *recordsFixture) text(args ...string) string {
 		f.t.Fatal(args, out, diagnostic)
 	}
 	return out
+}
+
+// A removal journaled by v0.54.1 replays, although removal no longer records
+// the listener and mappings.
+func TestHostsRemoveReplaysAnEarlierRequest(t *testing.T) {
+	f := newRecordsFixture(t)
+	dir, instance := f.checkout("app", 45152, "[proxies.app]\nhost='app.test'\nport='web'\ndns='hosts'\n")
+	ref := network.RouteRef{Scope: "project", Profile: "app", InstanceID: instance, Proxy: "app"}
+	listener := f.state().Listener("default")
+	mappings, e := proxyapi.DNSMapping("app.test", "hosts", *listener)
+	if e != nil {
+		t.Fatal(e)
+	}
+	id := tasks.ID()
+	if _, e := (netops.Store{Data: f.data}).Apply(context.Background(), id, struct {
+		Action, Owner, Digest string
+		Mappings              any
+	}{"remove", ref.Key() + "/" + listener.ID, "", mappings}, nil, func(*netops.Journal) (any, *protocol.Error) {
+		return map[string]any{"route_ref": ref, "changed": true, "os_write": true}, nil
+	}); e != nil {
+		t.Fatal(e)
+	}
+	result := f.run("proxy", "hosts", "remove", "app", "--dir", dir, "--request-id", id)
+	if result["replayed"] != true || result["changed"] != true {
+		t.Fatal(result)
+	}
 }
 
 // commands returns the argv of every ready action in a result field.

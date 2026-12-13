@@ -80,7 +80,9 @@ func TestPauseForegroundJobReturnsOnlyAfterContinue(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if !status.Stopped() {
+		// Darwin's Stopped() leaves out SIGSTOP; the low byte marks a stop on
+		// both systems.
+		if status&0xff != 0x7f {
 			t.Fatalf("child ran on without stopping: exit %d in round %d after %d early returns", status.ExitStatus(), round, early)
 		}
 		pending := []unix.PollFd{{Fd: int32(events.Fd()), Events: unix.POLLIN}}

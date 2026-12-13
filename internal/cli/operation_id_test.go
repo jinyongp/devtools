@@ -49,7 +49,7 @@ func TestOperationIDsAreOptionalAcrossPublishedCommands(t *testing.T) {
 			}
 		}
 	}
-	if operations != 81 || selectors != 1 {
+	if operations != 82 || selectors != 1 {
 		t.Fatal("operation/selector inventory changed", operations, selectors)
 	}
 	if e := app.ResolveAction([]string{"devtools", "values", "execution", "status"}); e == nil {
@@ -72,6 +72,8 @@ func TestOperationIDExecutionConditions(t *testing.T) {
 		{"proxy setup", []string{"--check=false"}, true},
 		{"proxy teardown", nil, false},
 		{"proxy teardown", []string{"--apply", strings.Repeat("a", 64)}, true},
+		{"proxy prune", nil, false},
+		{"proxy prune", []string{"--apply", strings.Repeat("a", 64)}, true},
 		{"task workstream edit", []string{id, "--if-revision", "1", "--file", "unused", "--dry-run"}, false},
 		{"task workstream edit", []string{id, "--if-revision", "1", "--file", "unused", "--dry-run=false"}, true},
 		{"expose start", []string{"web"}, false},

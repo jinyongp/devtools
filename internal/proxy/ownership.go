@@ -73,6 +73,12 @@ func (o Ownership) ClassifyRef(ref network.RouteRef) OwnershipStatus {
 	if o.state.Pinned(ref) {
 		return OwnershipPinned
 	}
+	return o.declarationOf(ref)
+}
+
+// declarationOf is ClassifyRef without the pin, which hides whether the
+// record it protects is still declared.
+func (o Ownership) declarationOf(ref network.RouteRef) OwnershipStatus {
 	_, declared := o.routes[ref.Key()]
 	if ref.Scope == "global" {
 		if !declared {
@@ -114,8 +120,16 @@ func (o Ownership) ClassifyOwner(key string) OwnershipStatus {
 	if !ok {
 		return OwnershipUnrecognized
 	}
-	status := o.ClassifyRef(ref)
-	if status == OwnershipPinned || status == OwnershipUnrecognized {
+	if o.state.Pinned(ref) {
+		return OwnershipPinned
+	}
+	return o.mappingOf(ref, listenerID)
+}
+
+// mappingOf is ClassifyOwner for a parsed key, without the pin.
+func (o Ownership) mappingOf(ref network.RouteRef, listenerID string) OwnershipStatus {
+	status := o.declarationOf(ref)
+	if status == OwnershipUnrecognized {
 		return status
 	}
 	// Listener IDs are never reused, so this mapping is dead whatever the
@@ -130,11 +144,9 @@ func (o Ownership) ClassifyOwner(key string) OwnershipStatus {
 	if listener == nil || listener.ID != listenerID {
 		return OwnershipListenerSuperseded
 	}
-	// A mapping exists only for a prepared route.
-	if activation := o.state.Activation(ref); activation == nil || activation.Mode != "active" {
-		return OwnershipRouteInactive
-	}
-	return OwnershipCurrent
+	// A declared route may own a mapping it never activated (proxy hosts
+	// apply), so only an explicit deactivation makes it inactive.
+	return status
 }
 
 func parseHostsOwner(key string) (network.RouteRef, string, bool) {

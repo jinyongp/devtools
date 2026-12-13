@@ -104,7 +104,7 @@ func selectedFields(data map[string]any, names ...string) cliui.Block {
 }
 
 func operationPhrase(command string) string {
-	phrases := map[string]string{"config fmt": "Format configuration", "config edit": "Edit configuration", "config migrate": "Migrate configuration", "backup restore": "Restore backup", "profile import": "Import profile", "proxy teardown": "Remove proxy setup"}
+	phrases := map[string]string{"config fmt": "Format configuration", "config edit": "Edit configuration", "config migrate": "Migrate configuration", "backup restore": "Restore backup", "profile import": "Import profile", "proxy teardown": "Remove proxy setup", "proxy prune": "Prune orphaned proxy records"}
 	if phrase := phrases[command]; phrase != "" {
 		return phrase
 	}

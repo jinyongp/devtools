@@ -157,6 +157,27 @@ func mappings(owners []Owner) []Mapping {
 func (m Manager) Prepared(owner string, mapping Mapping) bool {
 	return m.Observe().MappingIssue(owner, mapping) == ""
 }
+
+// Owners lists the recorded owners, including those of a pending change.
+func (m Manager) Owners() ([]Owner, *protocol.Error) {
+	st, e := m.read()
+	if e != nil {
+		return nil, e
+	}
+	out := append([]Owner{}, st.Owners...)
+	if st.Pending != nil {
+		seen := map[string]bool{}
+		for _, owner := range out {
+			seen[owner.Key] = true
+		}
+		for _, owner := range st.Pending.Owners {
+			if !seen[owner.Key] {
+				out = append(out, owner)
+			}
+		}
+	}
+	return out, nil
+}
 func (m Manager) OwnerMappings(owner string) ([]Mapping, *protocol.Error) {
 	st, e := m.read()
 	if e != nil {

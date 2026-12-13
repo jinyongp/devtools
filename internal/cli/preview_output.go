@@ -67,8 +67,8 @@ func previewApplyAction(c Command, r Request, out map[string]any) protocol.Remed
 	var required []string
 	added := map[string]bool{}
 	appendValue := func(name, value string) { argv = append(argv, "--"+name, value); added[name] = true }
-	// These are the reviewed public selectors of the 19 preview-capable commands.
-	public := map[string]bool{"all": true, "as": true, "dir": true, "file": true, "key": true, "listener": true, "profile": true, "remove-ca": true, "replace": true, "revision": true}
+	// These are the reviewed public selectors of the preview-capable commands.
+	public := map[string]bool{"all": true, "as": true, "dir": true, "file": true, "key": true, "listener": true, "owner": true, "profile": true, "remove-ca": true, "replace": true, "revision": true, "route-ref": true}
 	for _, option := range c.Options {
 		name := option.Name
 		if name == "request-id" {
@@ -150,7 +150,7 @@ func previewApplyAction(c Command, r Request, out map[string]any) protocol.Remed
 			}
 		}
 	}
-	if c.Name == "config migrate" || c.Name == "backup restore" || c.Name == "profile import" || c.Name == "proxy teardown" {
+	if c.Name == "config migrate" || c.Name == "backup restore" || c.Name == "profile import" || c.Name == "proxy teardown" || c.Name == "proxy prune" {
 		digest, _ := out["apply_digest"].(string)
 		if digest == "" {
 			digest, _ = out["digest"].(string)
@@ -173,7 +173,7 @@ func previewApplyAction(c Command, r Request, out map[string]any) protocol.Remed
 	if strings.HasPrefix(c.Name, "bundle ") || c.Name == "backup restore" || c.Name == "profile import" {
 		effect = "value_write"
 	}
-	if c.Name == "proxy teardown" {
+	if c.Name == "proxy teardown" || c.Name == "proxy prune" {
 		effect = "system_write"
 	}
 	message := "Apply the reviewed operation using the same inputs."

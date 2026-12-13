@@ -60,6 +60,10 @@ func variantView(d Definition, data map[string]any) (cliui.Document, bool) {
 		if plan, ok := data["item"].(map[string]any); ok {
 			return teardownView(data, plan), true
 		}
+	case "proxy prune":
+		if plan, ok := data["item"].(map[string]any); ok {
+			return pruneView(data, plan), true
+		}
 	case "proxy status", "proxy start", "proxy stop", "proxy restart":
 		items, _ := data["items"].([]any)
 		single, _ := data["item"].(map[string]any)

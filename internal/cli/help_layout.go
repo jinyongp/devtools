@@ -40,7 +40,7 @@ var helpSections = map[string][]helpSection{
 	},
 	"proxy": {
 		{"Routes", "list env add up down rm clear"},
-		{"Listener lifecycle", "status logs configure setup start restart stop teardown"},
+		{"Listener lifecycle", "status logs configure setup start restart stop teardown prune"},
 		{"Foreground execution", "run"},
 		{"Certificates & hosts", "ca trust untrust hosts"},
 	},

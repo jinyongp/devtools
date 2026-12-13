@@ -146,7 +146,8 @@ func TestOwnershipClassification(t *testing.T) {
 	if view, e = m.Ownership(ctx, system); e != nil {
 		t.Fatal(e)
 	}
-	if got := view.ClassifyOwner(owner(pinned, listeners["other"])); got != OwnershipRouteInactive {
+	// proxy hosts apply owns a mapping for a declared route that was never up.
+	if got := view.ClassifyOwner(owner(pinned, listeners["other"])); got != OwnershipCurrent {
 		t.Errorf("owner without an activation: %s", got)
 	}
 }

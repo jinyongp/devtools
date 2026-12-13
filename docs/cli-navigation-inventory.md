@@ -242,6 +242,7 @@ proxy start
 proxy stop
 proxy setup
 proxy teardown
+proxy prune
 proxy configure
 proxy restart
 proxy hosts preview

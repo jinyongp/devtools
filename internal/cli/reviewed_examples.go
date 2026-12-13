@@ -396,6 +396,12 @@ var reviewedExamples = map[string][]helpExample{
 		{Purpose: "Apply that preview", Command: "devtools proxy teardown --listener local --apply DIGEST"},
 		{Purpose: "Preview all listeners and shared CA removal", Command: "devtools proxy teardown --all --remove-ca"},
 	},
+	"proxy prune": {
+		{Purpose: "Preview confirmed orphaned records", Command: "devtools proxy prune"},
+		{Purpose: "Apply that preview", Command: "devtools proxy prune --apply DIGEST"},
+		{Purpose: "Preview one listener", Command: "devtools proxy prune --listener local"},
+		{Purpose: "Preview a record the preview could not confirm", Command: "devtools proxy prune --route-ref global/00000000-0000-4000-8000-000000000001"},
+	},
 	"proxy configure": {
 		{Purpose: "Configure stopped HTTP listener", Command: "devtools proxy configure --listener local --http-address 127.0.0.1:8080"},
 		{Purpose: "Enable HTTPS explicitly", Command: "devtools proxy configure --listener local --https-address 127.0.0.1:8443"},

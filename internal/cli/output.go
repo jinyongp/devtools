@@ -14,7 +14,7 @@ var previewCommands = map[string]bool{
 	"config preset add": true, "config preset update": true, "config preset remove": true,
 	"command add": true, "command update": true, "command remove": true, "command rename": true,
 	"bundle set": true, "bundle rename": true, "bundle remove": true,
-	"profile import": true, "backup restore": true, "proxy teardown": true,
+	"profile import": true, "backup restore": true, "proxy teardown": true, "proxy prune": true,
 }
 
 // Invocation presentation metadata belongs at the public boundary, never in
@@ -29,7 +29,7 @@ func previewResultContract(c *Command) {
 	c.Run = func(ctx context.Context, streams IO, request Request) (any, *protocol.Error) {
 		result, failure := run(ctx, streams, request)
 		dry := request.Options["dry-run"] == "true" || c.Name == "config fmt" && request.Options["check"] == "true" || c.Name == "config migrate" && request.Options["apply"] == ""
-		if c.Name == "backup restore" || c.Name == "profile import" || c.Name == "proxy teardown" {
+		if c.Name == "backup restore" || c.Name == "profile import" || c.Name == "proxy teardown" || c.Name == "proxy prune" {
 			dry = request.Options["apply"] == ""
 		}
 		project := func(value any) any {
@@ -40,6 +40,9 @@ func previewResultContract(c *Command) {
 			out["dry_run"] = dry
 			if dry {
 				out["next_actions"] = []protocol.Remedy{previewApplyAction(*c, request, out)}
+				if c.Name == "proxy prune" && emptyPrune(out) {
+					out["next_actions"] = []protocol.Remedy{}
+				}
 			}
 			return out
 		}

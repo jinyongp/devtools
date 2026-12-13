@@ -1,0 +1,62 @@
+name: Proxy upstream measurement
+
+# Manual measurement for the proxy retry budget and connection limit decisions.
+# It reports numbers and gates nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Repetitions of each cold-start condition
+        type: string
+        default: '20'
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: Measure (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.23.5'
+      - name: Measure the proxy against controlled backends
+        env:
+          DEVTOOLS_PROXY_MEASURE: '1'
+          DEVTOOLS_PROXY_MEASURE_RUNS: ${{ inputs.runs }}
+          RESULTS: ${{ runner.temp }}/proxy-measure
+        run: |
+          mkdir -p "$RESULTS"
+          DEVTOOLS_PROXY_MEASURE_OUTPUT="$RESULTS/proxy.json" \
+            go test ./internal/proxy -run '^TestMeasureUpstream$' -count=1 -v -timeout 30m
+      - name: Measure restart gaps of the frozen development servers
+        if: always()
+        env:
+          RESULTS: ${{ runner.temp }}/proxy-measure
+        run: |
+          corepack pnpm --dir verify/fixtures/proxy-compat install --frozen-lockfile --ignore-scripts
+          python=python3
+          if [ "$RUNNER_OS" = Windows ]; then python=python; fi
+          mkdir -p "$RESULTS"
+          "$python" -B verify/probes/restart_gap.py --output "$RESULTS/restart-gap.json"
+      - name: Preserve raw results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: proxy-measure-${{ matrix.runner }}
+          path: ${{ runner.temp }}/proxy-measure
+          if-no-files-found: error
+          retention-days: 30

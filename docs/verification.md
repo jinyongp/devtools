@@ -48,6 +48,7 @@ CLI, 프로세스, 저장소 변경의 완료 기준은 사용자가 하려던 �
 | Homebrew | 모든 PR, 관련 main push, 태그를 생략한 수동 실행. Formula 생성과 spec/audit | 필수 gate 유지. `main`에서 게시된 안정 태그를 입력해 수동 실행하면 네 native 검증을 거쳐 Homebrew 게시를 재시도 |
 | Homebrew native validation | 수동 실행. 실제 네 플랫폼의 Formula 설치·테스트, native receipt | 배포하지 않고 native 경계를 재검증하는 경로로 유지. PR spec 검사와 구별 |
 | Release tooling validation | 관련 PR/main push, 수동 실행. release 도구의 prepare/preview/distribute, installer byte 일치 | 게시 없이 release 도구 변경을 검증하므로 유지 |
+| Proxy upstream measurement | 수동 실행. macOS·Linux·Windows의 proxy 측정과 개발 서버 재시작 공백 | 원시 JSON만 보존하며 필수 gate를 대신하지 않음 |
 | Release | 명시 version·commit의 수동 실행. 전체 native·설치·OS vault·profile 교환·패키징, 선택적 게시 | 배포 파이프라인으로 유지. 일반 PR 검사와 목적이 다름 |
 | Publish Installer Page | stable release 후 또는 명시 tag의 수동 실행 | 검증 후 실제 Pages 게시를 수행하므로 별도 유지 |
 
@@ -143,6 +144,8 @@ dashboard의 pnpm alias도 `dashboard-*.test.mjs` 패턴을 사용해 수동 파
 | `perf/memory.py` | Linux/WSL CLI·key daemon의 RSS 측정. latency 측정과 구별 |
 | `perf/convergence.py` | 값 변경에서 감지·선택적 재시작·ready까지의 수렴 측정 |
 | `perf/mutations.py` | 보호된 bulk 변경·contention의 baseline/candidate 비교 |
+| `internal/proxy` `TestMeasureUpstream` | 실제 proxy handler의 cold-start burst·재시작 공백·idle 경계·연결 churn 측정. `DEVTOOLS_PROXY_MEASURE=1`일 때만 실행하며 판정하지 않음. `Proxy upstream measurement`를 수동 실행하면 macOS·Linux·Windows 원시 JSON을 보존 |
+| `verify/probes/restart_gap.py` | frozen proxy-compat fixture의 Vite·Nuxt가 설정 변경·프로세스 재시작 중 연결을 거절하는 시간 측정. 같은 workflow에서 실행 |
 
 storage identity builder의 `test_build.py`는 pinned commit의 instrumentation이 원래 판정을
 보존하는지 확인한다. 해당 commit object를 준비한 조사 환경에서 실행한다. shallow PR checkout의

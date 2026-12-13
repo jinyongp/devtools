@@ -32,6 +32,7 @@ type exposureRuntime struct {
 	bridge    *http.Server
 	provider  expose.ProviderSession
 	owner     *networkRuntime
+	observe   func(upstreamEvent)
 }
 
 func validateLANListener(l network.Listener, httpPort, httpsPort int) *protocol.Error {
@@ -102,7 +103,7 @@ func (r *networkRuntime) exposure(ctx context.Context, q exposureRPCRequest) (ex
 	}
 	startingRecord := record
 	startingRecord.State = "starting"
-	x := &exposureRuntime{record: startingRecord, auth: q.Auth, owner: r, transport: loopbackTransport()}
+	x := &exposureRuntime{record: startingRecord, auth: q.Auth, owner: r, transport: loopbackTransport(), observe: r.upstream.observer(UpstreamPoolExposure, record.Pin.ListenerID, record.ID)}
 	started := false
 	defer func() {
 		if !started {
@@ -290,7 +291,7 @@ func (x *exposureRuntime) serve(w http.ResponseWriter, request *http.Request) {
 		}
 	}
 	req = req.WithContext(context.WithValue(req.Context(), ingressKey{}, publicIngress{Authority: u.Host, Scheme: scheme, Authenticated: record.Auth}))
-	h := Handler{Transport: x.transport}
+	h := Handler{Transport: x.transport, observe: x.observe}
 	h.forward(writer, req, record.Pin.Route.Key(), record.Pin.Port, record.Pin.HostPolicy)
 }
 

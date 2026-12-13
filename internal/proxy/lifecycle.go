@@ -1026,8 +1026,10 @@ func (m Manager) Serve(ctx context.Context, attemptID string) error {
 	defer cancel()
 	connections := &connectionRegistry{}
 	transport := loopbackTransport()
+	diagnostics := m.upstreamRecorder()
+	defer diagnostics.close()
 	proxyServer := &http.Server{
-		Handler:           &Handler{Routes: m.resolver(), Transport: transport},
+		Handler:           &Handler{Routes: m.resolver(), Transport: transport, observe: diagnostics.observer(UpstreamPoolLegacy, "", "")},
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       time.Minute,
 	}
@@ -1084,6 +1086,7 @@ func (m Manager) Serve(ctx context.Context, attemptID string) error {
 		}
 		return errors.New("proxy start attempt is no longer active")
 	}
+	diagnostics.start()
 	reason := "stop_requested"
 	select {
 	case <-serveCtx.Done():
@@ -1097,6 +1100,8 @@ func (m Manager) Serve(ctx context.Context, attemptID string) error {
 		}
 	}
 	closeProxy()
+	// Publish before the stop is recorded, so a reader sees the final counts.
+	diagnostics.close()
 	now = time.Now().UTC()
 	_, changed, err = m.finalizeAttempt(ctx, attemptID, func(active *Record) bool {
 		if active.State != "running" || active.EndedAt != nil {

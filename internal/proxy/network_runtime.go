@@ -78,6 +78,7 @@ type networkRuntime struct {
 	groups     map[string]*listenerGroup
 	mu         sync.Mutex
 	resolver   Resolver
+	upstream   *upstreamRecorder
 }
 
 func listenerRecord(id string) string { return "listeners/" + id + ".json" }
@@ -129,7 +130,7 @@ func (r *networkRuntime) start(ctx context.Context, t listenerTarget) (ListenerS
 		}
 	}
 	transport := loopbackTransport()
-	handler := &Handler{Routes: r.resolver, Transport: transport}
+	handler := &Handler{Routes: r.resolver, Transport: transport, observe: r.upstream.observer(UpstreamPoolListener, definition.ID, "")}
 	handler.Listener = definition.Name
 	handler.HTTPSPort = httpsPort
 	handler.Guard = func(request *http.Request, _ Item) bool {
@@ -313,7 +314,8 @@ func (m Manager) serveNetwork(ctx context.Context, attemptID string) error {
 	if e != nil || record.AttemptID != attemptID || record.State != "starting" || record.EndedAt != nil {
 		return errors.New("invalid network daemon attempt")
 	}
-	runtime := &networkRuntime{manager: m, groups: map[string]*listenerGroup{}, resolver: m.resolver(), exposures: map[string]*exposureRuntime{}, attemptID: attemptID}
+	runtime := &networkRuntime{manager: m, groups: map[string]*listenerGroup{}, resolver: m.resolver(), exposures: map[string]*exposureRuntime{}, attemptID: attemptID, upstream: m.upstreamRecorder()}
+	defer runtime.upstream.close()
 	socket, e := m.listenControl(ctx)
 	if e != nil {
 		m.failAttempt(ctx, attemptID, "control_bind_failed")
@@ -410,6 +412,7 @@ func (m Manager) serveNetwork(ctx context.Context, attemptID string) error {
 	if e != nil || !changed {
 		return errors.New("network daemon attempt changed")
 	}
+	runtime.upstream.start()
 	select {
 	case <-serveCtx.Done():
 	case <-errorsCh:
@@ -430,6 +433,8 @@ func (m Manager) serveNetwork(ctx context.Context, attemptID string) error {
 		m.listenerEvent(group.target.Definition, group.record)
 	}
 	runtime.mu.Unlock()
+	// Publish before the stop is recorded, so a reader sees the final counts.
+	runtime.upstream.close()
 	now = time.Now().UTC()
 	_, _, e = m.finalizeAttempt(ctx, attemptID, func(active *Record) bool {
 		active.State = "stopped"

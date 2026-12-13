@@ -129,9 +129,11 @@ try:
     api('project', 'down', '--request-id', str(uuid.uuid4()))
 
     # Successful siblings remain running while an unfinished readiness wait retries.
-    partial_args = ['project', 'up', 'web', 'delayed', '--timeout', '300ms', '--request-id', str(uuid.uuid4())]
+    # delayed stays pending until the flag exists, so the wait only has to be long
+    # enough for web to become ready on a slow host.
+    partial_args = ['project', 'up', 'web', 'delayed', '--timeout', '3s', '--request-id', str(uuid.uuid4())]
     partial = api(*partial_args, error='project_operation_failed')['details']['facts']['outcomes']
-    assert partial[0]['state'] == 'ready' and partial[1]['state'] == 'pending'
+    assert partial[0]['state'] == 'ready' and partial[1]['state'] == 'pending', partial
     web_id, delayed_id = (item['id'] for item in partial)
     (root / 'ready.flag').touch()
     resumed = api(*partial_args)

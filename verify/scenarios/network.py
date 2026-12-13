@@ -257,7 +257,7 @@ try:
     mutate("proxy", "add", "custom", str(free_port()), "--global", "--listener", "preview", "--host", "custom.network.test", cwd=home)
     hosts_before=Path("/etc/hosts").read_bytes()
     hosts_state=api("proxy","hosts","status",cwd=home)
-    assert hosts_state=={"item":{"state":"none","pending":False,"changes":[],"recovery_action":"none"},"next_actions":[]},hosts_state
+    assert hosts_state=={"item":{"state":"none","pending":False,"changes":[],"recovery_action":"none"},"next_actions":[],"owners":[]},hosts_state
     preview=api("proxy","hosts","preview","custom","--global",cwd=home)
     assert preview["changed"] and not preview["next_actions"],preview
     assert preview["file_changes"] == [{"action": "add", "host": "custom.network.test", "address": "127.0.0.1"}], preview

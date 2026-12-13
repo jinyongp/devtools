@@ -495,9 +495,9 @@ func (a *App) collectionPage(ctx context.Context, streams IO, c Command, r Reque
 			if scope == "" && row["kind"] == "route" && dir != "" {
 				scope = "project"
 			}
-			// proxy up applies a changed declaration and prepares its mappings,
-			// so it replaces the narrower hosts guidance.
-			if drift, _ := row["activation_drift"].([]any); len(drift) > 0 && name != "" && dir != "" && issue != "hosts_recovery_required" {
+			// A hosts problem keeps its own reviewed step; the changed
+			// declaration is offered once that is resolved.
+			if drift, _ := row["activation_drift"].([]any); len(drift) > 0 && name != "" && dir != "" && issue == "" {
 				changed := make([]string, len(drift))
 				for i, value := range drift {
 					changed[i], _ = value.(string)

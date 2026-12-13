@@ -202,7 +202,8 @@ devtools proxy hosts status
 쓴다. hosts 단계가 확정되면 원래 명령의 나머지 단계는 원래 요청 UUID로 재개한다.
 격리 저장소는 공유 OS 변경을 거부한다. 이미 적용된 파일의 장부 확정은 가능하다.
 `proxy hosts preview/apply/remove`는 평상시 특정 라우트의 소유 매핑을 관리하는 명령이다.
-일반 preview 토큰도 실제 파일과 선택 대상에 바인딩된다.
+일반 preview 토큰도 실제 파일과 선택 대상에 바인딩된다. `remove`는 선언한 listener가 없어도
+기록된 매핑을 지운다. 선언에서 지운 라우트는 `proxy prune`으로 정리한다.
 
 이전 CLI로 돌아가기 전에 현재 CLI에서 `proxy hosts status`가 `none`인지 확인한다.
 미완료 레코드의 새 필드는 구버전의 엄격한 reader가 거부할 수 있다.
@@ -310,7 +311,20 @@ devtools proxy teardown --all --remove-ca --apply DIGEST
 ```
 
 teardown은 preview와 같은 선택·digest로 apply한다. 선택 exposure·origin·listener·hosts 참조를
-정리하고 route를 비활성화하며 프로젝트 TOML과 global 선언은 보존한다.
+정리하고 route를 비활성화하며 프로젝트 TOML과 global 선언은 보존한다. 대상 라우트는 지금 그
+listener가 서비스하는 라우트와, 선언이 사라져 활성 기록만 남은 라우트다. 미리보기에서 라우트별
+상태를 확인한다.
+
+선언에서 지운 라우트가 남긴 hosts 줄과 활성 기록은 listener를 유지한 채 다음 명령으로 정리한다.
+
+```sh
+devtools proxy prune
+devtools proxy prune --apply DIGEST --request-id UUID
+```
+
+미리보기가 출력한 적용 명령을 그대로 실행한다. 위치가 없거나 설정을 읽을 수 없는 기록은
+지우지 않고 이름을 지정하는 명령을 안내한다. checkout을 옮겼다면 먼저 `instance move`를 쓴다.
+`proxy hosts status`, `diagnostics`, `doctor`는 남은 고아가 있을 때 같은 명령을 안내한다.
 기본 정리는 공유 CA와 신뢰를 유지한다. 명시 `--all --remove-ca`만 남는 TLS 참조를 다시 확인하고
 OS untrust 확인 뒤 private key를 제거한다. 실패·불확실한 신뢰 상태는 키와 복구 기록을 보존한다.
 macOS untrust는 해당 CA의 불신 기록을 남기고 키체인의 인증서를 삭제한다. 공개 인증서만

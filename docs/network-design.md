@@ -225,6 +225,14 @@ backup/transfer excludes host-local live resources.
 ## Hosts recovery and route availability
 
 CLI protocol 26 exposes route-specific `dns_issue` and `proxy hosts status`.
+Protocol 27 adds owner classification to that status and `proxy prune`, which removes
+hosts mappings and activation records that no current route owns. Stored keys are
+classified against current declarations without a storage schema change. Unread
+locations and configurations are unconfirmed, so only named selection removes them,
+and pinned or current routes are kept. Prune follows the preview, digest and journal
+rules of teardown, and classifies each record again before every phase.
+Teardown selects routes by the listener that serves them now; an activation record
+selects a route only when its declaration no longer resolves.
 `proxy hosts recover` reviews one pending change in a foreground terminal.
 Automation uses `proxy hosts recover --apply DIGEST` with the request ID from
 status. Runtime route resolution reads one hosts

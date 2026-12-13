@@ -120,7 +120,8 @@ stdout 선택이 JSON이면 stderr만 TTY여도 JSON 오류입니다. 기존 pro
 
 `ok: true`는 요청을 처리했다는 뜻이지 진단 대상이 정상이라는 뜻은 아닙니다. `doctor`의 `data.ready`, `process check`의 `data.readiness.ready`, 작업 검사의 `valid` 등은 별도로 확인해야 합니다. 기존 종료 코드와 진단 판정 규칙은 유지합니다.
 
-`schema_version`은 envelope 버전 1이며 CLI machine contract는 현재 `protocol_version: 26`입니다.
+`schema_version`은 envelope 버전 1이며 CLI machine contract는 현재 `protocol_version: 27`입니다. 26에서 달라진 점은
+[protocol v27 마이그레이션](#protocol-v27-마이그레이션)을 확인하세요.
 
 v23은 현재 서비스·실행 이력 분리, 명시적 목록 범위·필터·정렬·페이지·text 열 선택,
 `ready`/`needs_input`/`manual` 복구 행동과 공유 압축 이력 저장을 추가합니다.
@@ -282,6 +283,85 @@ text 렌더 실패 시 기존 오류는 전체 escaped public 진단과 원 종�
 | `task`·workstream·validation | 기존 `item`·`items`와 리비전·변경·재시도 메타데이터; context·tree·export·검사는 보고서 |
 | `diagnostics` | 전체 로컬 subsystem의 안전한 metadata 상태 보고서와 `ready`·`issues` |
 | `version`, `update`, `import`, `doctor`, `schema` | 각 기능의 보고서; `update`와 `import`는 변경 여부 포함 |
+
+## protocol v27 마이그레이션
+
+프록시 기록 소유권 정리와 upstream 실패 진단을 추가합니다. envelope 1, 저장소 schema,
+daemon control 버전, `proxy logs`와 기존 필드는 유지합니다.
+
+### 새 명령
+
+`proxy prune [--listener NAME] [--owner KEY]... [--route-ref KEY]... [--apply DIGEST --request-id UUID]`는
+더 이상 없는 라우트의 hosts 매핑과 활성 기록을 지웁니다. 선언은 바꾸지 않습니다.
+
+- `data.item`은 `digest`, `selection`(`listener`, `owners`, `route_refs`), `hosts_owners`,
+  `activations`, `excluded`입니다. 각 항목은 `kind`(`hosts_owner`, `activation`, `route`), `key`,
+  `profile_name`, `directory`, `listener`, `hosts`, `status`, `exposure_ids`와 해당할 때
+  `route_ref`를 가집니다. `excluded` 항목에는 다음 행동 `remedies`가 있을 수 있습니다.
+- `--apply` 없는 호출은 `dry_run: true`이며 적용할 `next_actions`를 제공합니다. 지울 기록이
+  없으면 `next_actions`는 `[]`입니다. 적용 결과는 `item`, `changed`, `replayed`, `request_id`입니다.
+- 기본 선택은 `listener_superseded`, `listener_missing`, `route_inactive`, `route_undeclared`,
+  `instance_missing`, `global_missing`입니다. 선언된 라우트의 `route_inactive` 활성 기록은
+  `proxy down` 상태이므로 남깁니다. `location_missing`, `config_unavailable`, `config_invalid`,
+  `unrecognized`는 `--owner` 또는 `--route-ref`로 지정할 때만 지웁니다. `current`와 `pinned`는
+  지우지 않으며, 기록이 없는 지정 키는 `status: "not_found"`로 표시합니다.
+- 미리보기 뒤 기록이 바뀌면 `stale_preview` 또는 `request_conflict`, 적용 중 공유가 라우트를
+  고정하면 `pinned`입니다. 알 수 없는 `--listener`는 `listener_not_found`입니다. 중단된 적용은
+  같은 요청 UUID와 digest로 재개합니다.
+
+`proxy errors [--listener NAME | --all]`는 daemon이 시작한 뒤 집계한 upstream 실패를 읽습니다.
+
+- `data`는 `available`, `started_at`, `written_at`, `dropped`, `items`,
+  `other_listener_failures`, `next_actions`입니다. 집계를 읽을 수 없으면 `available: false`,
+  `items: null`이며 실패가 없었다는 뜻이 아닙니다.
+- 항목은 `pool`, `route`, `host`, `proxy`, `listener`, `port`, `category`, `failure`, `count`,
+  `first_seen`, `last_seen`, `last_elapsed`, `last_method`, `episodes`와 해당할 때 `listener_id`,
+  `exposure_id`, `phase`, `status`, `last_attempts`, `last_wait`, `last_family`를 가집니다.
+- 실패 category는 `connection_refused`, `connection_reset`, `connect_timeout`,
+  `address_unavailable`, `reused_connection_closed`, `unexpected_eof`, `response_aborted`,
+  `upgrade_failed`, `client_protocol_error`, `other`입니다. `client_canceled`, `backend_status`,
+  `connect_retried`, `ipv6_only_backend`는 `failure: false`입니다.
+- 실패 라우트에 대한 `next_actions`는 최대 3개이며 `state: "manual"`, 빈 `argv`와 설명
+  `message`를 제공합니다.
+
+### 조회에 추가되는 필드
+
+기록이 해당하지 않으면 아래 선택 필드를 생략합니다.
+
+- `proxy hosts status`: `owners`(`owner`, `hosts`, `classification`), 지울 고아가 있으면
+  `orphaned_records`(`hosts_owners`, `activations` 개수)와 `proxy prune` 안내. 보류 중인 hosts
+  변경이 막는 매핑이 있으면 개수와 안내를 내지 않습니다. 소유 상태를 읽을 수 없으면 `owners`를
+  생략하고 복구 안내만 유지합니다.
+- `diagnostics`의 network 영역: `orphaned_records`와 관련 `remedies`. 이 영역의 listener와
+  `proxy status` 항목에는 어떤 라우트·활성 기록·공유도 쓰지 않으면 `unused: true`가 있습니다.
+- `doctor`: 현재 프로젝트에 고아가 있으면 `proxy_records` check(`status: "fail"`,
+  `reason: "orphaned_proxy_records"`, `required: false`). `ready` 판정은 바뀌지 않습니다.
+- `proxy list`: 활성 시점 이후 선언이 달라진 라우트의 `activation_drift`(`listener`, `host`,
+  `dns`, `config`)와 `proxy up` 안내. 서빙은 바꾸지 않습니다. 디렉터리가 없는 등록 위치에
+  기록이 남으면 `instance move` 다음에 `proxy prune --route-ref` 안내를 제공합니다.
+- `cleanup preview`: 해당하면 `next_actions`. `cleanup apply`, `port prune`, `instance remove`:
+  제거한 위치의 네트워크 기록이 남으면 `network_records`(개수)와 `next_actions`. 이 명령들은
+  hosts를 쓰지 않습니다. `instance move` 안내는 새 디렉터리가 필요하므로 `argv`가 비어 있고
+  `required_inputs`가 있습니다.
+
+### 동작 변경
+
+- `proxy teardown`은 지금 선택한 listener가 서비스하는 라우트를 고릅니다. 이전 listener 이름이
+  남은 활성 기록만으로는 고르지 않습니다. 선언에서 해석되지 않는 라우트는 활성 기록의
+  listener로 고르며 `--all`은 모든 활성 기록을 포함합니다. `routes`는 비활성화할 라우트이고,
+  `route_details`(`route_ref`, `profile_name`, `directory`, `status`, `effective_listener`,
+  `reason`: `effective_listener`, `all`, `activation_record`)와 `orphaned_routes`를 추가합니다.
+  text의 라우트 동작은 `Deactivate`입니다. 이전 버전이 저장한 요청의 재전송에는 두 배열이
+  비어 있습니다.
+- `proxy hosts remove`는 listener나 환경 입력 없이 라우트의 기록된 매핑을 지웁니다. 선언에 없는
+  라우트는 `route_not_found`와 `proxy prune` 미리보기 안내를 반환합니다.
+- proxy가 만든 502와 전달할 수 없는 Upgrade header·본문의 400에는
+  `X-Devtools-Proxy-Error`와 `Server-Timing`이 있습니다. host의 loopback 요청에는 category가,
+  공유·원격 요청에는 `proxy`라는 표식만 있으며 port와 명령을 보여주지 않습니다. backend가
+  보낸 `X-Devtools-Proxy-Error`는 제거합니다.
+- 연결 거절은 dial 단계에서 최대 2초 다시 시도하고, `127.0.0.1`이 거절하면 `::1`도 씁니다.
+  유휴 backend 연결은 1초 뒤 버립니다. 세부 조건은 [HTTP proxy 전달 계약](proxy-design.md)을
+  따릅니다.
 
 ## protocol v26 hosts 계약
 

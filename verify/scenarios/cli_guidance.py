@@ -39,7 +39,7 @@ def checks(failure):
     return {c["id"]: c for c in failure["details"]["checks"]}
 
 
-assert api("version")["protocol_version"] == 26
+assert api("version")["protocol_version"] == 27
 config = project / "devtools.toml"
 config.write_text("profile='guidance'\n[commands.missing]\nexec=['__missing_guidance__']\n")
 root_a, root_b = home / "A", home / "B"

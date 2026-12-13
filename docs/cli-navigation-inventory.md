@@ -280,6 +280,7 @@ process restart
 project up
 project restart
 project down
+project password
 cleanup apply
 cleanup maintain
 cleanup restore

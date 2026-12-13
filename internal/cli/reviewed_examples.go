@@ -140,6 +140,9 @@ var reviewedExamples = map[string][]helpExample{
 		{Purpose: "Retained command output", Command: "devtools project logs dev:web"},
 		{Purpose: "Another project", Command: "devtools project logs dev:web --dir ./app"},
 	},
+	"project password": {
+		{Purpose: "Apply a changed database password", Command: "devtools project password db"},
+	},
 	"project down": {
 		{Purpose: "Stop selected command", Command: "devtools project down dev:web"},
 		{Purpose: "Stop all active project commands", Command: "devtools project down"},

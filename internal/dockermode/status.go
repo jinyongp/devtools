@@ -101,7 +101,7 @@ func (f *Failure) Error() string { return f.Message }
 type Handler func(ctx context.Context, request Request) (any, error)
 
 // Operations is what a Handler may be asked for besides status.
-var Operations = []string{"up", "restart", "down", "run", "services", "logs"}
+var Operations = []string{"up", "restart", "down", "run", "services", "logs", "password"}
 
 // Refusal is returned before any effect when a connection may not use the
 // channel.

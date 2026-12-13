@@ -215,6 +215,22 @@ func (a *App) registerProjectLifecycle() {
 			Run: a.projectLogs,
 		},
 		Command{
+			Name:        "project password",
+			Description: "Set a Docker mode PostgreSQL service's role to the stored password its container received, when its data volume keeps an earlier one.",
+			Arguments:   []Argument{{Name: "command", Required: true, Pattern: project.CommandPattern, Completion: completeCommand}},
+			Options:     []Option{directory},
+			Output: object(map[string]any{
+				"command":      stringSchema(),
+				"service":      stringSchema(),
+				"status":       stringSchema(),
+				"changed":      map[string]any{"type": "boolean"},
+				"reason":       stringSchema(),
+				"execution_id": stringSchema(),
+				"container_id": stringSchema(),
+			}, "command", "service", "status", "changed"),
+			Run: a.projectPassword,
+		},
+		Command{
 			Name:        "project down",
 			UniqueArgs:  true,
 			Description: "Stop selected or all active managed executions for the current project instance.",
@@ -367,6 +383,27 @@ func (a *App) projectStatus(ctx context.Context, _ IO, request Request) (any, *p
 		return nil, err
 	}
 	return services.ProjectInspection{Profile: p.Profile, Directory: p.Root, Complete: false, Items: items, Observations: []services.ServiceObservation{}, Diagnostics: []map[string]any{{"code": "unsupported_service_inspection", "details": map[string]any{}}}, NextActions: []protocol.Remedy{}}, nil
+}
+
+// projectPassword applies only inside the devtools service of a Docker mode
+// project; on the host it points there.
+func (a *App) projectPassword(ctx context.Context, _ IO, request Request) (any, *protocol.Error) {
+	if dockerMode() {
+		return a.dockerPassword(ctx, request)
+	}
+	p, err := a.resolveLifecycleProject(request.Options["dir"])
+	if err != nil {
+		return nil, err
+	}
+	if command, ok := p.Commands[request.Args[0]]; !ok {
+		return nil, protocol.NewError("command_not_found", "devtools.toml has no command "+request.Args[0]+".", 3, map[string]any{"command": request.Args[0]})
+	} else if !command.Docker() {
+		return nil, protocol.NewError("docker_mode_required", request.Args[0]+" runs on the host; project password sets the password of a PostgreSQL Compose service in Docker mode.", 3, map[string]any{"reason": "host_command", "command": request.Args[0]})
+	}
+	if e := execution.DockerModeError(p, request.Args, dockerDirectory(request, p.Root), "system_write", dockerArgv([]string{"project", "password"}, request)); e != nil {
+		return nil, e
+	}
+	return nil, protocol.NewError("docker_mode_required", "project password runs in the devtools service of a Docker mode project.", 3, map[string]any{"reason": "docker_mode"})
 }
 
 func (a *App) projectLogs(ctx context.Context, _ IO, request Request) (any, *protocol.Error) {

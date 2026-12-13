@@ -308,28 +308,50 @@ func (a *App) dockerLogs(ctx context.Context, request Request) (any, *protocol.E
 	}
 	// The values of the service, read again, let the control service mask
 	// its logs after it restarted; a locked vault leaves that to the values
-	// it still holds. They are read with the env and bundle the service
-	// started with, which its status names.
+	// it still holds.
+	if err := a.callControl(ctx, p.Profile, dockermode.Request{Op: "logs", Commands: request.Args[:1]}, &logs, a.rereadInputs(ctx, p, request.Args[0])); err != nil {
+		return nil, err
+	}
+	return map[string]any{"id": logs.ID, "command": logs.Command, "content": logs.Content}, nil
+}
+
+// rereadInputs reads a running service's values again with the env and
+// bundle it started with, which its status names. Values that cannot be
+// read are left out: the control service uses what it still holds.
+func (a *App) rereadInputs(ctx context.Context, p project.Context, command string) func(string, *dockermode.Request) *protocol.Error {
 	choice := inputChoice{}
 	var status dockerctl.Status
 	if a.callControl(ctx, p.Profile, dockermode.Request{Op: "services"}, &status) == nil {
 		for _, s := range status.Services {
-			if s.Command == request.Args[0] && s.Values != nil {
+			if s.Command == command && s.Values != nil {
 				env, bundle := s.Values.Env, s.Values.Bundle
 				choice = inputChoice{env: &env, bundle: &bundle}
 			}
 		}
 	}
-	reread := func(composeProject string, call *dockermode.Request) *protocol.Error {
+	return func(composeProject string, call *dockermode.Request) *protocol.Error {
 		if inputs, e := a.dockerInputs(ctx, p, composeProject, call.Commands, choice); e == nil {
 			call.Inputs = inputs
 		}
 		return nil
 	}
-	if err := a.callControl(ctx, p.Profile, dockermode.Request{Op: "logs", Commands: request.Args[:1]}, &logs, reread); err != nil {
+}
+
+// dockerPassword sets the password a PostgreSQL service's data volume keeps
+// to the stored secret its running container received.
+func (a *App) dockerPassword(ctx context.Context, request Request) (any, *protocol.Error) {
+	p, err := a.resolveLifecycleProject(request.Options["dir"])
+	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"id": logs.ID, "command": logs.Command, "content": logs.Content}, nil
+	if _, err := dockerTargets(p, request.Args, []string{"project", "password"}); err != nil {
+		return nil, err
+	}
+	var item dockerctl.Item
+	if err := a.callControl(ctx, p.Profile, dockermode.Request{Op: "password", Commands: request.Args[:1]}, &item, a.rereadInputs(ctx, p, request.Args[0])); err != nil {
+		return nil, err
+	}
+	return item, nil
 }
 
 // dockerRun runs a Compose target as a one-off job to its exit and passes
@@ -476,6 +498,12 @@ func (a *App) controlHandler(base dockermode.Status, client *dockermode.EngineCl
 				return nil, failure(err)
 			}
 			return map[string]any{"id": "", "command": r.Commands[0], "content": content.String()}, nil
+		case "password":
+			if len(r.Commands) != 1 {
+				return nil, &dockermode.Failure{Code: "invalid_request", Message: "name one command"}
+			}
+			item, err := c.Password(ctx, r.Commands[0], r.Inputs)
+			return item, failure(err)
 		}
 		result, err := c.Apply(ctx, dockerctl.Request{Op: r.Op, RequestID: r.RequestID, Commands: r.Commands, NewVolumes: r.NewVolumes, ReadyTimeout: r.ReadyTimeout, Inputs: r.Inputs}, prepare)
 		return result, failure(err)

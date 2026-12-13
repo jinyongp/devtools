@@ -145,6 +145,42 @@ func (c *Client) Processes(ctx context.Context, id string) ([]string, error) {
 	return out, nil
 }
 
+// Exec runs cmd in a running container as user, without stdin or a
+// terminal, writes its output and returns its exit code.
+func (c *Client) Exec(ctx context.Context, id, user string, cmd []string, stdout, stderr io.Writer) (int, error) {
+	var created struct {
+		ID string `json:"Id"`
+	}
+	config := map[string]any{"User": user, "Cmd": cmd, "AttachStdout": true, "AttachStderr": true}
+	if err := c.call(ctx, http.MethodPost, "/containers/"+url.PathEscape(id)+"/exec", nil, config, &created); err != nil {
+		return 0, err
+	}
+	data, err := json.Marshal(map[string]any{"Detach": false, "Tty": false})
+	if err != nil {
+		return 0, err
+	}
+	response, err := c.request(ctx, http.MethodPost, "/exec/"+url.PathEscape(created.ID)+"/start", nil, strings.NewReader(string(data)), "application/json")
+	if err != nil {
+		return 0, err
+	}
+	err = Demultiplex(response.Body, stdout, stderr)
+	response.Body.Close()
+	if err != nil {
+		return 0, err
+	}
+	var state struct {
+		Running  bool `json:"Running"`
+		ExitCode int  `json:"ExitCode"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/exec/"+url.PathEscape(created.ID)+"/json", nil, nil, &state); err != nil {
+		return 0, err
+	}
+	if state.Running {
+		return 0, errors.New("the command was still running when its output ended")
+	}
+	return state.ExitCode, nil
+}
+
 // CopyFrom returns a tar archive of path inside the container.
 func (c *Client) CopyFrom(ctx context.Context, id, path string) (io.ReadCloser, error) {
 	response, err := c.request(ctx, http.MethodGet, "/containers/"+url.PathEscape(id)+"/archive", url.Values{"path": {path}}, nil, "")

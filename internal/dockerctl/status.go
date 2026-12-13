@@ -95,6 +95,9 @@ func (c *Controller) Status(ctx context.Context, managed []string) (Status, erro
 				return status, err
 			}
 		}
+		if rec, ok := state.DBAuth[service]; ok && rec.Current != rec.Initialized && s.Reason == "" && rec.Volume == e.Volumes[rec.Auth.Volume] {
+			s.Reason, s.Next = c.dbAuthNotice(e, rec)
+		}
 		status.Services = append(status.Services, s)
 	}
 	status.Unrecorded, err = c.unrecorded(ctx, state, managed)
@@ -344,6 +347,11 @@ func (c *Controller) Logs(ctx context.Context, command string, tail int, inputs 
 			defer me.Close()
 			defer mo.Close()
 			stdout, stderr = mo, me
+		}
+		if target.Input != nil {
+			filtered := withoutReady(stdout)
+			defer filtered.Close()
+			stdout = filtered
 		}
 		err := c.Engine.Logs(ctx, target.ContainerID, tail, stdout, stderr)
 		if err == nil || !dockerengine.IsNotFound(err) {

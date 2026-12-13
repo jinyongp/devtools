@@ -42,9 +42,11 @@ const DeliveryTimeout = 30 * time.Second
 // InputRecord is what the records keep about a service's input: its
 // value-free version and when the launcher confirmed it, never a value.
 type InputRecord struct {
-	Version     string                 `json:"version"`
-	Select      dockerlaunch.Selection `json:"select"`
-	DeliveredAt *time.Time             `json:"delivered_at,omitempty"`
+	Version string                 `json:"version"`
+	Select  dockerlaunch.Selection `json:"select"`
+	// Sources names the stored value each secret file holds.
+	Sources     map[string]string `json:"sources,omitempty"`
+	DeliveredAt *time.Time        `json:"delivered_at,omitempty"`
 	// Secret is set when the input held secret values, whose logs Devtools
 	// shows only masked.
 	Secret bool `json:"secret,omitempty"`
@@ -554,6 +556,43 @@ func (l *limited) Write(p []byte) (int, error) {
 }
 
 // masked writes to w with the secret values of an input replaced.
+// withoutReady passes a service's standard output on without the lines its
+// launcher printed to confirm an input, once at each start.
+func withoutReady(w io.Writer) io.WriteCloser {
+	return &readyFilter{w: w}
+}
+
+type readyFilter struct {
+	w    io.Writer
+	line []byte
+}
+
+func (f *readyFilter) Write(p []byte) (int, error) {
+	for _, b := range p {
+		f.line = append(f.line, b)
+		if b != '\n' {
+			continue
+		}
+		if string(f.line) != dockerlaunch.Ready+"\n" {
+			if _, err := f.w.Write(f.line); err != nil {
+				return 0, err
+			}
+		}
+		f.line = f.line[:0]
+	}
+	return len(p), nil
+}
+
+// Close passes on an unfinished last line.
+func (f *readyFilter) Close() error {
+	if len(f.line) == 0 {
+		return nil
+	}
+	_, err := f.w.Write(f.line)
+	f.line = nil
+	return err
+}
+
 func masked(w io.Writer, patterns [][]byte) (io.WriteCloser, error) {
 	matcher, err := redact.New(patterns)
 	if err != nil {

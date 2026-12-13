@@ -47,6 +47,7 @@ type Engine interface {
 	Attach(ctx context.Context, id string) (*dockerengine.Attachment, error)
 	CopyFrom(ctx context.Context, id, path string) (io.ReadCloser, error)
 	Processes(ctx context.Context, id string) ([]string, error)
+	Exec(ctx context.Context, id, user string, cmd []string, stdout, stderr io.Writer) (int, error)
 	Events(ctx context.Context, labels map[string]string, actions []string, fn func(dockerengine.Event)) error
 }
 
@@ -296,6 +297,9 @@ func (c *Controller) Apply(ctx context.Context, r Request, prepare func(context.
 			return result, err
 		}
 		result.Items, err = c.run(ctx, &state, r, receipt)
+		if err == nil {
+			err = c.followDBAuth(ctx, &state, r, result.Items)
+		}
 	}
 	if err != nil {
 		return result, err
@@ -436,7 +440,7 @@ func inputRecord(spec dockerspec.Spec, r Request) *InputRecord {
 		return nil
 	}
 	in := r.Inputs[spec.Service]
-	return &InputRecord{Version: in.Version, Select: in.Select, Secret: len(in.Patterns) > 0}
+	return &InputRecord{Version: in.Version, Select: in.Select, Secret: len(in.Patterns) > 0, Sources: in.Sources}
 }
 
 // reprepare plans a resumed request again from the project as it is now
@@ -1302,7 +1306,7 @@ func (c *Controller) start(ctx context.Context, state *ProjectState, e *Executio
 			return c.discard(ctx, e, "the launcher of "+e.Service+" did not start it: "+oneLine(err.Error()), nil)
 		}
 		delivered := c.now()
-		e.Input.Version, e.Input.Select, e.Input.DeliveredAt, e.Input.Secret = in.Version, in.Select, &delivered, len(in.Patterns) > 0
+		e.Input.Version, e.Input.Select, e.Input.DeliveredAt, e.Input.Secret, e.Input.Sources = in.Version, in.Select, &delivered, len(in.Patterns) > 0, in.Sources
 		c.Inputs.put(e.ContainerID, in, started)
 	}
 	if resumed {
@@ -1472,7 +1476,8 @@ func (c *Controller) job(ctx context.Context, state *ProjectState, e *Execution,
 			_ = mo.Close()
 			return Item{}, err
 		}
-		outW, errW, closers = mo, me, []io.Closer{mo, me}
+		filtered := withoutReady(mo)
+		outW, errW, closers = filtered, me, []io.Closer{filtered, mo, me}
 	}
 	logsErr := c.Engine.Logs(ctx, e.ContainerID, 0, outW, errW)
 	for _, closer := range closers {

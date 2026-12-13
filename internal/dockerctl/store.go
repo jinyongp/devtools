@@ -95,6 +95,20 @@ type ProjectState struct {
 	Volumes  map[string]VolumeRecord `json:"volumes"`
 	// Reported lists unrecorded volumes already reported once.
 	Reported []string `json:"reported,omitempty"`
+	// DBAuth follows, by service, the password a PostgreSQL data volume
+	// was initialized with.
+	DBAuth map[string]DBAuthRecord `json:"db_auth,omitempty"`
+}
+
+// DBAuthRecord names the stored value a PostgreSQL data volume was
+// initialized with and the one the profile holds now, by identity and
+// version, never by value. The database keeps the first until it is told
+// otherwise.
+type DBAuthRecord struct {
+	Volume      string            `json:"volume"`
+	Auth        dockerspec.DBAuth `json:"auth"`
+	Initialized string            `json:"initialized"`
+	Current     string            `json:"current"`
 }
 
 // Receipt makes a request ID replayable: a finished request returns the same

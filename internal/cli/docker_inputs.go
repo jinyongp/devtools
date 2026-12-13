@@ -16,6 +16,7 @@ import (
 	"github.com/jinyongp/devtools/internal/project"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/values"
+	"github.com/jinyongp/devtools/internal/vault"
 )
 
 // inputChoice is the --env and --bundle a user gave for the named commands.
@@ -131,6 +132,17 @@ func (a *App) dockerInputs(ctx context.Context, p project.Context, composeProjec
 	return inputs, nil
 }
 
+// valueSource names, without the value, the stored value a key resolved to
+// in the snapshot: its identity and version.
+func valueSource(slots []vault.SlotReference, key string) string {
+	for _, slot := range slots {
+		if slot.Name == key {
+			return slot.ValueID + "@" + slot.Version
+		}
+	}
+	return ""
+}
+
 // prepareDockerInput reads one service's values from the profile as the
 // host launcher would select them, and adds its Compose secret files.
 func prepareDockerInput(ctx context.Context, root, profile, command, env, selection string, spec dockerspec.Spec, required project.Requirements) (dockerlaunch.Input, *protocol.Error) {
@@ -209,6 +221,12 @@ func prepareDockerInput(ctx context.Context, root, profile, command, env, select
 		}
 		in.Files = append(in.Files, file)
 		files = append(files, secret.Vault)
+		if source := valueSource(snapshot.Metadata().Slots, secret.Vault); source != "" {
+			if in.Sources == nil {
+				in.Sources = map[string]string{}
+			}
+			in.Sources[secret.Name] = source
+		}
 		if value != "" {
 			patterns[value] = true
 		}

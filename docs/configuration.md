@@ -322,4 +322,19 @@ Compose 시크릿의 `target`은 `/run/secrets` 바로 아래 파일이어야 �
 작업 출력은 받은 시크릿 값을 가린다. 작업 출력은 그 작업이 받은 값으로만 가리므로, 끝나기 전에
 제어 서비스가 다시 시작되고 값까지 바뀌었으면 출력을 보관하지 않는다.
 제어 서비스가 값을 갖고 있지 않으면 vault 잠금 해제를 안내하고, 시작한 뒤 값이 바뀌었으면
-교체를 안내한다. 엔진 권한으로 보는 `docker logs`는 가리지 않는다.
+교체를 안내한다. 엔진 권한으로 보는 `docker logs`는 가리지 않는다. Devtools가 보여 주는 출력에서는
+런처가 입력을 확인한 줄을 뺀다.
+
+PostgreSQL 이미지는 `POSTGRES_PASSWORD_FILE`의 암호를 데이터 디렉터리를 처음 만들 때만 쓴다.
+그 파일이 Compose 시크릿이고 데이터 디렉터리(`PGDATA`, 기본 `/var/lib/postgresql/data`)가 named
+volume에 있으면, Devtools는 그 볼륨이 처음 받은 시크릿과 profile이 지금 가진 시크릿을 값이 아니라
+저장된 값의 ID와 버전으로 기록한다. 시크릿을 바꾸면 컨테이너는 새 파일을 받지만 데이터베이스는 처음
+암호를 유지하므로, `project up`과 `project status`가 이를 알리고 `project password NAME` 하나를
+안내한다. 이 명령은 실행 중인 컨테이너 안에서 받은 파일로 해당 role(`POSTGRES_USER`, 기본
+`postgres`)의 암호를 바꾸며, 암호는 명령줄이나 exec 설정에 나타나지 않는다. 컨테이너가 아직 이전
+파일을 갖고 있으면 먼저 `project up NAME`을 안내한다. 볼륨을 새로 만들면 처음부터 다시 기록하고,
+Devtools가 만드는 것을 보지 못한 볼륨은 어떤 암호를 갖는지 모르므로 같은 명령을 안내한다. 이
+이름들(`POSTGRES_PASSWORD_FILE`, `POSTGRES_USER`, `PGDATA`, `PGPORT`)은 서비스가 보는 순서대로
+주입한 값, Compose 환경, 이미지 환경에서 찾는다.
+Devtools 서비스와 서비스 컨테이너를 다시 만들어도 profile, vault, 변수, 작업 이력은 Devtools 볼륨에,
+DB 데이터는 서비스의 named volume에 남는다. vault는 다시 시작한 뒤 잠금 해제가 필요하다.

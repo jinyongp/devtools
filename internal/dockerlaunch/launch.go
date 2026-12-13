@@ -57,6 +57,9 @@ type Input struct {
 	Env      []string  `json:"env,omitempty"`
 	Files    []File    `json:"files,omitempty"`
 	Patterns [][]byte  `json:"patterns,omitempty"`
+	// Sources names, by Compose secret, the stored value each file holds:
+	// its identity and version, never the value.
+	Sources map[string]string `json:"sources,omitempty"`
 }
 
 // Selection names, without values, the env and bundle an input was read

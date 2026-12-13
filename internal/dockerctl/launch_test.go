@@ -165,7 +165,8 @@ func TestValuesReachTheServiceOnlyThroughTheLauncher(t *testing.T) {
 	}
 	// Logs shown by Devtools are masked; the record keeps only the version.
 	var shown bytes.Buffer
-	if err := f.c.Logs(context.Background(), "app", 0, nil, &shown, &shown); err != nil || strings.Contains(shown.String(), "s3cret") || !strings.Contains(shown.String(), "uid=65534") {
+	// The launcher's own confirmation is not part of what the service said.
+	if err := f.c.Logs(context.Background(), "app", 0, nil, &shown, &shown); err != nil || strings.Contains(shown.String(), "s3cret") || !strings.Contains(shown.String(), "uid=65534") || strings.Contains(shown.String(), dockerlaunch.Ready) || !strings.Contains(rawLogs(t, id), dockerlaunch.Ready) {
 		t.Fatalf("shown logs: %v\n%s", err, shown.String())
 	}
 	e, _, _ := f.c.Store.Execution(r.Items[0].ExecutionID)
@@ -241,7 +242,7 @@ func TestValuesReachTheServiceOnlyThroughTheLauncher(t *testing.T) {
 
 	// A job's recorded output is masked too.
 	job, err := f.deliver("run", []string{"task"}, map[string]dockerlaunch.Input{"task": input("v1")})
-	if err != nil || statuses(job) != "task=exited" || job.Items[0].Logs == nil || !strings.Contains(job.Items[0].Logs.Stdout, "printed ") || strings.Contains(job.Items[0].Logs.Stdout+job.Items[0].Logs.Stderr, "s3cret") {
+	if err != nil || statuses(job) != "task=exited" || job.Items[0].Logs == nil || !strings.Contains(job.Items[0].Logs.Stdout, "printed ") || strings.Contains(job.Items[0].Logs.Stdout+job.Items[0].Logs.Stderr, "s3cret") || strings.Contains(job.Items[0].Logs.Stdout, dockerlaunch.Ready) {
 		t.Fatalf("job: %v %+v", err, job.Items)
 	}
 	// Its recorded output needs no values to be shown again.

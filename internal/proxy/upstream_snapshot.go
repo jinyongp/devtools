@@ -57,15 +57,24 @@ type UpstreamEntry struct {
 	LastSeen  time.Time `json:"last_seen"`
 	// LastElapsed is a coarse duration bucket and LastMethod is "safe" or
 	// "unsafe", both for the latest event.
-	LastElapsed string            `json:"last_elapsed"`
-	LastMethod  string            `json:"last_method"`
-	Episodes    []UpstreamEpisode `json:"episodes"`
+	LastElapsed string `json:"last_elapsed"`
+	LastMethod  string `json:"last_method"`
+	// LastAttempts and LastWait are set when the latest event needed more than
+	// one dial.
+	LastAttempts int               `json:"last_attempts,omitempty"`
+	LastWait     string            `json:"last_wait,omitempty"`
+	Episodes     []UpstreamEpisode `json:"episodes"`
 }
 
 // Failure reports whether the proxy itself failed the request. Canceled
-// requests and backend 5xx responses are counted but are not proxy failures.
+// requests, backend 5xx responses and connections that succeeded on a later
+// dial are counted but are not proxy failures.
 func (e UpstreamEntry) Failure() bool {
-	return e.Category != UpstreamClientCanceled && e.Category != UpstreamBackendStatus
+	switch e.Category {
+	case UpstreamClientCanceled, UpstreamBackendStatus, UpstreamConnectRetried:
+		return false
+	}
+	return true
 }
 
 // UpstreamSnapshot holds what the latest daemon observed since it started.
@@ -175,6 +184,10 @@ func (r *upstreamRecorder) record(key UpstreamKey, event upstreamEvent) {
 	entry.Count++
 	entry.LastSeen = now
 	entry.LastElapsed = elapsedBucket(event.Elapsed)
+	entry.LastAttempts, entry.LastWait = 0, ""
+	if event.Attempts > 1 {
+		entry.LastAttempts, entry.LastWait = event.Attempts, elapsedBucket(event.Waited)
+	}
 	entry.LastMethod = "unsafe"
 	if event.Safe {
 		entry.LastMethod = "safe"

@@ -93,7 +93,8 @@ func (h *Handler) forward(response http.ResponseWriter, request *http.Request, r
 		case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace:
 			safe = true
 		}
-		h.observe(upstreamEvent{Route: route, Port: port, Category: category, Phase: phase, Status: status, Safe: safe, Elapsed: time.Since(started)})
+		attempts, waited := attempt.stats.counts()
+		h.observe(upstreamEvent{Route: route, Port: port, Category: category, Phase: phase, Status: status, Safe: safe, Elapsed: time.Since(started), Attempts: attempts, Waited: waited})
 	}
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(proxyRequest *httputil.ProxyRequest) {
@@ -137,6 +138,9 @@ func (h *Handler) forward(response http.ResponseWriter, request *http.Request, r
 		ModifyResponse: func(upstream *http.Response) error {
 			// Only the proxy may claim to have generated a response.
 			upstream.Header.Del(proxyErrorHeader)
+			if attempt.retried() {
+				observe(UpstreamConnectRetried, UpstreamPhaseDial, 0)
+			}
 			if upstream.StatusCode >= http.StatusInternalServerError {
 				observe(UpstreamBackendStatus, "", upstream.StatusCode)
 			}
@@ -176,21 +180,12 @@ func projectHost(host string) bool {
 	return network.ValidHost(host)
 }
 
+// loopbackTransport returns the connection pool of one listener or exposure,
+// with its own record of which backends are down.
 func loopbackTransport() *http.Transport {
-	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
 	return &http.Transport{
-		Proxy: nil,
-		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
-				return nil, fmt.Errorf("invalid upstream address")
-			}
-			ip := net.ParseIP(host)
-			if ip == nil || !ip.IsLoopback() {
-				return nil, fmt.Errorf("upstream is not loopback")
-			}
-			return dialer.DialContext(ctx, network, address)
-		},
+		Proxy:             nil,
+		DialContext:       newLoopbackDialer().DialContext,
 		ForceAttemptHTTP2: false,
 		// A page load fans out to many backend connections; keep them for the
 		// burst instead of dialing each one again.

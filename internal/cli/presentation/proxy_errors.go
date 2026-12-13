@@ -54,6 +54,8 @@ func upstreamCause(item map[string]any) string {
 		return fmt.Sprintf("Server returned %v", item["status"])
 	case "unexpected_eof":
 		return "Unexpected EOF"
+	case "connect_retried":
+		return "Waited for server"
 	default:
 		return title(category)
 	}

@@ -1,0 +1,213 @@
+package proxy
+
+import (
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// restartBackend serves port again after the gap, as a development server does
+// while it restarts. It counts the requests that arrive.
+func restartBackend(t *testing.T, port int, gap time.Duration) *atomic.Int64 {
+	t.Helper()
+	requests := &atomic.Int64{}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		_, _ = io.Copy(w, r.Body)
+	})}
+	done := make(chan struct{})
+	timer := time.AfterFunc(gap, func() {
+		defer close(done)
+		listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_ = server.Serve(listener)
+	})
+	t.Cleanup(func() {
+		if !timer.Stop() {
+			_ = server.Close()
+			<-done
+		}
+	})
+	return requests
+}
+
+func TestUpstreamWaitsForRestartingBackend(t *testing.T) {
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		t.Run(method, func(t *testing.T) {
+			port := closedBackendPort(t)
+			front, log := observedFront(t, port, nil)
+			requests := restartBackend(t, port, 300*time.Millisecond)
+			if status := proxiedStatus(t, front, method, nil); status != http.StatusOK {
+				t.Fatal(status)
+			}
+			event := log.wait(t)
+			assertFailure(t, event, UpstreamConnectRetried, UpstreamPhaseDial)
+			if event.Attempts < 2 || event.Waited < 200*time.Millisecond || (UpstreamEntry{UpstreamKey: UpstreamKey{Category: event.Category}}).Failure() {
+				t.Fatalf("event = %+v", event)
+			}
+			if got := requests.Load(); got != 1 {
+				t.Fatalf("backend received %d requests", got)
+			}
+		})
+	}
+}
+
+func timedStatus(t *testing.T, front *httptest.Server, method string) (int, time.Duration) {
+	t.Helper()
+	started := time.Now()
+	status := proxiedStatus(t, front, method, nil)
+	return status, time.Since(started)
+}
+
+func TestUpstreamFailsFastWhileBackendIsDown(t *testing.T) {
+	port := closedBackendPort(t)
+	front, log := observedFront(t, port, nil)
+	status, elapsed := timedStatus(t, front, http.MethodGet)
+	if status != http.StatusBadGateway || elapsed < connectBudget {
+		t.Fatalf("first request = %d after %s", status, elapsed)
+	}
+	for range 3 {
+		// One attempt each; where a refusal is slow to arrive it is bounded.
+		if status, elapsed := timedStatus(t, front, http.MethodPost); status != http.StatusBadGateway || elapsed > time.Second {
+			t.Fatalf("request while down = %d after %s", status, elapsed)
+		}
+	}
+	events := log.all()
+	if len(events) != 4 || events[0].Attempts < 5 || events[0].Waited < connectBudget/2 || events[3].Attempts != 1 || events[3].Category != UpstreamConnectionRefused {
+		t.Fatalf("events = %+v", events)
+	}
+
+	// Another backend of the same pool is not affected.
+	other := closedBackendPort(t)
+	ready := restartBackend(t, other, 100*time.Millisecond)
+	transport := loopbackTransport()
+	defer transport.CloseIdleConnections()
+	for _, target := range []int{port, other} {
+		shared, _ := observedFront(t, target, transport)
+		want := http.StatusOK
+		if target == port {
+			want = http.StatusBadGateway
+		}
+		if status := proxiedStatus(t, shared, http.MethodGet, nil); status != want {
+			t.Fatalf("port %d = %d, want %d", target, status, want)
+		}
+	}
+	if ready.Load() != 1 {
+		t.Fatal(ready.Load())
+	}
+
+	// The first request after the backend returns succeeds and clears the mark,
+	// so the next restart is waited for again.
+	restartBackend(t, port, 0)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if status := proxiedStatus(t, front, http.MethodGet, nil); status == http.StatusOK {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("backend stayed down")
+		}
+	}
+}
+
+func TestDialerForgetsDownBackendAfterSuccess(t *testing.T) {
+	port := closedBackendPort(t)
+	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	dialer := newLoopbackDialer()
+	if _, err := dialer.DialContext(context.Background(), "tcp", address); err == nil {
+		t.Fatal("closed port accepted")
+	}
+	if !dialer.isDown(address) || newLoopbackDialer().isDown(address) {
+		t.Fatal("down state is not kept per pool")
+	}
+	listener, err := net.Listen("tcp4", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	connection, err := dialer.DialContext(context.Background(), "tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = connection.Close()
+	if dialer.isDown(address) {
+		t.Fatal("still down after a successful dial")
+	}
+}
+
+// The transport dials apart from the request's context, so cancellation has to
+// reach the retry loop another way.
+func TestUpstreamStopsDialingWhenTheClientLeaves(t *testing.T) {
+	port := closedBackendPort(t)
+	dialer := newLoopbackDialer()
+	var dials atomic.Int64
+	direct := dialer.dial
+	dialer.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+		dials.Add(1)
+		return direct(ctx, network, address)
+	}
+	transport := loopbackTransport()
+	transport.DialContext = dialer.DialContext
+	front, log := observedFront(t, port, transport)
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	// Without a body: an HTTP/1 server notices a departed client only after
+	// the request body has been read.
+	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, front.URL, nil)
+	request.Host = "app.localhost"
+	if _, err := front.Client().Do(request); err == nil {
+		t.Fatal("canceled request succeeded")
+	}
+	event := log.wait(t)
+	assertFailure(t, event, UpstreamClientCanceled, UpstreamPhaseDial)
+	time.Sleep(100 * time.Millisecond)
+	stopped := dials.Load()
+	time.Sleep(500 * time.Millisecond)
+	if got := dials.Load(); got != stopped {
+		t.Fatalf("dialing continued: %d then %d", stopped, got)
+	}
+	if dialer.isDown(net.JoinHostPort("127.0.0.1", strconv.Itoa(port))) {
+		t.Fatal("an abandoned dial marked the backend down")
+	}
+}
+
+func TestUpstreamUpgradesAfterRestart(t *testing.T) {
+	port := closedBackendPort(t)
+	front, log := observedFront(t, port, nil)
+	listening := make(chan net.Listener, 1)
+	served := make(chan struct{})
+	time.AfterFunc(200*time.Millisecond, func() {
+		defer close(served)
+		listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		listening <- listener
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		connection, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer connection.Close()
+		buffer := make([]byte, 4096)
+		_, _ = connection.Read(buffer)
+		_, _ = io.WriteString(connection, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+	})
+	status := proxiedStatus(t, front, http.MethodGet, map[string]string{"Connection": "Upgrade", "Upgrade": "websocket"})
+	if listener := <-listening; listener != nil {
+		_ = listener.Close()
+	}
+	<-served
+	if status != http.StatusSwitchingProtocols {
+		t.Fatal(status)
+	}
+	assertFailure(t, log.wait(t), UpstreamConnectRetried, UpstreamPhaseDial)
+}

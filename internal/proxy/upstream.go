@@ -31,6 +31,10 @@ const (
 	// client gave up, or the backend answered with its own 5xx status.
 	UpstreamClientCanceled = "client_canceled"
 	UpstreamBackendStatus  = "backend_status"
+
+	// The request got through after the proxy waited for the backend to accept
+	// a connection. It is not a failure either.
+	UpstreamConnectRetried = "connect_retried"
 )
 
 // How far a request got toward the backend.
@@ -52,12 +56,17 @@ type upstreamEvent struct {
 	Status   int
 	Safe     bool
 	Elapsed  time.Duration
+	// Attempts counts the dials made for the request, and Waited how long it
+	// was held before the last one.
+	Attempts int
+	Waited   time.Duration
 }
 
 // upstreamAttempt follows one forwarded request through the transport.
 type upstreamAttempt struct {
 	next   http.RoundTripper
 	client context.Context
+	stats  *dialStats
 
 	mu          sync.Mutex
 	attempted   bool
@@ -76,7 +85,8 @@ func (a *upstreamAttempt) update(change func()) {
 }
 
 func (a *upstreamAttempt) RoundTrip(request *http.Request) (*http.Response, error) {
-	a.update(func() { a.attempted = true })
+	stats := &dialStats{client: a.client}
+	a.update(func() { a.attempted, a.stats = true, stats })
 	trace := &httptrace.ClientTrace{
 		// The transport may retry on another connection, so each attempt
 		// starts over.
@@ -91,7 +101,7 @@ func (a *upstreamAttempt) RoundTrip(request *http.Request) (*http.Response, erro
 		},
 		GotFirstResponseByte: func() { a.update(func() { a.responding = true }) },
 	}
-	request = request.WithContext(httptrace.WithClientTrace(request.Context(), trace))
+	request = request.WithContext(httptrace.WithClientTrace(context.WithValue(request.Context(), dialStatsKey{}, stats), trace))
 	if request.Body != nil && request.Body != http.NoBody {
 		request.Body = &observedBody{ReadCloser: request.Body, failed: func(err error) {
 			a.update(func() { a.requestRead = err })
@@ -102,6 +112,14 @@ func (a *upstreamAttempt) RoundTrip(request *http.Request) (*http.Response, erro
 		a.update(func() { a.switched = true })
 	}
 	return response, err
+}
+
+// retried reports a request whose own new connection needed more than one dial.
+func (a *upstreamAttempt) retried() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	attempts, _ := a.stats.counts()
+	return a.connected && !a.reused && attempts > 1
 }
 
 // classify names the failure the reverse proxy reported and where it happened.

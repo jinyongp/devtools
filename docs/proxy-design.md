@@ -69,7 +69,9 @@ client가 취소했거나 공유 해제로 취소한 요청에는 페이지를 �
 
 `devtools proxy errors [--listener NAME | --all]`는 daemon이 시작한 뒤 집계한 실패를 route,
 category, upstream 단계, backend port별로 보여준다. 생략하면 default listener를 고른다.
-proxy가 요청을 실패시킨 항목이 먼저 나오고, backend의 5xx와 client 취소는 `failure=false`로 구분한다.
+proxy가 요청을 실패시킨 항목이 먼저 나오고, backend의 5xx, client 취소와 다시 연결해 성공한
+요청(`connect_retried`)은 `failure=false`로 구분한다. 연결을 두 번 이상 시도한 항목에는 마지막
+요청의 `last_attempts`와 대기 시간 `last_wait`가 있다.
 집계 파일이 없거나 버전을 모르면 `available=false`, `items=null`이다. 이는 실패가 없었다는 뜻이 아니다.
 파일은 최대 5초에 한 번 갱신하므로 방금 발생한 실패는 잠시 뒤에 나타날 수 있다.
 저장과 조회 결과에는 요청 경로·query·header·원격 주소·원문 error를 남기지 않는다.
@@ -77,6 +79,15 @@ proxy가 요청을 실패시킨 항목이 먼저 나오고, backend의 5xx와 cl
 ## Backend와 전달 헤더
 
 backend는 등록된 loopback port로 연결한다. 임의 URL을 대상으로 하는 forward proxy가 아니다.
+
+개발 서버가 재시작하는 동안에는 port가 잠시 연결을 거절한다. proxy는 연결 거절만 dial 단계에서
+최대 2초 동안 간격을 두고 다시 시도한다. 아직 요청 byte를 보내지 않았으므로 method와 무관하게
+안전하며, 연결된 뒤의 요청은 다시 보내지 않는다. 요청을 취소하면 대기도 끝난다. 다만 본문이 있는
+HTTP/1 요청은 본문을 읽기 전에는 client가 끊긴 것을 알 수 없어 연결 결과가 나올 때까지 기다린다. 2초 내내 거절한
+backend는 down으로 표시해 이후 요청은 한 번만 연결해 보고 바로 502를 반환한다. 연결에 성공하면
+표시를 지운다. down 상태는 연결 풀(listener, exposure)마다 port별로 관리한다. Windows는 거절을
+늦게 알려 주므로 250ms 안에 응답이 없는 loopback dial을 거절로 본다.
+
 transport는 부모의 `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`를 사용하지 않는다.
 일반 HTTP body·header, streaming response와 WebSocket upgrade를 전달한다.
 

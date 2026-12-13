@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jinyongp/devtools/internal/hosts"
@@ -35,8 +36,16 @@ func newRecordsFixture(t *testing.T) *recordsFixture {
 	profiles, _ := app.dataDirectory()
 	f := &recordsFixture{t: t, app: app, data: filepath.Dir(profiles), path: filepath.Join(t.TempDir(), "hosts")}
 	manager := cliTestManager(f.data)
+	// The in-process daemon holds its lease in the data directory, which Windows
+	// cannot remove until it has stopped.
+	serving, stop := context.WithCancel(context.Background())
+	var daemons sync.WaitGroup
+	t.Cleanup(func() {
+		stop()
+		daemons.Wait()
+	})
 	manager.Spawn = func(_ string, attemptID string) error {
-		go func() { _ = manager.Serve(context.Background(), attemptID) }()
+		daemons.Go(func() { _ = manager.Serve(serving, attemptID) })
 		return nil
 	}
 	app.proxyManager = func(string) proxyapi.Manager { return manager }

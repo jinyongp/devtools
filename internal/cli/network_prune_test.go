@@ -126,11 +126,11 @@ func TestHostsRemoveWithoutListenerAndUndeclaredGuidance(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(gone, "devtools.toml"), []byte("profile='gone'\n[ports.web]\nport=45112\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(gone)
-	if code, _, diagnostic := invoke(t, app, "", "port", "allocate", "web"); code != 0 {
+	// Allocate from outside: Windows cannot remove a directory that was the
+	// working directory while the handle is still held.
+	if code, _, diagnostic := invoke(t, app, "", "port", "allocate", "web", "--dir", gone); code != 0 {
 		t.Fatal(diagnostic)
 	}
-	t.Chdir(root)
 	if st, e = store.Read(); e != nil {
 		t.Fatal(e)
 	}

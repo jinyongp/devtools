@@ -157,7 +157,9 @@ func TestUpstreamClassifiesConnectionFailures(t *testing.T) {
 	})
 	t.Run("dial timeout", func(t *testing.T) {
 		transport := loopbackTransport()
-		dialer := &net.Dialer{Timeout: time.Nanosecond}
+		// An expired deadline times out before connecting on every platform; a
+		// tiny timeout can lose to a fast refusal where timers are coarse.
+		dialer := &net.Dialer{Deadline: time.Now().Add(-time.Second)}
 		transport.DialContext = dialer.DialContext
 		front, log := observedFront(t, closedBackendPort(t), transport)
 		proxiedStatus(t, front, http.MethodGet, nil)

@@ -94,7 +94,7 @@ var upstreamPages = map[string]proxyErrorPage{
 	UpstreamConnectionRefused: {
 		Title:          "Backend unavailable",
 		Description:    "Nothing accepted the connection on the backend port.",
-		Action:         "The server is still starting or has stopped. Start it, then reload. If it is already running, make sure it listens on 127.0.0.1 at this port.",
+		Action:         "The server is still starting or has stopped. Start it, then reload. If it is already running, make sure it listens on 127.0.0.1 or ::1 at this port.",
 		CommandTitle:   "Start the server",
 		CommandContext: "Run from your project directory.",
 		Commands:       "devtools run --proxy <command>",

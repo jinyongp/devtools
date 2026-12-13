@@ -111,9 +111,27 @@ func (d *loopbackDialer) DialContext(ctx context.Context, network, address strin
 	}
 }
 
-// attempt dials once. Where the system takes long to report a refusal, an
-// unanswered loopback dial is treated as one.
+// attempt connects to the IPv4 loopback address, or to the IPv6 one when IPv4
+// refuses, as a server bound to "localhost" may listen only there. The IPv4
+// error is reported when neither accepts.
 func (d *loopbackDialer) attempt(ctx context.Context, network, address string) (net.Conn, error) {
+	connection, err := d.attemptAddress(ctx, network, address)
+	if err == nil || !ports.Refused(err) || ctx.Err() != nil {
+		return connection, err
+	}
+	host, port, splitErr := net.SplitHostPort(address)
+	if splitErr != nil || host != "127.0.0.1" {
+		return nil, err
+	}
+	if connection, fallbackErr := d.attemptAddress(ctx, network, net.JoinHostPort("::1", port)); fallbackErr == nil {
+		return connection, nil
+	}
+	return nil, err
+}
+
+// attemptAddress dials once. Where the system takes long to report a refusal,
+// an unanswered loopback dial is treated as one.
+func (d *loopbackDialer) attemptAddress(ctx context.Context, network, address string) (net.Conn, error) {
 	if refusalWait == 0 {
 		return d.dial(ctx, network, address)
 	}

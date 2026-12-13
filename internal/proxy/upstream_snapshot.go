@@ -63,15 +63,16 @@ type UpstreamEntry struct {
 	// one dial.
 	LastAttempts int               `json:"last_attempts,omitempty"`
 	LastWait     string            `json:"last_wait,omitempty"`
+	LastFamily   string            `json:"last_family,omitempty"`
 	Episodes     []UpstreamEpisode `json:"episodes"`
 }
 
 // Failure reports whether the proxy itself failed the request. Canceled
 // requests, backend 5xx responses and connections that succeeded on a later
-// dial are counted but are not proxy failures.
+// dial or over ::1 are counted but are not proxy failures.
 func (e UpstreamEntry) Failure() bool {
 	switch e.Category {
-	case UpstreamClientCanceled, UpstreamBackendStatus, UpstreamConnectRetried:
+	case UpstreamClientCanceled, UpstreamBackendStatus, UpstreamConnectRetried, UpstreamIPv6OnlyBackend:
 		return false
 	}
 	return true
@@ -184,6 +185,7 @@ func (r *upstreamRecorder) record(key UpstreamKey, event upstreamEvent) {
 	entry.Count++
 	entry.LastSeen = now
 	entry.LastElapsed = elapsedBucket(event.Elapsed)
+	entry.LastFamily = event.Family
 	entry.LastAttempts, entry.LastWait = 0, ""
 	if event.Attempts > 1 {
 		entry.LastAttempts, entry.LastWait = event.Attempts, elapsedBucket(event.Waited)

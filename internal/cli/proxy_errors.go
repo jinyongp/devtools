@@ -76,7 +76,7 @@ func proxyErrorsSchema() map[string]any {
 		"route": stringSchema(), "host": nullable, "proxy": nullable, "listener": nullable, "port": count,
 		"category": stringSchema(), "phase": stringSchema(), "status": count, "failure": boolSchema(),
 		"count": count, "first_seen": stringSchema(), "last_seen": stringSchema(), "last_elapsed": stringSchema(),
-		"last_method": map[string]any{"enum": []string{"safe", "unsafe"}}, "last_attempts": count, "last_wait": stringSchema(), "episodes": arraySchema(episode),
+		"last_method": map[string]any{"enum": []string{"safe", "unsafe"}}, "last_attempts": count, "last_wait": stringSchema(), "last_family": map[string]any{"enum": []string{"ipv4", "ipv6"}}, "episodes": arraySchema(episode),
 	}, "pool", "route", "host", "proxy", "listener", "port", "category", "failure", "count", "first_seen", "last_seen", "last_elapsed", "last_method", "episodes")
 	return object(map[string]any{
 		"available": boolSchema(), "started_at": nullable, "written_at": nullable, "dropped": count,

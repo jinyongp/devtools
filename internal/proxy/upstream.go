@@ -35,6 +35,14 @@ const (
 	// The request got through after the proxy waited for the backend to accept
 	// a connection. It is not a failure either.
 	UpstreamConnectRetried = "connect_retried"
+	// The backend refused 127.0.0.1 and accepted ::1. Not a failure.
+	UpstreamIPv6OnlyBackend = "ipv6_only_backend"
+)
+
+// The loopback address family a request's connection used.
+const (
+	upstreamIPv4 = "ipv4"
+	upstreamIPv6 = "ipv6"
 )
 
 // How far a request got toward the backend.
@@ -60,6 +68,8 @@ type upstreamEvent struct {
 	// was held before the last one.
 	Attempts int
 	Waited   time.Duration
+	// Family is empty when no connection was obtained.
+	Family string
 }
 
 // upstreamAttempt follows one forwarded request through the transport.
@@ -75,6 +85,7 @@ type upstreamAttempt struct {
 	written     bool
 	responding  bool
 	switched    bool
+	family      string
 	requestRead error
 }
 
@@ -91,10 +102,19 @@ func (a *upstreamAttempt) RoundTrip(request *http.Request) (*http.Response, erro
 		// The transport may retry on another connection, so each attempt
 		// starts over.
 		GetConn: func(string) {
-			a.update(func() { a.connected, a.reused, a.written, a.responding = false, false, false, false })
+			a.update(func() { a.connected, a.reused, a.written, a.responding, a.family = false, false, false, false, "" })
 		},
 		GotConn: func(info httptrace.GotConnInfo) {
-			a.update(func() { a.connected, a.reused = true, info.Reused })
+			family := ""
+			if info.Conn != nil {
+				if address, ok := info.Conn.RemoteAddr().(*net.TCPAddr); ok {
+					family = upstreamIPv6
+					if address.IP.To4() != nil {
+						family = upstreamIPv4
+					}
+				}
+			}
+			a.update(func() { a.connected, a.reused, a.family = true, info.Reused, family })
 		},
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
 			a.update(func() { a.written = info.Err == nil })
@@ -114,12 +134,14 @@ func (a *upstreamAttempt) RoundTrip(request *http.Request) (*http.Response, erro
 	return response, err
 }
 
-// retried reports a request whose own new connection needed more than one dial.
-func (a *upstreamAttempt) retried() bool {
+// connection reports the address family used, and for a new connection whether
+// it needed more than one dial.
+func (a *upstreamAttempt) connection() (family string, fresh, retried bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	attempts, _ := a.stats.counts()
-	return a.connected && !a.reused && attempts > 1
+	fresh = a.connected && !a.reused
+	return a.family, fresh, fresh && attempts > 1
 }
 
 // classify names the failure the reverse proxy reported and where it happened.

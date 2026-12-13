@@ -94,7 +94,8 @@ func (h *Handler) forward(response http.ResponseWriter, request *http.Request, r
 			safe = true
 		}
 		attempts, waited := attempt.stats.counts()
-		h.observe(upstreamEvent{Route: route, Port: port, Category: category, Phase: phase, Status: status, Safe: safe, Elapsed: time.Since(started), Attempts: attempts, Waited: waited})
+		family, _, _ := attempt.connection()
+		h.observe(upstreamEvent{Route: route, Port: port, Category: category, Phase: phase, Status: status, Safe: safe, Elapsed: time.Since(started), Attempts: attempts, Waited: waited, Family: family})
 	}
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(proxyRequest *httputil.ProxyRequest) {
@@ -138,8 +139,12 @@ func (h *Handler) forward(response http.ResponseWriter, request *http.Request, r
 		ModifyResponse: func(upstream *http.Response) error {
 			// Only the proxy may claim to have generated a response.
 			upstream.Header.Del(proxyErrorHeader)
-			if attempt.retried() {
+			family, fresh, retried := attempt.connection()
+			if retried {
 				observe(UpstreamConnectRetried, UpstreamPhaseDial, 0)
+			}
+			if fresh && family == upstreamIPv6 {
+				observe(UpstreamIPv6OnlyBackend, UpstreamPhaseDial, 0)
 			}
 			if upstream.StatusCode >= http.StatusInternalServerError {
 				observe(UpstreamBackendStatus, "", upstream.StatusCode)

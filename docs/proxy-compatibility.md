@@ -27,7 +27,8 @@ devtools proxy list
 ```
 
 `proxy list`의 route 항목에 유효한 `host_policy`가 표시된다. `preserve`에서 backend는
-공개 Host를 받지만 TCP 연결 대상은 계속 `127.0.0.1`의 할당 포트다.
+공개 Host를 받지만 TCP 연결 대상은 계속 loopback의 할당 포트다. `127.0.0.1`을 우선하고 거절되면
+`::1`을 쓰므로 `localhost`에만 bind한 서버도 설정 변경 없이 연결된다.
 `Origin`은 원문을 유지한다. 빈 문자열·환경변수 표현식·다른 enum은 허용하지 않는다.
 
 전역 route를 새로 만들 때는 다음처럼 지정한다. `4400`의 서버는 이미 실행되어 있어야 한다.

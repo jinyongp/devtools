@@ -56,6 +56,8 @@ func upstreamCause(item map[string]any) string {
 		return "Unexpected EOF"
 	case "connect_retried":
 		return "Waited for server"
+	case "ipv6_only_backend":
+		return "Connected over ::1"
 	default:
 		return title(category)
 	}

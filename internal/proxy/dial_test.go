@@ -6,7 +6,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -82,7 +84,7 @@ func TestUpstreamFailsFastWhileBackendIsDown(t *testing.T) {
 		}
 	}
 	events := log.all()
-	if len(events) != 4 || events[0].Attempts < 5 || events[0].Waited < connectBudget/2 || events[3].Attempts != 1 || events[3].Category != UpstreamConnectionRefused {
+	if len(events) != 4 || events[0].Attempts < 3 || events[0].Waited < connectBudget/2 || events[3].Attempts != 1 || events[3].Category != UpstreamConnectionRefused {
 		t.Fatalf("events = %+v", events)
 	}
 
@@ -176,6 +178,98 @@ func TestUpstreamStopsDialingWhenTheClientLeaves(t *testing.T) {
 	}
 	if dialer.isDown(net.JoinHostPort("127.0.0.1", strconv.Itoa(port))) {
 		t.Fatal("an abandoned dial marked the backend down")
+	}
+}
+
+// ipv6Backend listens on ::1 only, after the gap. It answers with the Host it
+// received.
+func ipv6Backend(t *testing.T, port int, gap time.Duration) int {
+	t.Helper()
+	listen := func() (net.Listener, error) {
+		return net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(port)))
+	}
+	listener, err := listen()
+	if err != nil {
+		t.Skip("no IPv6 loopback:", err)
+	}
+	port = listener.Addr().(*net.TCPAddr).Port
+	if gap > 0 {
+		_ = listener.Close()
+	}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = io.WriteString(w, r.Host)
+	})}
+	done := make(chan struct{})
+	timer := time.AfterFunc(gap, func() {
+		defer close(done)
+		if gap > 0 {
+			if listener, err = listen(); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+		_ = server.Serve(listener)
+	})
+	t.Cleanup(func() {
+		if !timer.Stop() {
+			_ = server.Close()
+			<-done
+		}
+	})
+	return port
+}
+
+func TestUpstreamReachesIPv6OnlyBackend(t *testing.T) {
+	for name, gap := range map[string]time.Duration{"listening": 0, "restarting": 300 * time.Millisecond} {
+		t.Run(name, func(t *testing.T) {
+			port := ipv6Backend(t, 0, gap)
+			transport := loopbackTransport()
+			defer transport.CloseIdleConnections()
+			front, log := observedFront(t, port, transport)
+			request, _ := http.NewRequest(http.MethodPost, front.URL, strings.NewReader("body"))
+			request.Host = "app.localhost"
+			response, err := front.Client().Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(response.Body)
+			_ = response.Body.Close()
+			if response.StatusCode != http.StatusOK || string(body) != "127.0.0.1:"+strconv.Itoa(port) {
+				t.Fatal(response.Status, string(body))
+			}
+			// A reused connection is not counted again.
+			if status := proxiedStatus(t, front, http.MethodGet, nil); status != http.StatusOK {
+				t.Fatal(status)
+			}
+			var found []string
+			for _, event := range log.all() {
+				if event.Family != upstreamIPv6 || (UpstreamEntry{UpstreamKey: UpstreamKey{Category: event.Category}}).Failure() {
+					t.Fatalf("event = %+v", event)
+				}
+				found = append(found, event.Category)
+			}
+			want := []string{UpstreamIPv6OnlyBackend}
+			if gap > 0 {
+				want = []string{UpstreamConnectRetried, UpstreamIPv6OnlyBackend}
+			}
+			if !slices.Equal(found, want) {
+				t.Fatalf("events = %v, want %v", found, want)
+			}
+		})
+	}
+}
+
+func TestUpstreamPrefersIPv4(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer backend.Close()
+	port := targetPort(t, backend)
+	ipv6Backend(t, port, 0)
+	front, log := observedFront(t, port, nil)
+	if status := proxiedStatus(t, front, http.MethodGet, nil); status != http.StatusAccepted || len(log.all()) != 0 {
+		t.Fatal(status, log.all())
 	}
 }
 

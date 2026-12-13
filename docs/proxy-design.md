@@ -69,9 +69,10 @@ client가 취소했거나 공유 해제로 취소한 요청에는 페이지를 �
 
 `devtools proxy errors [--listener NAME | --all]`는 daemon이 시작한 뒤 집계한 실패를 route,
 category, upstream 단계, backend port별로 보여준다. 생략하면 default listener를 고른다.
-proxy가 요청을 실패시킨 항목이 먼저 나오고, backend의 5xx, client 취소와 다시 연결해 성공한
-요청(`connect_retried`)은 `failure=false`로 구분한다. 연결을 두 번 이상 시도한 항목에는 마지막
-요청의 `last_attempts`와 대기 시간 `last_wait`가 있다.
+proxy가 요청을 실패시킨 항목이 먼저 나오고, backend의 5xx, client 취소, 다시 연결해 성공한
+요청(`connect_retried`)과 `::1`로 연결한 요청(`ipv6_only_backend`)은 `failure=false`로 구분한다.
+연결을 두 번 이상 시도한 항목에는 마지막 요청의 `last_attempts`와 대기 시간 `last_wait`가, 연결을
+얻은 항목에는 `last_family`가 있다.
 집계 파일이 없거나 버전을 모르면 `available=false`, `items=null`이다. 이는 실패가 없었다는 뜻이 아니다.
 파일은 최대 5초에 한 번 갱신하므로 방금 발생한 실패는 잠시 뒤에 나타날 수 있다.
 저장과 조회 결과에는 요청 경로·query·header·원격 주소·원문 error를 남기지 않는다.
@@ -88,12 +89,17 @@ backend는 down으로 표시해 이후 요청은 한 번만 연결해 보고 바
 표시를 지운다. down 상태는 연결 풀(listener, exposure)마다 port별로 관리한다. Windows는 거절을
 늦게 알려 주므로 250ms 안에 응답이 없는 loopback dial을 거절로 본다.
 
+`localhost`에 bind한 서버는 `::1`에서만 listen할 수 있다. `127.0.0.1`이 거절하면 매 시도에서 같은
+port의 `::1`에도 연결한다. `::1`로 연결한 요청은 `ipv6_only_backend`(`failure=false`)로 기록한다.
+`port check`와 readiness도 두 주소 중 하나가 받으면 도달 가능으로 판단하므로 결과가 일치한다.
+
 transport는 부모의 `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`를 사용하지 않는다.
 일반 HTTP body·header, streaming response와 WebSocket upgrade를 전달한다.
 
 `host_policy` 생략 또는 `rewrite`는 upstream `Host`를 loopback target으로 바꾼다.
 `preserve`는 route·SNI·접근 검사를 통과한 요청의 원본 authority를 대소문자와 포트까지
-유지한다. 두 정책 모두 실제 URL/TCP 대상은 `127.0.0.1`의 할당 포트다.
+유지한다. 두 정책 모두 URL 대상은 `127.0.0.1`의 할당 포트이며, TCP 연결은 `127.0.0.1`을 우선하고
+거절되면 `::1`을 쓴다. `::1`로 연결해도 `rewrite`의 `Host`는 바뀌지 않는다.
 일반 HTTP와 WebSocket에 같은 정책을 적용하며 `Origin`은 변경하지 않는다.
 원래 공개 authority는 `X-Forwarded-Host`로 전달한다.
 `X-Forwarded-Proto`는 실제 연결의 HTTP/HTTPS를 반영한다.

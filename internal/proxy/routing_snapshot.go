@@ -23,10 +23,7 @@ func newRoutingSnapshot(items []Item) *routingSnapshot {
 		if item.Kind != "route" || item.Host == nil {
 			continue
 		}
-		listener := item.Listener
-		if listener == "" {
-			listener = "default"
-		}
+		listener := item.EffectiveListener()
 		// The empty listener is the legacy handler's all-listener lookup.
 		for _, key := range []routeKey{{listener, *item.Host}, {"", *item.Host}} {
 			decision := snapshot.routes[key]

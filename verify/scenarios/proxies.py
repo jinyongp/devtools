@@ -44,9 +44,9 @@ host="{host}"
 port="web"
 '''
 
-def read(port, host, path="/"):
+def read(port, host, path="/", timeout=2):
     request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers={"Host": host})
-    return urllib.request.urlopen(request, timeout=2).read().decode()
+    return urllib.request.urlopen(request, timeout=timeout).read().decode()
 
 def status(port, host, path="/"):
     try:
@@ -98,10 +98,13 @@ try:
     assert read(24400, "feature.shop.localhost") == "feature"
 
     servers[0].terminate();servers[0].wait(timeout=5)
+    # The proxy waits up to two seconds for a restarting backend before it fails.
+    refused_at = time.monotonic()
     try:
-        read(24400, "main.shop.localhost")
+        read(24400, "main.shop.localhost", timeout=10)
         raise AssertionError("stopped backend answered")
     except urllib.error.HTTPError as error:
+        assert time.monotonic() - refused_at < 5, "refused backend was not failed within the connect budget"
         body = error.read().decode()
         assert error.code == 502 and error.headers["X-Devtools-Proxy-Error"] == "connection_refused", (error.code, error.headers, body)
         assert error.headers["Server-Timing"] == 'devtools-proxy;desc="connection_refused"', error.headers

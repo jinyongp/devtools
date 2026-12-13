@@ -196,12 +196,18 @@ func (a *App) registerHosts() {
 				return nil, e
 			}
 			name := r.Args[0]
+			// Removal selects recorded mappings, so it needs neither the route's
+			// listener nor its environment-backed values.
+			removing := action == "remove"
 			var ref network.RouteRef
 			var definition project.Proxy
 			directory := ""
 			if r.Options["global"] == "true" {
 				route := st.GlobalRoute(name)
 				if route == nil {
+					if removing {
+						return nil, undeclaredHostsRoute(st, hm, network.RouteRef{}, r.Invocation)
+					}
 					return nil, portFailure("route_not_found")
 				}
 				ref = route.Ref()
@@ -224,26 +230,33 @@ func (a *App) registerHosts() {
 				if instance.Alias != nil {
 					alias = *instance.Alias
 				}
-				resolved, e := p.ResolveNetwork(os.Environ(), alias, name)
-				if e != nil {
+				ref = network.RouteRef{Scope: "project", Profile: p.Profile, InstanceID: instance.ID, Proxy: name}
+				if !removing {
+					resolved, e := p.ResolveNetwork(os.Environ(), alias, name)
+					if e != nil {
+						return nil, e
+					}
+					definition = resolved.Context.Proxies[name]
+				} else if _, declared := p.Proxies[name]; !declared {
+					return nil, undeclaredHostsRoute(st, hm, ref, r.Invocation)
+				}
+			}
+			owner, listenerID := ref.Key(), ""
+			var desired []hosts.Mapping
+			if !removing {
+				listener := st.Listener(definition.Listener)
+				if listener == nil {
+					return nil, ports.MissingListener(definition.Listener)
+				}
+				dns := definition.DNS
+				if dns == "" {
+					dns = "auto"
+				}
+				if desired, e = proxy.DNSMapping(definition.Host, dns, *listener); e != nil {
 					return nil, e
 				}
-				definition = resolved.Context.Proxies[name]
-				ref = network.RouteRef{Scope: "project", Profile: p.Profile, InstanceID: instance.ID, Proxy: name}
+				owner, listenerID = owner+"/"+listener.ID, listener.ID
 			}
-			listener := st.Listener(definition.Listener)
-			if listener == nil {
-				return nil, ports.MissingListener(definition.Listener)
-			}
-			dns := definition.DNS
-			if dns == "" {
-				dns = "auto"
-			}
-			desired, e := proxy.DNSMapping(definition.Host, dns, *listener)
-			if e != nil {
-				return nil, e
-			}
-			owner := ref.Key() + "/" + listener.ID
 			if action == "preview" {
 				result, e := hm.PreviewChange(owner, desired)
 				if e != nil {
@@ -267,7 +280,7 @@ func (a *App) registerHosts() {
 				Action, Owner, Digest string
 				Mappings              any
 			}{action, owner, r.Options["apply"], desired}, []string{"hosts-repair"}, func(*netops.Journal) (any, *protocol.Error) {
-				hm := hm.ForRequest(r.Options["request-id"], "hosts-"+action, ref, listener.ID)
+				hm := hm.ForRequest(r.Options["request-id"], "hosts-"+action, ref, listenerID)
 				var result map[string]any
 				if action == "remove" {
 					result, e = hm.RemovePrefixResult(ctx, ref.Key()+"/")
@@ -294,6 +307,30 @@ func (a *App) registerHosts() {
 		}
 		a.commands = append(a.commands, c)
 	}
+}
+
+// undeclaredHostsRoute points at proxy prune, which removes what a removed
+// declaration left behind. The preview is narrowed to ref when it has records;
+// a removed global route or another checkout is found by the full preview.
+func undeclaredHostsRoute(st *ports.State, hm hosts.Manager, ref network.RouteRef, invocation protocol.InvocationContext) *protocol.Error {
+	argv := []string{"devtools", "proxy", "prune"}
+	if ref.Valid() {
+		owners, e := hm.Owners()
+		if e != nil {
+			return e
+		}
+		recorded := st.Activation(ref) != nil
+		for _, owner := range owners {
+			recorded = recorded || strings.HasPrefix(owner.Key, ref.Key()+"/")
+		}
+		if recorded {
+			argv = append(argv, "--route-ref", ref.Key())
+		}
+	}
+	failure := portFailure("route_not_found")
+	failure.Message = "The selected route is not declared. Preview the records that removed routes left behind."
+	failure.Details = map[string]any{"remedies": []protocol.Remedy{protocol.LocalAction(argv, nil, "Preview orphaned proxy records.", "read").Remedy(invocation)}}
+	return failure
 }
 
 func hostsConfirmationOption() Option {

@@ -11,6 +11,7 @@ import (
 	"github.com/jinyongp/devtools/internal/cli/presentation"
 	"github.com/jinyongp/devtools/internal/cliui"
 	"github.com/jinyongp/devtools/internal/doctor"
+	"github.com/jinyongp/devtools/internal/hosts"
 	"github.com/jinyongp/devtools/internal/lifecycle"
 	"github.com/jinyongp/devtools/internal/notices"
 	"github.com/jinyongp/devtools/internal/paths"
@@ -83,6 +84,8 @@ type App struct {
 	portProbe        ports.AvailabilityProbe
 	lifecycleManager func(string) lifecycle.Manager
 	isolatedRoot     string
+	// configureHosts lets tests replace the OS hosts file and its writer.
+	configureHosts func(*hosts.Manager)
 }
 
 type Argument struct {

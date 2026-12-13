@@ -41,6 +41,9 @@ func (a *App) hostsManager(ctx context.Context, streams IO) (hosts.Manager, *pro
 	if fromCLI {
 		manager = manager.WithOrigin(response.requestID)
 	}
+	if a.configureHosts != nil {
+		a.configureHosts(&manager)
+	}
 	return manager, nil
 }
 func (a *App) registerProxyRoutes() {

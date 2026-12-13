@@ -14,6 +14,10 @@ func TestProfileLabelsInNestedNetworkAndDiagnosticOutput(t *testing.T) {
 	data := map[string]any{"item": map[string]any{
 		"digest": strings.Repeat("b", 64), "selection": map[string]any{"all": true},
 		"routes": []any{route}, "hosts_owners": []any{"project/arbiter/" + instance + "/payment/listener"},
+		"route_details": []any{map[string]any{
+			"route_ref":    map[string]any{"scope": "project", "profile": "arbiter", "instance_id": instance, "proxy": "payment"},
+			"profile_name": "services", "status": "ready", "effective_listener": "secure", "reason": "all",
+		}},
 	}}
 	context := DisplayContext{ProfileName: func(name string) string {
 		if name == "arbiter" {
@@ -43,7 +47,9 @@ func TestProfileLabelsInNestedNetworkAndDiagnosticOutput(t *testing.T) {
 	}
 	preview := render("proxy teardown", encode(true, "data", data))
 	if !strings.Contains(preview, "Route services/"+instance+"/payment") ||
-		!strings.Contains(preview, "project/services/"+instance+"/payment/listener") || strings.Contains(preview, "arbiter") {
+		!strings.Contains(preview, "project/services/"+instance+"/payment/listener") || strings.Contains(preview, "arbiter") ||
+		// The explanation still joins its route after both names are projected.
+		!strings.Contains(preview, "secure") || !strings.Contains(preview, "Ready") {
 		t.Fatal(preview)
 	}
 

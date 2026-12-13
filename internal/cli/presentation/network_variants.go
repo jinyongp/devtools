@@ -211,6 +211,18 @@ func setupCheckView(item map[string]any) cliui.Document {
 	return cliui.NewDocument(blocks...)
 }
 
+// teardownRouteState labels a resolved route's state, or why one is orphaned.
+func teardownRouteState(status string) string {
+	if label, ok := map[string]string{
+		"route_undeclared": "Undeclared", "instance_missing": "Instance missing", "global_missing": "Route removed",
+		"config_invalid": "Invalid configuration", "pinned": "Pinned", "unrecognized": "Unrecognized record",
+	}[status]; ok {
+		return label
+	}
+	label, _ := inventoryState(status)
+	return label
+}
+
 func teardownView(data, plan map[string]any) cliui.Document {
 	preview := data["dry_run"] == true
 	message, action := "Removed selected proxy resources.", "Removed"
@@ -223,20 +235,38 @@ func teardownView(data, plan map[string]any) cliui.Document {
 	if data["replayed"] == true {
 		message, action = "Recorded proxy teardown result.", "Recorded removal"
 	}
+	// Routes stay declared; teardown only deactivates them.
+	routeAction := map[string]string{"Remove": "Deactivate", "Removed": "Deactivated", "No change": "No change", "Recorded removal": "Recorded deactivation"}[action]
+	details := map[string]map[string]any{}
+	explained, _ := plan["route_details"].([]any)
+	for _, value := range explained {
+		detail, _ := value.(map[string]any)
+		ref, _ := detail["route_ref"].(map[string]any)
+		details[routeIdentity(ref)] = detail
+	}
 	blocks := []cliui.Block{outcomeHeading(message)}
 	selection, _ := plan["selection"].(map[string]any)
 	var rows []any
 	var conditions []cliui.Block
+	routes, orphaned := false, false
 	for _, key := range []string{"listeners", "routes", "exposures"} {
 		items, _ := plan[key].([]any)
 		for _, value := range items {
 			item, _ := value.(map[string]any)
-			listener, resource := text(item["listener"]), ""
+			listener, resource, state, rowAction := text(item["listener"]), "", "—", action
 			switch key {
 			case "listeners":
 				listener, resource = text(item["name"]), "Listener"
 			case "routes":
-				resource = "Route " + routeIdentity(item)
+				routes = true
+				resource, rowAction = "Route "+routeIdentity(item), routeAction
+				if detail := details[routeIdentity(item)]; detail != nil {
+					listener = text(detail["effective_listener"])
+					state = teardownRouteState(text(detail["status"]))
+					if detail["reason"] == "activation_record" {
+						state, orphaned = "Orphaned: "+state, true
+					}
+				}
 			case "exposures":
 				resource = "Exposure " + text(item["id"])
 			}
@@ -249,24 +279,36 @@ func teardownView(data, plan map[string]any) cliui.Document {
 			if listener == "" {
 				listener = "Unavailable"
 			}
-			rows = append(rows, map[string]any{"listener": listener, "resource": resource, "action": action})
+			rows = append(rows, map[string]any{"listener": listener, "resource": resource, "current": state, "action": rowAction})
 		}
 	}
 	if owners, ok := plan["hosts_owners"].([]any); ok {
 		for _, owner := range owners {
-			rows = append(rows, map[string]any{"listener": "Hosts", "resource": text(owner), "action": action})
+			rows = append(rows, map[string]any{"listener": "Hosts", "resource": text(owner), "current": "—", "action": action})
 		}
+	}
+	if orphaned {
+		conditions = append(conditions, cliui.Paragraph(cliui.Words("Orphaned routes no longer resolve from current declarations; only their activation records are deactivated.")))
 	}
 	if fingerprint := text(plan["ca_fingerprint"]); fingerprint != "" {
 		if selection["remove_ca"] == true {
-			rows = append(rows, map[string]any{"listener": "Shared", "resource": "CA " + fingerprint, "action": action})
+			rows = append(rows, map[string]any{"listener": "Shared", "resource": "CA " + fingerprint, "current": "—", "action": action})
 			conditions = append(conditions, cliui.Paragraph(cliui.Words("Removing the shared CA also requires OS untrust.")))
 		} else {
 			conditions = append(conditions, cliui.Paragraph(cliui.Words("Shared CA removal is not selected.")))
 		}
 	}
 	if len(rows) > 0 {
-		blocks = append(blocks, inventoryTable(inventoryLayout{columns: []ViewColumn{{"listener", "Listener", ""}, {"resource", "Resource", ""}, {"action", "Action", ""}}}, rows))
+		columns := []ViewColumn{{"listener", "Listener", ""}, {"resource", "Resource", ""}}
+		if routes {
+			label := "State"
+			if !preview {
+				label = "Previous state"
+			}
+			columns = append(columns, ViewColumn{"current", label, ""})
+		}
+		columns = append(columns, ViewColumn{"action", "Action", ""})
+		blocks = append(blocks, inventoryTable(inventoryLayout{columns: columns}, rows))
 	} else {
 		blocks = append(blocks, cliui.Paragraph(cliui.Literal("No resources selected.")))
 	}

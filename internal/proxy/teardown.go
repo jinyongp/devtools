@@ -23,32 +23,55 @@ type TeardownSelection struct {
 	RemoveCA bool   `json:"remove_ca"`
 }
 type TeardownPlan struct {
-	Digest        string             `json:"digest"`
-	Selection     TeardownSelection  `json:"selection"`
-	Listeners     []network.Listener `json:"listeners"`
-	Routes        []network.RouteRef `json:"routes"`
-	Exposures     []expose.Public    `json:"exposures"`
-	CAFingerprint string             `json:"ca_fingerprint"`
-	LegacyAttempt string             `json:"legacy_attempt"`
-	Runtime       map[string]string  `json:"runtime"`
-	HostsOwners   []string           `json:"hosts_owners,omitempty"`
-	hostsPlan     []hosts.CleanupStep
-	activations   map[string]*network.Activation
+	Digest    string             `json:"digest"`
+	Selection TeardownSelection  `json:"selection"`
+	Listeners []network.Listener `json:"listeners"`
+	// Routes lists every activation the teardown disables, orphaned ones included.
+	Routes         []network.RouteRef `json:"routes"`
+	RouteDetails   []TeardownRoute    `json:"route_details"`
+	OrphanedRoutes []network.RouteRef `json:"orphaned_routes"`
+	Exposures      []expose.Public    `json:"exposures"`
+	CAFingerprint  string             `json:"ca_fingerprint"`
+	LegacyAttempt  string             `json:"legacy_attempt"`
+	Runtime        map[string]string  `json:"runtime"`
+	HostsOwners    []string           `json:"hosts_owners,omitempty"`
+	hostsPlan      []hosts.CleanupStep
+	activations    map[string]*network.Activation
 }
+
+// TeardownRoute explains why one route is selected. Status is the route's
+// current state, or its ownership status when it no longer resolves; such a
+// route has no effective listener.
+type TeardownRoute struct {
+	RouteRef          network.RouteRef `json:"route_ref"`
+	ProfileName       string           `json:"profile_name"`
+	Directory         string           `json:"directory"`
+	Status            string           `json:"status"`
+	EffectiveListener string           `json:"effective_listener"`
+	Reason            string           `json:"reason"`
+}
+
+const (
+	teardownByListener   = "effective_listener"
+	teardownByAll        = "all"
+	teardownByActivation = "activation_record"
+)
+
 type TeardownTrust struct {
 	Untrust func(context.Context, *ca.Authority) *protocol.Error
 	Check   func(context.Context, *ca.Authority) (truststore.TrustStatus, *protocol.Error)
 }
 
 func (m Manager) TeardownPreview(ctx context.Context, selection TeardownSelection, hm hosts.Manager) (TeardownPlan, *protocol.Error) {
-	plan := TeardownPlan{Selection: selection, Listeners: []network.Listener{}, Routes: []network.RouteRef{}, Exposures: []expose.Public{}, Runtime: map[string]string{}, activations: map[string]*network.Activation{}}
+	plan := TeardownPlan{Selection: selection, Listeners: []network.Listener{}, Routes: []network.RouteRef{}, RouteDetails: []TeardownRoute{}, OrphanedRoutes: []network.RouteRef{}, Exposures: []expose.Public{}, Runtime: map[string]string{}, activations: map[string]*network.Activation{}}
 	if selection.All && selection.Listener != "" || selection.RemoveCA && !selection.All {
 		return plan, proxyFailure("invalid_argument")
 	}
-	st, e := m.portStore().Read()
+	ownership, e := m.Ownership(ctx, hm.System)
 	if e != nil {
 		return plan, e
 	}
+	st := ownership.state
 	selected := map[string]bool{}
 	if st.Network != nil {
 		for _, listener := range st.Network.Listeners {
@@ -74,38 +97,69 @@ func (m Manager) TeardownPreview(ctx context.Context, selection TeardownSelectio
 			plan.LegacyAttempt = record.AttemptID
 		}
 	}
-	refs := map[string]network.RouteRef{}
-	items, e := NewResolver(m.portStore()).List(ctx, "")
+	names, e := profilekey.ReadRegistry(m.Data)
 	if e != nil {
 		return plan, e
 	}
+	details := map[string]TeardownRoute{}
 	sources := map[string]string{}
-	for _, item := range items {
-		if selected[network.ListenerName(item.Listener)] && item.Ref().Valid() {
-			refs[item.Ref().Key()] = item.Ref()
-			if item.Directory != "" {
-				p, e := profilekey.ResolveProject(m.Data, item.Directory, "")
+	// A route that resolves is served by its effective listener; a stale
+	// activation naming another listener must not select it. --all also takes
+	// every active record, so none is left referring to the shared CA.
+	for key, item := range ownership.routes {
+		ref := item.Ref()
+		reason := teardownByListener
+		if selection.All {
+			reason = teardownByAll
+			if a := st.Activation(ref); !selected[item.EffectiveListener()] && (a == nil || a.Mode != "active") {
+				continue
+			}
+		} else if !selected[item.EffectiveListener()] {
+			continue
+		}
+		details[key] = TeardownRoute{RouteRef: ref, Directory: item.Directory, Status: item.Status, EffectiveListener: item.EffectiveListener(), Reason: reason}
+		if item.Directory != "" {
+			p, e := profilekey.ResolveProject(m.Data, item.Directory, "")
+			if e == nil {
+				source, e := p.NetworkSources()
 				if e == nil {
-					source, e := p.NetworkSources()
-					if e == nil {
-						sources[item.Directory] = source
-					}
+					sources[item.Directory] = source
 				}
 			}
 		}
 	}
+	// The activation record is the only evidence left for a route that no
+	// longer resolves.
 	if st.Network != nil {
 		for _, activation := range st.Network.Activations {
-			if activation.Mode == "active" && selected[activation.Listener] {
-				refs[activation.Route.Key()] = activation.Route
+			ref := activation.Route
+			if _, resolved := ownership.routes[ref.Key()]; resolved || activation.Mode != "active" || !selection.All && !selected[activation.Listener] {
+				continue
 			}
+			detail := TeardownRoute{RouteRef: ref, Status: string(ownership.ClassifyRef(ref)), Reason: teardownByActivation}
+			if instance := st.ByID(ref.InstanceID); instance != nil {
+				detail.Directory = instance.Directory
+			}
+			details[ref.Key()] = detail
 		}
 	}
-	for _, ref := range refs {
-		plan.Routes = append(plan.Routes, ref)
-		plan.activations[ref.Key()] = st.Activation(ref)
+	keys := make([]string, 0, len(details))
+	for key := range details {
+		keys = append(keys, key)
 	}
-	sort.Slice(plan.Routes, func(i, j int) bool { return plan.Routes[i].Key() < plan.Routes[j].Key() })
+	sort.Strings(keys)
+	for _, key := range keys {
+		detail := details[key]
+		if detail.RouteRef.Scope == "project" {
+			detail.ProfileName = names.Resolve(detail.RouteRef.Profile).Name
+		}
+		plan.Routes = append(plan.Routes, detail.RouteRef)
+		plan.RouteDetails = append(plan.RouteDetails, detail)
+		if detail.Reason == teardownByActivation {
+			plan.OrphanedRoutes = append(plan.OrphanedRoutes, detail.RouteRef)
+		}
+		plan.activations[key] = st.Activation(detail.RouteRef)
+	}
 	records, e := (expose.Store{Data: m.Data}).List()
 	if e != nil {
 		return plan, e
@@ -239,6 +293,10 @@ func (m Manager) Teardown(ctx context.Context, selection TeardownSelection, dige
 			if e := j.Set("plan", plan); e != nil {
 				return nil, e
 			}
+		}
+		// Plans saved by an earlier version have no route explanations.
+		if plan.RouteDetails == nil {
+			plan.RouteDetails, plan.OrphanedRoutes = []TeardownRoute{}, []network.RouteRef{}
 		}
 		var hostsPlan []hosts.CleanupStep
 		if found, e := j.Get("hosts_plan_v1", &hostsPlan); e != nil {

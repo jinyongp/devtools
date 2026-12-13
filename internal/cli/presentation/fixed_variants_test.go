@@ -144,6 +144,26 @@ func TestFixedTeardownListsResourcesBeforeTrustConditions(t *testing.T) {
 	}
 }
 
+func TestFixedTeardownDeactivatesRoutesAndShowsTheirState(t *testing.T) {
+	served := map[string]any{"scope": "global", "route_id": "served-route"}
+	orphan := map[string]any{"scope": "global", "route_id": "orphan-route"}
+	plan := map[string]any{"digest": strings.Repeat("a", 64), "selection": map[string]any{"listener": "local"}, "listeners": []any{map[string]any{"name": "local"}},
+		"routes": []any{served, orphan}, "orphaned_routes": []any{orphan},
+		"route_details": []any{
+			map[string]any{"route_ref": served, "status": "ready", "effective_listener": "local", "reason": "effective_listener"},
+			map[string]any{"route_ref": orphan, "status": "global_missing", "effective_listener": "", "reason": "activation_record"},
+		}}
+	s := renderFixed(t, "proxy teardown", map[string]any{"item": plan, "dry_run": true})
+	for _, want := range []string{"State", "Ready", "Deactivate", "Orphaned: Route removed", "activation records are deactivated"} {
+		if !strings.Contains(s, want) {
+			t.Fatal(want, s)
+		}
+	}
+	if strings.Count(s, "Deactivate ")+strings.Count(s, "Deactivate\n") != 2 || strings.Contains(s, "Unrecognized") {
+		t.Fatal(s)
+	}
+}
+
 func TestFixedFormattingPreviewAndCheckUseSameCompactReview(t *testing.T) {
 	revision := strings.Repeat("a", 64)
 	report := map[string]any{"dry_run": true, "changed": false, "config_path": "/workspaces/my-app/devtools.toml", "revision": revision, "candidate_digest": strings.Repeat("b", 64), "changes": []any{map[string]any{"op": "format", "path": []any{}}}, "next_actions": []any{map[string]any{"message": "Apply the reviewed formatting.", "argv": []any{"devtools", "config", "fmt", "--dir", "/workspaces/my-app", "--revision", revision}, "required_inputs": []any{}, "effect": "config_write"}}}

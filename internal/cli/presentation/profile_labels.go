@@ -67,7 +67,7 @@ func projectProfileMetadata(value any, name func(string) string) {
 		// Follow public metadata containers only. User payloads, paths, source
 		// names and other action arguments are opaque to this projection.
 		for _, field := range []string{
-			"item", "items", "instance", "instances", "selection", "scope", "target", "route_ref", "routes", "exposures",
+			"item", "items", "instance", "instances", "selection", "scope", "target", "route_ref", "routes", "route_details", "orphaned_routes", "exposures",
 			"network", "observations", "owner", "allocation", "condition", "diagnostic", "diagnostics", "archives", "retention",
 			"details", "facts", "hosts", "causes", "report", "checks", "commands", "issues", "records", "processes",
 		} {

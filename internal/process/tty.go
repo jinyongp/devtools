@@ -171,6 +171,11 @@ func PauseForegroundJob() error {
 	if err := syscall.Kill(target, syscall.SIGSTOP); err != nil {
 		return err
 	}
+	// The kernel ignores a stop an init process sends itself, as when devtools
+	// is a container's entry point, so no continue will ever follow.
+	if os.Getpid() == 1 {
+		return nil
+	}
 	<-continued
 	return nil
 }

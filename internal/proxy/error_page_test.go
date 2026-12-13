@@ -40,6 +40,7 @@ func TestHandlerBackendUnavailableGuidance(t *testing.T) {
 				return nil, errors.New("dial tcp: private transport error at /private/project")
 			})
 			request := httptest.NewRequest(http.MethodGet, "http://app.localhost:20200/private/path?token=private-token", nil)
+			request.RemoteAddr = "127.0.0.1:50000"
 			request.Header.Set("Accept", test.accept)
 			response := httptest.NewRecorder()
 			handler.ServeHTTP(response, request)
@@ -57,7 +58,10 @@ func TestHandlerBackendUnavailableGuidance(t *testing.T) {
 				t.Fatalf("cache headers = %v", response.Header())
 			}
 			body := response.Body.String()
-			for _, want := range []string{"Backend unavailable", "app.localhost:20200", "127.0.0.1:3000", "devtools command list", "devtools run --proxy"} {
+			if response.Header().Get(proxyErrorHeader) != UpstreamOther || response.Header().Get("Server-Timing") != `devtools-proxy;desc="other"` {
+				t.Fatalf("proxy markers = %v", response.Header())
+			}
+			for _, want := range []string{"Backend request failed", "app.localhost:20200", "127.0.0.1:3000", "Check the server logs"} {
 				if !strings.Contains(body, want) {
 					t.Errorf("missing %q in response: %s", want, body)
 				}
@@ -77,15 +81,117 @@ func TestHandlerBackendUnavailableGuidance(t *testing.T) {
 			// A new request must reach the server once it starts, including its own errors.
 			for _, status := range []int{http.StatusNotFound, http.StatusForbidden, http.StatusServiceUnavailable, http.StatusBadGateway} {
 				handler.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
-					return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"error":"application error"}`))}, nil
+					header := http.Header{"Content-Type": {"application/json"}, "Server-Timing": {"app;dur=1"}}
+					header.Set(proxyErrorHeader, UpstreamOther)
+					return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(`{"error":"application error"}`))}, nil
 				})
 				response = httptest.NewRecorder()
 				handler.ServeHTTP(response, request)
+				if response.Header().Get(proxyErrorHeader) != "" || response.Header().Get("Server-Timing") != "app;dur=1" {
+					t.Fatalf("backend response markers = %v", response.Header())
+				}
 				if response.Code != status || response.Header().Get("Content-Type") != "application/json" || response.Body.String() != `{"error":"application error"}` {
 					t.Fatalf("application response was replaced: %d %v %s", response.Code, response.Header(), response.Body.String())
 				}
 			}
 		})
+	}
+}
+
+var upstreamCategories = []string{
+	UpstreamConnectionRefused, UpstreamConnectTimeout, UpstreamAddressUnavailable,
+	UpstreamConnectionReset, UpstreamUnexpectedEOF, UpstreamReusedConnectionClosed,
+	UpstreamUpgradeFailed, UpstreamClientProtocolError, UpstreamOther,
+}
+
+func TestUpstreamErrorPageAudiences(t *testing.T) {
+	audiences := []struct {
+		name, remoteAddr string
+		shared, local    bool
+	}{
+		{name: "IPv4 loopback", remoteAddr: "127.0.0.1:50000", local: true},
+		{name: "IPv6 loopback", remoteAddr: "[::1]:50000", local: true},
+		{name: "LAN address", remoteAddr: "192.168.1.20:50000"},
+		{name: "unknown address", remoteAddr: ""},
+		{name: "shared through a local provider", remoteAddr: "127.0.0.1:50000", shared: true},
+	}
+	for _, category := range upstreamCategories {
+		for _, audience := range audiences {
+			for _, accept := range []string{"text/html", "application/json"} {
+				t.Run(category+"/"+audience.name+"/"+accept, func(t *testing.T) {
+					request := httptest.NewRequest(http.MethodGet, "http://app.localhost:20200/private/path?token=private-token", nil)
+					request.RemoteAddr = audience.remoteAddr
+					request.Header.Set("Accept", accept)
+					if audience.shared {
+						request = request.WithContext(context.WithValue(request.Context(), ingressKey{}, publicIngress{Authority: "public.example", Scheme: "https"}))
+					}
+					response := httptest.NewRecorder()
+					writeUpstreamError(response, request, category, "127.0.0.1:3000")
+					status := http.StatusBadGateway
+					if category == UpstreamClientProtocolError {
+						status = http.StatusBadRequest
+					}
+					if response.Code != status || response.Header().Get("Cache-Control") != "no-store" {
+						t.Fatalf("status = %d, headers = %v", response.Code, response.Header())
+					}
+					body := response.Body.String()
+					for _, private := range []string{"/private/", "private-token"} {
+						if strings.Contains(body, private) {
+							t.Errorf("private detail %q in response", private)
+						}
+					}
+					commands := strings.Count(body, "devtools run ") + strings.Count(body, "devtools proxy ") + strings.Count(body, "devtools command ") + strings.Count(body, "devtools expose ")
+					if audience.local {
+						if response.Header().Get(proxyErrorHeader) != category || response.Header().Get("Server-Timing") != `devtools-proxy;desc="`+category+`"` {
+							t.Errorf("local markers = %v", response.Header())
+						}
+						if commands > 1 {
+							t.Errorf("%d commands in response: %s", commands, body)
+						}
+						return
+					}
+					if response.Header().Get(proxyErrorHeader) != genericProxyError || response.Header().Get("Server-Timing") != proxyTimingName {
+						t.Errorf("remote markers = %v", response.Header())
+					}
+					for _, internal := range append([]string{"3000", "127.0.0.1", "devtools run", "devtools proxy errors", "devtools command", "<section", "Backend", "server logs"}, upstreamCategories[:len(upstreamCategories)-1]...) {
+						if strings.Contains(body, internal) {
+							t.Errorf("internal detail %q in remote response: %s", internal, body)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestHandlerInvalidUpgradeAndCanceledRequest(t *testing.T) {
+	handler := NewHandler(routeListFunc(func(context.Context, string) ([]Item, *protocol.Error) {
+		return []Item{readyRoute("app.localhost", 3000)}, nil
+	}))
+	handler.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		return nil, request.Context().Err()
+	})
+
+	request := httptest.NewRequest(http.MethodGet, "http://app.localhost/", nil)
+	request.RemoteAddr = "127.0.0.1:50000"
+	request.Header.Set("Connection", "Upgrade")
+	request.Header.Set("Upgrade", "café")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest || response.Header().Get(proxyErrorHeader) != UpstreamClientProtocolError || strings.Contains(response.Body.String(), "Backend unavailable") {
+		t.Fatalf("invalid upgrade = %d %v %s", response.Code, response.Header(), response.Body.String())
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	response = httptest.NewRecorder()
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://app.localhost/", nil).WithContext(ctx))
+	}()
+	if recovered != http.ErrAbortHandler || response.Body.Len() != 0 || len(response.Header()) != 0 {
+		t.Fatalf("canceled request: recovered %v, headers %v, body %q", recovered, response.Header(), response.Body.String())
 	}
 }
 

@@ -98,7 +98,14 @@ try:
     assert read(24400, "feature.shop.localhost") == "feature"
 
     servers[0].terminate();servers[0].wait(timeout=5)
-    assert status(24400, "main.shop.localhost") == 502
+    try:
+        read(24400, "main.shop.localhost")
+        raise AssertionError("stopped backend answered")
+    except urllib.error.HTTPError as error:
+        body = error.read().decode()
+        assert error.code == 502 and error.headers["X-Devtools-Proxy-Error"] == "connection_refused", (error.code, error.headers, body)
+        assert error.headers["Server-Timing"] == 'devtools-proxy;desc="connection_refused"', error.headers
+        assert "127.0.0.1:24300" in body and body.count("devtools run --proxy <command>") == 1, body
     assert read(24400, "feature.shop.localhost") == "feature"
     api("port", "release", "web")
     (main / "devtools.toml").write_text(config(24302))

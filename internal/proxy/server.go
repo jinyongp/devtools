@@ -126,9 +126,17 @@ func (h *Handler) forward(response http.ResponseWriter, request *http.Request, r
 		ErrorHandler: func(writer http.ResponseWriter, _ *http.Request, err error) {
 			category, phase := attempt.classify(err)
 			observe(category, phase, 0)
-			writeBackendUnavailable(writer, request, target.Host)
+			if category == UpstreamClientCanceled {
+				// Returning without a page would send an empty 200 to a
+				// client that is still connected, for example while its
+				// sharing session is revoked.
+				panic(http.ErrAbortHandler)
+			}
+			writeUpstreamError(writer, request, category, target.Host)
 		},
 		ModifyResponse: func(upstream *http.Response) error {
+			// Only the proxy may claim to have generated a response.
+			upstream.Header.Del(proxyErrorHeader)
 			if upstream.StatusCode >= http.StatusInternalServerError {
 				observe(UpstreamBackendStatus, "", upstream.StatusCode)
 			}

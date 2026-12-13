@@ -105,6 +105,58 @@ func TestHostPolicyExposureProviderAuthorityAndAuth(t *testing.T) {
 	}
 }
 
+func TestExposureBackendFailureTellsVisitorNothingInternal(t *testing.T) {
+	for _, provider := range []string{"lan", "cloudflared"} {
+		t.Run(provider, func(t *testing.T) {
+			m := liveNetworkManager(t)
+			m.ExposureProviders[provider] = &fakeExposureProvider{}
+			backend := httptest.NewServer(http.NotFoundHandler())
+			port := targetPort(t, backend)
+			backend.Close()
+			ctx := context.Background()
+			if _, e := m.Configure(ctx, "default", fmt.Sprintf("0.0.0.0:%d", freeNetworkPort(t)), "", false, tasks.ID()); e != nil {
+				t.Fatal(e)
+			}
+			if _, e := m.AddGlobalWithHostPolicy(ctx, "app", port, "app.localhost", "default", "auto", "", tasks.ID()); e != nil {
+				t.Fatal(e)
+			}
+			st, e := m.portStore().Read()
+			if e != nil {
+				t.Fatal(e)
+			}
+			q := ExposureRequest{Route: st.GlobalRoute("app").Ref(), Provider: provider, NoAuth: true, RequestID: tasks.ID()}
+			result, e := m.ExposeStart(ctx, q, project.Context{}, nil, hosts.Manager{Data: m.Data, Isolated: true})
+			if e != nil {
+				t.Fatalf("start: %s: %v", e.Code, e.Details)
+			}
+			item := result.(map[string]any)["item"].(expose.Public)
+			defer m.ExposeStop(ctx, item.ID, tasks.ID())
+			u, _ := url.Parse(item.URL)
+			front := item.OriginPort
+			if provider == "lan" {
+				state, _ := m.portStore().Read()
+				front, _, _ = state.ListenerPorts("default")
+			}
+			request, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/", front), nil)
+			request.Host = u.Host
+			response, err := http.DefaultClient.Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			body, _ := io.ReadAll(response.Body)
+			if response.StatusCode != http.StatusBadGateway || response.Header.Get(proxyErrorHeader) != genericProxyError || response.Header.Get("Server-Timing") != proxyTimingName {
+				t.Fatalf("response = %d %v %s", response.StatusCode, response.Header, body)
+			}
+			for _, internal := range []string{fmt.Sprint(port), "127.0.0.1", "devtools run", UpstreamConnectionRefused} {
+				if strings.Contains(string(body), internal) {
+					t.Errorf("internal detail %q in response: %s", internal, body)
+				}
+			}
+		})
+	}
+}
+
 func TestHostPolicyChangeRevokesExposureAndRejectsOldRequest(t *testing.T) {
 	m := liveNetworkManager(t)
 	m.ExposureProviders["cloudflared"] = &fakeExposureProvider{}

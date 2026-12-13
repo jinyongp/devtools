@@ -40,12 +40,12 @@
       {{if .Target}}<dt>Backend</dt><dd><code>{{.Target}}</code></dd>{{end}}
     </dl>
     <p>{{.Action}}</p>
-    <section aria-labelledby="error-commands">
+    {{if .Commands}}<section aria-labelledby="error-commands">
       <h2 id="error-commands">{{.CommandTitle}}</h2>
       <p class="description">{{.CommandContext}}</p>
       <pre><code>{{.Commands}}</code></pre>
       {{if .Note}}<p class="note">{{.Note}}</p>{{end}}
-    </section>
+    </section>{{end}}
     <a href="">Reload page</a>
   </main>
 </body>

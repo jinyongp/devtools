@@ -30,6 +30,7 @@ literal `.localhost` route는 기존 implicit 활성화와 호환된다.
 | route 충돌·사용 불가 또는 해석 실패 | 503 |
 | 공유하지 않은 route에 대한 외부 요청 | 403 |
 | backend 연결 실패 | 502 |
+| 전달할 수 없는 Upgrade header 또는 요청 body | 400 |
 | HTTPS가 설정된 listener의 HTTP 요청 | 307, 같은 경로·query의 HTTPS URL |
 
 HTTPS는 명시 설정한 listener에 적용하며 활성 route의 SNI hostname만 허용한다.
@@ -45,11 +46,24 @@ TLS handshake에서 거부된 hostname에는 HTTP 안내 페이지를 반환할 
 - 404는 주소·route·listener 확인 방법을 안내한다. 잘못된 hostname과 TLS SNI 불일치도 같은 안내를 쓴다.
 - 403은 로컬 연결 제한과 공유 주소 불일치를 구분하고, 현재 공유 URL 확인 방법을 안내한다.
 - 503은 route 해석 실패와 공유 사용 불가를 구분하고, route·listener·공유 상태 확인 방법을 안내한다.
-- 502는 backend 응답 실패와 대상 loopback port를 보여주고, 서버 실행·로그 확인 방법을 안내한다.
+- 502와 전달 실패 400은 요청자에 따라 다른 내용을 보여준다(아래).
 
-확인 명령은 항상 표시하며 상태 코드, 새로고침 링크와 요청 hostname을 함께 제공한다.
-backend 주소는 502에만 표시한다. backend가 직접 반환한 오류 응답은 그대로 전달하며,
+모든 안내는 상태 코드, 새로고침 링크와 요청 hostname을 함께 제공한다.
+404·403·503은 확인 명령을 항상 표시한다. backend가 직접 반환한 오류 응답은 그대로 전달하며,
 관리 API와 공유 Basic 인증 challenge는 기존 응답을 유지한다.
+
+### 전달 실패 안내
+
+devtools host의 loopback에서 온 공유가 아닌 요청에는 실패 원인별 설명, 대상 loopback port와
+최대 하나의 명령을 보여준다. 응답에는 `X-Devtools-Proxy-Error: <category>`와
+`Server-Timing: devtools-proxy;desc="<category>"`를 붙인다.
+
+LAN·tunnel 공유와 loopback이 아닌 요청에는 proxy가 만든 오류라는 사실만 알린다.
+port·명령·category를 표시하지 않으며 header 값은 `X-Devtools-Proxy-Error: proxy`,
+`Server-Timing: devtools-proxy`다. tunnel provider가 loopback으로 연결해도 원격 요청이다.
+
+backend 응답의 `X-Devtools-Proxy-Error`는 제거하므로 이 header는 proxy가 만든 응답에만 있다.
+client가 취소했거나 공유 해제로 취소한 요청에는 페이지를 쓰지 않고 연결 또는 stream을 끊는다.
 
 ## Backend와 전달 헤더
 

@@ -106,6 +106,19 @@ try:
         assert error.code == 502 and error.headers["X-Devtools-Proxy-Error"] == "connection_refused", (error.code, error.headers, body)
         assert error.headers["Server-Timing"] == 'devtools-proxy;desc="connection_refused"', error.headers
         assert "127.0.0.1:24300" in body and body.count("devtools run --proxy <command>") == 1, body
+    # The daemon writes its snapshot at most every five seconds.
+    deadline = time.monotonic() + 10
+    while True:
+        report = api("proxy", "errors")
+        refused = [item for item in report["items"] or [] if item["category"] == "connection_refused"]
+        if refused:
+            break
+        assert time.monotonic() < deadline, report
+        time.sleep(.2)
+    assert report["available"] and refused[0]["host"] == "main.shop.localhost" and refused[0]["listener"] == "default" and refused[0]["port"] == 24300 and refused[0]["failure"], report
+    assert "main.shop.localhost (backend port 24300)" in report["next_actions"][0]["message"], report
+    shown = text_api("proxy", "errors")
+    assert shown.index("main.shop.localhost") < shown.index("Recorded by the proxy") and "Next: " in shown and "Connection refused" in shown, shown
     assert read(24400, "feature.shop.localhost") == "feature"
     api("port", "release", "web")
     (main / "devtools.toml").write_text(config(24302))

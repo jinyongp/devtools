@@ -11,6 +11,7 @@ func (a *App) registerNetworkProxy() {
 	a.registerNetsetup()
 	a.registerNetworkTeardown()
 	a.registerNetworkPrune()
+	a.registerProxyErrors()
 	c := Command{Name: "proxy configure", Description: "Configure a stopped named HTTP/HTTPS listener. HTTPS is opt-in.", Options: []Option{{Name: "listener", Pattern: project.ProfilePattern, Description: "Listener name; omission selects default."}, {Name: "http-address", MinLength: 1, Description: "HTTP IP:port."}, {Name: "https-address", MinLength: 1, Description: "Enable HTTPS at this IP:port."}, {Name: "disable-https", Boolean: true, Description: "Disable HTTPS on a stopped listener."}, requestIDOption(uuidPattern)}, Output: map[string]any{"type": "object"}}
 	c.Options[0].Completion = completeListener
 	c.Run = func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {

@@ -65,6 +65,15 @@ port·명령·category를 표시하지 않으며 header 값은 `X-Devtools-Proxy
 backend 응답의 `X-Devtools-Proxy-Error`는 제거하므로 이 header는 proxy가 만든 응답에만 있다.
 client가 취소했거나 공유 해제로 취소한 요청에는 페이지를 쓰지 않고 연결 또는 stream을 끊는다.
 
+### 기록한 실패 조회
+
+`devtools proxy errors [--listener NAME | --all]`는 daemon이 시작한 뒤 집계한 실패를 route,
+category, upstream 단계, backend port별로 보여준다. 생략하면 default listener를 고른다.
+proxy가 요청을 실패시킨 항목이 먼저 나오고, backend의 5xx와 client 취소는 `failure=false`로 구분한다.
+집계 파일이 없거나 버전을 모르면 `available=false`, `items=null`이다. 이는 실패가 없었다는 뜻이 아니다.
+파일은 최대 5초에 한 번 갱신하므로 방금 발생한 실패는 잠시 뒤에 나타날 수 있다.
+저장과 조회 결과에는 요청 경로·query·header·원격 주소·원문 error를 남기지 않는다.
+
 ## Backend와 전달 헤더
 
 backend는 등록된 loopback port로 연결한다. 임의 URL을 대상으로 하는 forward proxy가 아니다.

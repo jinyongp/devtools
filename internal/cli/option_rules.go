@@ -210,7 +210,7 @@ func optionRules(c *Command) []staticOptionRule {
 		add("forbid", "check-request", "--check does not accept --request-id.", activated("check"), supplied("request-id"))
 	case "proxy list":
 		add("forbid", "scope", "Choose --global or --profile.", activated("global"), supplied("profile"))
-	case "proxy start", "proxy stop", "proxy status", "proxy restart", "proxy logs":
+	case "proxy start", "proxy stop", "proxy status", "proxy restart", "proxy logs", "proxy errors":
 		add("forbid", "listener-selection", "--all cannot be combined with --listener.", activated("all"), supplied("listener"))
 		if c.Name == "proxy start" {
 			add("forbid", "all-port", "--all cannot be combined with --port.", activated("all"), supplied("port"))

@@ -61,7 +61,7 @@ func TestHandlerBackendUnavailableGuidance(t *testing.T) {
 			if response.Header().Get(proxyErrorHeader) != UpstreamOther || response.Header().Get("Server-Timing") != `devtools-proxy;desc="other"` {
 				t.Fatalf("proxy markers = %v", response.Header())
 			}
-			for _, want := range []string{"Backend request failed", "app.localhost:20200", "127.0.0.1:3000", "Check the server logs"} {
+			for _, want := range []string{"Backend request failed", "app.localhost:20200", "127.0.0.1:3000", "Check the server logs", "devtools proxy errors"} {
 				if !strings.Contains(body, want) {
 					t.Errorf("missing %q in response: %s", want, body)
 				}
@@ -126,7 +126,7 @@ func TestUpstreamErrorPageAudiences(t *testing.T) {
 						request = request.WithContext(context.WithValue(request.Context(), ingressKey{}, publicIngress{Authority: "public.example", Scheme: "https"}))
 					}
 					response := httptest.NewRecorder()
-					writeUpstreamError(response, request, category, "127.0.0.1:3000")
+					writeUpstreamError(response, request, category, "local", "127.0.0.1:3000")
 					status := http.StatusBadGateway
 					if category == UpstreamClientProtocolError {
 						status = http.StatusBadRequest
@@ -145,8 +145,15 @@ func TestUpstreamErrorPageAudiences(t *testing.T) {
 						if response.Header().Get(proxyErrorHeader) != category || response.Header().Get("Server-Timing") != `devtools-proxy;desc="`+category+`"` {
 							t.Errorf("local markers = %v", response.Header())
 						}
-						if commands > 1 {
-							t.Errorf("%d commands in response: %s", commands, body)
+						want := 1
+						if category == UpstreamClientProtocolError {
+							want = 0
+						}
+						if commands != want {
+							t.Errorf("%d commands in response, want %d: %s", commands, want, body)
+						}
+						if want == 1 && category != UpstreamConnectionRefused && !strings.Contains(body, "devtools proxy errors --listener local") {
+							t.Errorf("missing recorded failures command: %s", body)
 						}
 						return
 					}

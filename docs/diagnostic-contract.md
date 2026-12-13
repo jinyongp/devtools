@@ -114,6 +114,7 @@ redaction 한도는 limit_kind와 실패 지점의 observed/limit를 제공한�
 | 도구 | 등록 이름·선언 executable, 요구·추출 버전, 검색 origin 분류, probe 실패 종류 |
 | 값·vault | profile/env/key 식별자, 선택 bundle, 보호 상태·expiry 판정과 revision; 값 없음 |
 | process·ports·proxy·expose | resource ID·선택 route·phase·상태와 공개 설정의 식별자 |
+| proxy upstream 실패 | route key·host·listener·exposure ID·pool·backend port, 고정 category·upstream 단계·backend status, safe/unsafe, 횟수·시각·elapsed 구간; 요청 경로·query·header·원격 주소·원문 error 없음 |
 | task·workstream | task/workstream/run 식별자, revision, 상태와 관련 resource; 실행 context credential 없음 |
 | backup·cleanup | 사용자가 선택한 artifact 역할·request/preview ID·보존 상태 |
 | storage·installer | domain/resource·작업·safe reason·numeric OS code·복구용 basename. installer의 세부 단계는 facts.stage |

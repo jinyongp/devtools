@@ -414,6 +414,10 @@ var reviewedExamples = map[string][]helpExample{
 		{Purpose: "Default listener events", Command: "devtools proxy logs"},
 		{Purpose: "All listener events", Command: "devtools proxy logs --all"},
 	},
+	"proxy errors": {
+		{Purpose: "Default listener failures", Command: "devtools proxy errors"},
+		{Purpose: "Failures on every listener", Command: "devtools proxy errors --all"},
+	},
 	"proxy hosts preview": {
 		{Purpose: "Project route mapping", Command: "devtools proxy hosts preview api"},
 		{Purpose: "Global route mapping", Command: "devtools proxy hosts preview api --global"},

@@ -132,7 +132,7 @@ func (h *Handler) forward(response http.ResponseWriter, request *http.Request, r
 				// sharing session is revoked.
 				panic(http.ErrAbortHandler)
 			}
-			writeUpstreamError(writer, request, category, target.Host)
+			writeUpstreamError(writer, request, category, h.Listener, target.Host)
 		},
 		ModifyResponse: func(upstream *http.Response) error {
 			// Only the proxy may claim to have generated a response.

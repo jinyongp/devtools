@@ -92,6 +92,7 @@ port show
 port check
 instance show
 proxy status
+proxy errors
 proxy hosts status
 expose status
 proxy ca status
@@ -111,7 +112,8 @@ and their readiness; it is not an implicit process history. `values uses` is a
 paged collection of metadata references, while `values inspect` describes a single
 complete selected value plan. Runner address/show selects one runner; there is no
 runner-inventory command to page. Proxy status with `--all` is a complete listener
-health report. Cleanup preview retains the whole digest-bound plan and aggregated
+health report. `proxy errors` returns the daemon's bounded failure aggregates for the
+selected listeners; `items` is null when diagnostics are unavailable. Cleanup preview retains the whole digest-bound plan and aggregated
 retention buckets; `cleanup archives` is the navigable archive collection.
 
 ## Immutable receipts and exports

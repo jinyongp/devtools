@@ -154,8 +154,9 @@ func localRequest(request *http.Request) bool {
 }
 
 // writeUpstreamError explains a failed forwarded request. Only a local visitor
-// learns the category and the backend address.
-func writeUpstreamError(response http.ResponseWriter, request *http.Request, category, target string) {
+// learns the category and the backend address. listener is empty for the single
+// legacy daemon.
+func writeUpstreamError(response http.ResponseWriter, request *http.Request, category, listener, target string) {
 	page, ok := upstreamPages[category]
 	if !ok {
 		page = upstreamPages[UpstreamOther]
@@ -163,6 +164,14 @@ func writeUpstreamError(response http.ResponseWriter, request *http.Request, cat
 	if page.Status == 0 {
 		page.Status = http.StatusBadGateway
 		page.Target = target
+		if page.Commands == "" {
+			page.CommandTitle = "Check recorded failures"
+			page.CommandContext = "Run on the devtools host."
+			page.Commands = "devtools proxy errors"
+			if listener != "" {
+				page.Commands += " --listener " + listener
+			}
+		}
 	}
 	marker, timing := category, proxyTimingName+`;desc="`+category+`"`
 	if !localRequest(request) {

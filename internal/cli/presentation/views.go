@@ -76,6 +76,7 @@ var readViews = map[string]Definition{
 	"proxy hosts status":      {Family: "detail", Title: "Hosts recovery", Required: []Requirement{{"item", "object"}}},
 	"proxy env":               {Family: "detail", Title: "Proxy environment", Required: []Requirement{{"", "object"}}},
 	"proxy logs":              {Family: "list", Title: "Proxy events", Required: []Requirement{{"items", "array"}, {"items.*.time", "string"}, {"items.*.listener", "string"}, {"items.*.state", "string"}}, Columns: []ViewColumn{{"time", "Time", ""}, {"listener", "Listener", ""}, {"state", "State", ""}}},
+	"proxy errors":            {Family: "detail", Title: "Proxy errors", Required: []Requirement{{"available", "boolean"}}},
 	"expose list":             {Family: "list", Title: "Exposures", Required: []Requirement{{"items", "array"}, {"items.*.id", "string"}, {"items.*.state", "string"}, {"items.*.url", "string"}}, Columns: []ViewColumn{{"id", "ID", ""}, {"state", "State", ""}, {"url", "URL", ""}}},
 	"expose status":           {Family: "detail", Title: "Exposure", Required: []Requirement{{"item", "object"}}},
 	"dashboard status":        {Family: "detail", Title: "Dashboard", Required: []Requirement{{"item", "object"}}},

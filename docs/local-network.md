@@ -120,6 +120,9 @@ curl --noproxy '*' --cacert ./devtools-ca.pem --resolve main.shop.localhost:1844
 devtools proxy start --listener preview
 ```
 
+proxy가 502를 반환했다면 `devtools proxy errors --listener default`로 원인과 다음 행동을 확인한다.
+조회 결과의 범위와 "진단 불가"의 의미는 [HTTP proxy 전달 계약](proxy-design.md#기록한-실패-조회)을 따른다.
+
 각 변경 명령의 `UUID`는 서로 다른 새 값으로 바꾼다.
 CA 출력 파일이 이미 있으면 다른 `--output` 경로를 사용한다.
 configure는 선택 listener가 중지된 상태에서 실행한다. 프로젝트 route에서

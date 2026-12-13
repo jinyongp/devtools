@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -47,6 +48,38 @@ type Item struct {
 	RouteID    string             `json:"route_id,omitempty"`
 	HostPolicy network.HostPolicy `json:"host_policy,omitempty"`
 	DNSIssue   string             `json:"dns_issue,omitempty"`
+	// ActivationDrift names what the declaration changed since proxy up. It
+	// does not change how the route is served.
+	ActivationDrift []string `json:"activation_drift,omitempty"`
+}
+
+// activationDrift compares a record with the declaration it was made from.
+// Environment-backed records are judged by their source digest instead, because
+// their values belong to the CLI that prepared them.
+func activationDrift(activation *network.Activation, definition project.Proxy, item Item) []string {
+	if activation == nil || activation.Mode != "active" || activation.EnvironmentBacked {
+		return nil
+	}
+	var drift []string
+	// item.Listener is the declared listener for these records.
+	if activation.Listener != item.Listener {
+		drift = append(drift, "listener")
+	}
+	if item.Host != nil && activation.Host != *item.Host {
+		drift = append(drift, "host")
+	}
+	dns := definition.DNS
+	if dns == "" {
+		dns = "auto"
+	}
+	if activation.DNS != dns {
+		drift = append(drift, "dns")
+	}
+	// Any other declared field, such as the port or host policy.
+	if drift == nil && activation.ConfigDigest != project.Digest(definition) {
+		drift = []string{"config"}
+	}
+	return drift
 }
 
 func (i Item) Ref() network.RouteRef {
@@ -217,6 +250,7 @@ func filterRouteItems(items []Item, profile string) []Item {
 			item.Alias = copyRoutePointer(item.Alias)
 			item.Service = copyRoutePointer(item.Service)
 			item.TargetPort = copyRoutePointer(item.TargetPort)
+			item.ActivationDrift = slices.Clone(item.ActivationDrift)
 			filtered = append(filtered, item)
 		}
 	}
@@ -413,6 +447,7 @@ func (r Resolver) list(ctx context.Context, profile string, snapshot *routeSnaps
 			if item.Status == StatusReady {
 				dnsStatus(state, &item, config.Proxies[name].DNS, observeHosts)
 			}
+			item.ActivationDrift = activationDrift(state.Activation(item.Ref()), config.Proxies[name], item)
 			items = append(items, item)
 		}
 	}

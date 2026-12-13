@@ -26,6 +26,8 @@ type Network struct {
 	Boundaries        []string          `json:"boundaries"`
 	Remedies          []protocol.Remedy `json:"remedies"`
 	PendingOperations []string          `json:"pending_operations"`
+	// OrphanedRecords is present only when proxy prune would remove records.
+	OrphanedRecords *proxy.RecordCount `json:"orphaned_records,omitempty"`
 }
 
 func inspectNetwork(ctx context.Context, input Input) (Network, *protocol.Error) {
@@ -63,6 +65,25 @@ func inspectNetwork(ctx context.Context, input Input) (Network, *protocol.Error)
 	out.Exposures, e = m.ExposureList(ctx)
 	if e != nil {
 		return out, e
+	}
+	// Ownership that cannot be read is unconfirmed, so nothing is reported.
+	if records, e := m.StoredRecords(ctx, hm); e == nil {
+		unused := records.UnusedListeners()
+		for _, listener := range out.Listeners {
+			if name, _ := listener["name"].(string); unused[name] {
+				listener["unused"] = true
+			}
+		}
+		if count := records.Orphans(); count.Total() > 0 {
+			out.OrphanedRecords = &count
+			out.Remedies = append(out.Remedies, count.Action("removed routes", scope))
+		}
+		for _, location := range records.Missing {
+			out.Remedies = append(out.Remedies, location.MoveAction(scope))
+			if !records.Blocked {
+				out.Remedies = append(out.Remedies, location.PruneAction(scope))
+			}
+		}
 	}
 	out.CA, e = (ca.Store{Data: input.Data}).Status()
 	if e != nil {

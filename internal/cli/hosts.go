@@ -132,8 +132,12 @@ func (a *App) registerHosts() {
 		"item": object(map[string]any{"state": enumStrings("none"), "os_write": enumStrings("not_performed")}, "state", "os_write"),
 	}, "item")
 	a.commands = append(a.commands,
-		Command{Name: "proxy hosts status", Description: "Inspect the pending hosts operation in the selected data store.", Output: object(map[string]any{
+		Command{Name: "proxy hosts status", Description: "Inspect the pending hosts operation and the owner of each recorded mapping in the selected data store.", Output: object(map[string]any{
 			"item": hostsRecoveryStatusSchema(), "next_actions": arraySchema(remedySchema()),
+			"owners": arraySchema(object(map[string]any{
+				"owner": stringSchema(), "hosts": arraySchema(stringSchema()), "classification": stringSchema(),
+			}, "owner", "hosts", "classification")),
+			"orphaned_records": recordCountSchema(),
 		}, "item", "next_actions"), Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 			hm, e := a.hostsManager(ctx, streams)
 			if e != nil {
@@ -157,7 +161,17 @@ func (a *App) registerHosts() {
 				}
 				actions = append(actions, protocol.LocalAction(argv, nil, message, effect).Remedy(r.Invocation))
 			}
-			return map[string]any{"item": item, "next_actions": actions}, nil
+			out := map[string]any{"item": item}
+			// Recovery guidance stays available when ownership cannot be read.
+			if records, ok := a.storedRecords(ctx, streams); ok {
+				out["owners"] = records.Owners
+				if count := records.Orphans(); count.Total() > 0 {
+					out["orphaned_records"] = count
+					actions = append(actions, count.Action("removed routes", r.Invocation))
+				}
+			}
+			out["next_actions"] = actions
+			return out, nil
 		}},
 		Command{Name: "proxy hosts recover", Description: "Review and resolve a pending hosts change in a terminal, or use the token from hosts status.", Options: []Option{
 			recoverToken, requestIDOption(uuidPattern, supplied("apply")),

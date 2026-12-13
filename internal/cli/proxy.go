@@ -20,26 +20,27 @@ func proxyStatusSchema() map[string]any {
 		"url":        stringSchema(),
 		"started_at": map[string]any{"type": []string{"string", "null"}, "format": "date-time"},
 		"reason":     stringSchema(),
-		"id":         stringSchema(), "name": stringSchema(), "generation": stringSchema(), "https_port": map[string]any{"type": "integer"}, "daemon_running": map[string]any{"type": "boolean"},
+		"id":         stringSchema(), "name": stringSchema(), "generation": stringSchema(), "https_port": map[string]any{"type": "integer"}, "daemon_running": map[string]any{"type": "boolean"}, "unused": map[string]any{"type": "boolean"},
 	}, "running", "state", "port", "url", "started_at", "reason")
 }
 
 func proxyItemSchema() map[string]any {
 	return object(map[string]any{
-		"kind":        map[string]any{"enum": []string{"route", "instance"}},
-		"host":        map[string]any{"type": []string{"string", "null"}},
-		"proxy":       map[string]any{"type": []string{"string", "null"}},
-		"profile":     stringSchema(),
-		"instance_id": stringSchema(),
-		"alias":       map[string]any{"type": []string{"string", "null"}},
-		"directory":   stringSchema(),
-		"service":     map[string]any{"type": []string{"string", "null"}},
-		"target_port": map[string]any{"type": []string{"integer", "null"}, "minimum": 1, "maximum": 65535},
-		"status":      stringSchema(),
-		"dns_issue":   stringSchema(),
-		"listener":    stringSchema(),
-		"host_policy": hostPolicySchema(),
-		"scope":       stringSchema(), "route_id": stringSchema(),
+		"kind":             map[string]any{"enum": []string{"route", "instance"}},
+		"host":             map[string]any{"type": []string{"string", "null"}},
+		"proxy":            map[string]any{"type": []string{"string", "null"}},
+		"profile":          stringSchema(),
+		"instance_id":      stringSchema(),
+		"alias":            map[string]any{"type": []string{"string", "null"}},
+		"directory":        stringSchema(),
+		"service":          map[string]any{"type": []string{"string", "null"}},
+		"target_port":      map[string]any{"type": []string{"integer", "null"}, "minimum": 1, "maximum": 65535},
+		"status":           stringSchema(),
+		"dns_issue":        stringSchema(),
+		"activation_drift": arraySchema(enumStrings("listener", "host", "dns", "config")),
+		"listener":         stringSchema(),
+		"host_policy":      hostPolicySchema(),
+		"scope":            stringSchema(), "route_id": stringSchema(),
 	}, "kind", "host", "proxy", "profile", "instance_id", "alias", "directory", "service", "target_port", "status")
 }
 
@@ -115,9 +116,15 @@ func (a *App) registerProxy() {
 					if action == "status" {
 						if all {
 							items, e := manager.NetworkStatuses(ctx)
+							if e == nil {
+								a.markUnusedListeners(ctx, streams, items...)
+							}
 							return map[string]any{"items": items}, e
 						}
 						item, e := manager.NetworkStatus(ctx, name)
+						if e == nil {
+							a.markUnusedListeners(ctx, streams, item)
+						}
 						return map[string]any{"item": item}, e
 					}
 					port := 0

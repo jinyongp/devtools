@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -160,7 +161,11 @@ func TestHostsRemoveWithoutListenerAndUndeclaredGuidance(t *testing.T) {
 	if len(excluded) != 1 {
 		t.Fatal(excluded)
 	}
-	named := actionArgv(t, map[string]any{"next_actions": excluded[0].(map[string]any)["remedies"]})
+	remedies, _ := excluded[0].(map[string]any)["remedies"].([]any)
+	if len(remedies) != 2 || !strings.Contains(fmt.Sprint(remedies[0]), "instance move id:"+lost.InstanceID) {
+		t.Fatal("a moved checkout is not offered before removal", remedies)
+	}
+	named := actionArgv(t, map[string]any{"next_actions": remedies[1:]})
 	apply = actionArgv(t, outputData(t, app, named[1:]))
 	outputData(t, app, apply[1:])
 	if st, e = store.Read(); e != nil || st.Activation(lost) != nil {

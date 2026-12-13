@@ -103,20 +103,57 @@ func unconfirmed(status OwnershipStatus) bool {
 
 func (m Manager) PrunePreview(ctx context.Context, selection PruneSelection, hm hosts.Manager) (PrunePlan, *protocol.Error) {
 	selection = selection.normalized()
-	plan := PrunePlan{Selection: selection, HostsOwners: []PruneItem{}, Activations: []PruneItem{}, Excluded: []PruneItem{}, activations: map[string]network.Activation{}}
 	ownership, e := m.Ownership(ctx, hm.System)
 	if e != nil {
-		return plan, e
+		return PrunePlan{}, e
 	}
 	st := ownership.state
 	owners, e := hm.Owners()
 	if e != nil {
-		return plan, e
+		return PrunePlan{}, e
 	}
 	names, e := profilekey.ReadRegistry(m.Data)
 	if e != nil {
+		return PrunePlan{}, e
+	}
+	plan, e := selectRecords(selection, ownership, owners, names)
+	if e != nil {
 		return plan, e
 	}
+	selected := map[string]bool{}
+	for _, item := range plan.HostsOwners {
+		selected[item.Key] = true
+	}
+	plan.hostsPlan, e = hm.PreviewCleanup(func(owner string) bool { return selected[owner] })
+	if e != nil {
+		return plan, e
+	}
+	sources := map[string]string{}
+	for _, item := range append(append([]PruneItem{}, plan.HostsOwners...), plan.Activations...) {
+		if item.Directory == "" {
+			continue
+		}
+		if p, e := profilekey.ResolveProject(m.Data, item.Directory, ""); e == nil {
+			if source, e := p.NetworkSources(); e == nil {
+				sources[item.Directory] = source
+			}
+		}
+	}
+	plan.Digest = project.Digest(struct {
+		Plan    PrunePlan
+		State   *ports.State
+		Hosts   []hosts.CleanupStep
+		Sources map[string]string
+	}{plan, st, plan.hostsPlan, sources})
+	return plan, nil
+}
+
+// selectRecords decides which stored records a prune removes. Queries that
+// report orphaned records use the default selection, so they name exactly what
+// the suggested command would remove.
+func selectRecords(selection PruneSelection, ownership Ownership, owners []hosts.Owner, names profilekey.Registry) (PrunePlan, *protocol.Error) {
+	plan := PrunePlan{Selection: selection, HostsOwners: []PruneItem{}, Activations: []PruneItem{}, Excluded: []PruneItem{}, activations: map[string]network.Activation{}}
+	st := ownership.state
 	var activations []network.Activation
 	if st.Network != nil {
 		activations = st.Network.Activations
@@ -173,6 +210,7 @@ func (m Manager) PrunePreview(ctx context.Context, selection PruneSelection, hm 
 	foundOwners, foundRoutes := map[string]bool{}, map[string]bool{}
 	// onListener holds routes with a mapping on the filtered listener.
 	onListener := map[string]bool{}
+	owners = slices.Clone(owners)
 	sort.Slice(owners, func(i, j int) bool { return owners[i].Key < owners[j].Key })
 	for _, owner := range owners {
 		ref, id, parsed := parseHostsOwner(owner.Key)
@@ -237,32 +275,6 @@ func (m Manager) PrunePreview(ctx context.Context, selection PruneSelection, hm 
 			}
 		}
 	}
-
-	selected := map[string]bool{}
-	for _, item := range plan.HostsOwners {
-		selected[item.Key] = true
-	}
-	plan.hostsPlan, e = hm.PreviewCleanup(func(owner string) bool { return selected[owner] })
-	if e != nil {
-		return plan, e
-	}
-	sources := map[string]string{}
-	for _, item := range append(append([]PruneItem{}, plan.HostsOwners...), plan.Activations...) {
-		if item.Directory == "" {
-			continue
-		}
-		if p, e := profilekey.ResolveProject(m.Data, item.Directory, ""); e == nil {
-			if source, e := p.NetworkSources(); e == nil {
-				sources[item.Directory] = source
-			}
-		}
-	}
-	plan.Digest = project.Digest(struct {
-		Plan    PrunePlan
-		State   *ports.State
-		Hosts   []hosts.CleanupStep
-		Sources map[string]string
-	}{plan, st, plan.hostsPlan, sources})
 	return plan, nil
 }
 

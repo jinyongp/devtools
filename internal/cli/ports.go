@@ -83,12 +83,25 @@ func (a *App) registerPorts() {
 		case "prune":
 			ret := instanceFields()
 			ret["reason"] = stringSchema()
-			cmd.Output = object(map[string]any{"changed": map[string]any{"type": "boolean"}, "removed": map[string]any{"type": "array", "items": fieldsSchema(instanceFields())}, "retained": map[string]any{"type": "array", "items": fieldsSchema(ret)}}, "changed", "removed", "retained")
+			cmd.Output = object(remainingRecordFields(map[string]any{"changed": map[string]any{"type": "boolean"}, "removed": map[string]any{"type": "array", "items": fieldsSchema(instanceFields())}, "retained": map[string]any{"type": "array", "items": fieldsSchema(ret)}}), "changed", "removed", "retained")
 		default:
 			cmd.Output = itemOutput(fieldsSchema(f))
 		}
-		cmd.Run = func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
-			return a.portCommand(ctx, action, r)
+		cmd.Run = func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
+			result, e := a.portCommand(ctx, action, r)
+			if e != nil || action != "prune" {
+				return result, e
+			}
+			if out, ok := result.(map[string]any); ok {
+				removed := []string{}
+				rows, _ := out["removed"].([]map[string]any)
+				for _, row := range rows {
+					id, _ := row["instance_id"].(string)
+					removed = append(removed, id)
+				}
+				a.addRemainingRecords(ctx, streams, r, out, removed)
+			}
+			return result, nil
 		}
 		a.commands = append(a.commands, cmd)
 	}
@@ -128,12 +141,17 @@ func (a *App) registerPorts() {
 		case "name", "move":
 			cmd.Output = changedItemOutput(fieldsSchema(f))
 		case "remove":
-			cmd.Output = object(map[string]any{"changed": map[string]any{"type": "boolean"}}, "changed")
+			cmd.Output = object(remainingRecordFields(map[string]any{"changed": map[string]any{"type": "boolean"}}), "changed")
 		default:
 			cmd.Output = itemOutput(fieldsSchema(f))
 		}
-		cmd.Run = func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
-			return a.instanceCommand(ctx, action, r)
+		cmd.Run = func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
+			removed := []string{}
+			result, e := a.instanceCommand(ctx, action, r, &removed)
+			if out, ok := result.(map[string]any); ok && e == nil {
+				a.addRemainingRecords(ctx, streams, r, out, removed)
+			}
+			return result, e
 		}
 		a.commands = append(a.commands, cmd)
 	}
@@ -403,7 +421,8 @@ func (a *App) portCommand(ctx context.Context, action string, r Request) (any, *
 	return result, e
 }
 
-func (a *App) instanceCommand(ctx context.Context, action string, r Request) (any, *protocol.Error) {
+// instanceCommand reports the identity of a removed instance in removed.
+func (a *App) instanceCommand(ctx context.Context, action string, r Request, removed *[]string) (any, *protocol.Error) {
 	if action == "list" && r.Scope != nil {
 		return a.listPortScope(r, true)
 	}
@@ -533,7 +552,8 @@ func (a *App) instanceCommand(ctx context.Context, action string, r Request) (an
 				}
 			}
 			st.Instances = items
-			result = map[string]bool{"changed": true}
+			*removed = append(*removed, i.ID)
+			result = map[string]any{"changed": true}
 			return true, nil
 		}
 		return false, nil

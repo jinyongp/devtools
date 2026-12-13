@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -319,7 +320,7 @@ func (a *App) collectionResult(ctx context.Context, streams IO, c Command, r Req
 		if profile, ok := out["profile"].(string); ok {
 			r.Options["profile"] = profile
 		}
-		return a.collectionPage(c, r, out, query.Limit), nil
+		return a.collectionPage(ctx, streams, c, r, out, query.Limit), nil
 	}
 	dirs, err := a.currentPaths()
 	if err != nil {
@@ -356,7 +357,7 @@ func (a *App) collectionResult(ctx context.Context, streams IO, c Command, r Req
 				return nil, executionRecovery(store, selected, e)
 			}
 		}
-		return a.collectionPage(c, r, map[string]any(page), query.Limit), nil
+		return a.collectionPage(ctx, streams, c, r, map[string]any(page), query.Limit), nil
 	}
 	scope, e := a.resolveCollectionScope(ctx, c, r)
 	if e != nil {
@@ -411,7 +412,7 @@ func (a *App) collectionResult(ctx context.Context, streams IO, c Command, r Req
 	if e != nil {
 		return nil, e
 	}
-	return a.collectionPage(c, r, map[string]any(page), query.Limit), nil
+	return a.collectionPage(ctx, streams, c, r, map[string]any(page), query.Limit), nil
 }
 
 func cloneCollectionRequest(r Request) Request {
@@ -467,7 +468,7 @@ func collectionFingerprint(c Command, r Request, dataRoot string) (string, *prot
 	return hex.EncodeToString(h[:]), nil
 }
 
-func (a *App) collectionPage(c Command, r Request, out map[string]any, limit int) map[string]any {
+func (a *App) collectionPage(ctx context.Context, streams IO, c Command, r Request, out map[string]any, limit int) map[string]any {
 	rows, _ := out["items"].([]any)
 	cursor, _ := out["next_cursor"].(string)
 	if cursor == "" {
@@ -494,11 +495,23 @@ func (a *App) collectionPage(c Command, r Request, out map[string]any, limit int
 			if scope == "" && row["kind"] == "route" && dir != "" {
 				scope = "project"
 			}
+			// proxy up applies a changed declaration and prepares its mappings,
+			// so it replaces the narrower hosts guidance.
+			if drift, _ := row["activation_drift"].([]any); len(drift) > 0 && name != "" && dir != "" && issue != "hosts_recovery_required" {
+				changed := make([]string, len(drift))
+				for i, value := range drift {
+					changed[i], _ = value.(string)
+				}
+				message := fmt.Sprintf("The declaration of %s changed since proxy up (%s).", name, strings.Join(changed, ", "))
+				actions = append(actions, protocol.LocalAction([]string{"devtools", "proxy", "up", name, "--dir", dir}, nil, message, "system_write").Remedy(r.Invocation))
+				continue
+			}
 			if action, ok := routeHostsAction(issue, name, dir, scope, r.Invocation); ok {
 				actions = append(actions, action)
 				pending = pending || issue == "hosts_recovery_required"
 			}
 		}
+		actions = append(actions, a.missingLocationActions(ctx, streams, rows, r)...)
 		if len(actions) > 0 {
 			out["next_actions"] = actions
 		}

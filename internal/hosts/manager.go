@@ -158,6 +158,16 @@ func (m Manager) Prepared(owner string, mapping Mapping) bool {
 	return m.Observe().MappingIssue(owner, mapping) == ""
 }
 
+// Pending reports a saved hosts change that must be recovered before recorded
+// mappings can be removed.
+func (m Manager) Pending() (bool, *protocol.Error) {
+	st, e := m.read()
+	if e != nil {
+		return false, e
+	}
+	return st.Pending != nil, nil
+}
+
 // Owners lists the recorded owners, including those of a pending change.
 func (m Manager) Owners() ([]Owner, *protocol.Error) {
 	st, e := m.read()

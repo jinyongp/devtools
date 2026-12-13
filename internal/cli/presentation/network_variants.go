@@ -109,7 +109,7 @@ func hostsChangeTable(rows []any, includeOwner bool) cliui.Block {
 
 func hostsStatusView(data, item map[string]any) cliui.Document {
 	if item["state"] == "none" {
-		return cliui.NewDocument(outcomeHeading("No pending hosts operation."))
+		return cliui.NewDocument(append([]cliui.Block{outcomeHeading("No pending hosts operation.")}, inventoryActionNotes(data)...)...)
 	}
 	heading := "A hosts operation is pending."
 	if item["pending"] == nil {

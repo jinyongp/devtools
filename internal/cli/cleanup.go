@@ -7,9 +7,48 @@ import (
 
 	"github.com/jinyongp/devtools/internal/cleanup"
 	"github.com/jinyongp/devtools/internal/idref"
+	"github.com/jinyongp/devtools/internal/profilekey"
 	"github.com/jinyongp/devtools/internal/project"
 	"github.com/jinyongp/devtools/internal/protocol"
 )
+
+type cleanupPreview struct {
+	cleanup.Plan
+	NextActions []protocol.Remedy `json:"next_actions,omitempty"`
+}
+
+// cleanupRecordActions adds the network guidance to a preview. Cleanup never
+// writes hosts, so orphaned records stay with proxy prune, and a missing
+// location that still has records offers instance move first.
+func (a *App) cleanupRecordActions(ctx context.Context, streams IO, r Request, data string, items []cleanup.Item) []protocol.Remedy {
+	records, ok := a.storedRecords(ctx, streams)
+	if !ok {
+		return nil
+	}
+	actions := []protocol.Remedy{}
+	for _, item := range items {
+		if item.Kind != "missing_instance" {
+			continue
+		}
+		for _, location := range records.Missing {
+			if location.InstanceID == item.Source {
+				actions = append(actions, location.MoveAction(r.Invocation))
+			}
+		}
+	}
+	count := records.Orphans()
+	if profile := r.Options["profile"]; profile != "" {
+		names, e := profilekey.ReadRegistry(data)
+		if e != nil {
+			return actions
+		}
+		count = records.OrphansOfProfile(names.Resolve(profile).Storage)
+	}
+	if count.Total() > 0 {
+		actions = append(actions, count.Action("removed routes", r.Invocation))
+	}
+	return actions
+}
 
 func (a *App) registerCleanup() {
 	maintenanceItem := object(map[string]any{"id": stringSchema(), "kind": stringSchema(), "reason": stringSchema(), "eligible": boolSchema(), "changed": boolSchema()}, "id", "kind", "reason", "eligible", "changed")
@@ -48,9 +87,9 @@ func (a *App) registerCleanup() {
 		case "preview":
 			bucket := object(map[string]any{"kind": stringSchema(), "lifecycle": stringSchema(), "scope": map[string]any{"enum": []string{"profile", "root"}}, "verification": stringSchema(), "cleanup_eligible": boolSchema(), "reason": stringSchema(), "files": map[string]any{"type": "integer", "minimum": 0}, "logical_items": map[string]any{"type": "integer", "minimum": 0}, "bytes": map[string]any{"type": "integer", "minimum": 0}}, "kind", "lifecycle", "scope", "verification", "cleanup_eligible", "reason", "files", "logical_items", "bytes")
 			inventory := object(map[string]any{"verification": map[string]any{"enum": []string{"verified", "verification_pending"}}, "profile": stringSchema(), "buckets": arraySchema(bucket)}, "verification")
-			output = object(map[string]any{"id": stringSchema(), "expires": stringSchema(), "items": items, "retention": inventory}, "id", "expires", "items", "retention")
+			output = object(map[string]any{"id": stringSchema(), "expires": stringSchema(), "items": items, "retention": inventory, "next_actions": arraySchema(remedySchema())}, "id", "expires", "items", "retention")
 		case "apply":
-			output = object(map[string]any{"items": items, "changed": map[string]any{"type": "boolean"}, "replayed": map[string]any{"type": "boolean"}}, "items", "changed", "replayed")
+			output = object(remainingRecordFields(map[string]any{"items": items, "changed": map[string]any{"type": "boolean"}, "replayed": map[string]any{"type": "boolean"}}), "items", "changed", "replayed")
 		case "restore", "purge":
 			output = changedItemOutput(entry)
 		}
@@ -65,7 +104,7 @@ func (a *App) registerCleanup() {
 		if action == "restore" || action == "purge" {
 			c.Arguments = []Argument{{Name: "archive-id", Required: true, Pattern: idref.UUIDPattern}}
 		}
-		c.Run = func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
+		c.Run = func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 			dirs, err := a.currentPaths()
 			if err != nil {
 				return nil, argumentError("Cannot resolve directories.", "")
@@ -77,10 +116,24 @@ func (a *App) registerCleanup() {
 			engine := cleanup.Engine{Data: filepath.Dir(d), Cache: dirs.Cache, Config: dirs.Config}
 			switch action {
 			case "preview":
-				return engine.Preview(ctx, r.Options["profile"])
+				plan, e := engine.Preview(ctx, r.Options["profile"])
+				if e != nil {
+					return plan, e
+				}
+				return cleanupPreview{plan, a.cleanupRecordActions(ctx, streams, r, filepath.Dir(d), plan.Items)}, nil
 			case "apply":
 				result, err := engine.Apply(ctx, r.Args[0], r.ListOptions["item"], r.Options["request-id"])
-				return map[string]any{"items": append([]cleanup.Archive{}, result.Archives...), "changed": len(result.Archives) > 0, "replayed": result.Replayed}, err
+				out := map[string]any{"items": append([]cleanup.Archive{}, result.Archives...), "changed": len(result.Archives) > 0, "replayed": result.Replayed}
+				if err == nil {
+					removed := []string{}
+					for _, archive := range result.Archives {
+						if archive.Kind == "missing_instance" {
+							removed = append(removed, archive.Source)
+						}
+					}
+					a.addRemainingRecords(ctx, streams, r, out, removed)
+				}
+				return out, err
 			case "archives":
 				items, e := engine.Archives()
 				return map[string]any{"items": items}, e

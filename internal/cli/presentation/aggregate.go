@@ -1,6 +1,7 @@
 package presentation
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/jinyongp/devtools/internal/cliui"
@@ -78,11 +79,30 @@ func aggregateDiagnosisView(data map[string]any) cliui.Document {
 	blocks := []cliui.Block{stateHeading("Diagnostics", state, role)}
 	output := diagnosticOutput{blocks: blocks}
 	output.addReportNotes(data)
+	output.addActions(recordActions(data["network"]))
 	if len(rows) > 0 {
 		table, _ := cliui.Table([]cliui.Column{{Label: cliui.Literal("Subsystem")}, {Label: cliui.Literal("State")}}, rows)
 		output.blocks = append(output.blocks, table)
 	}
 	return cliui.NewDocument(output.finish()...)
+}
+
+// recordActions picks the network guidance about stored proxy records, which
+// does not change readiness and so has no issue of its own.
+func recordActions(section any) []any {
+	network, _ := section.(map[string]any)
+	remedies, _ := network["remedies"].([]any)
+	var out []any
+	for _, value := range remedies {
+		action, _ := value.(map[string]any)
+		argv, _ := stringArray(action["argv"])
+		// instance move omits argv until its directory is supplied.
+		inputs, _ := stringArray(action["required_inputs"])
+		if slices.Contains(argv, "prune") || slices.Contains(inputs, "new project directory") {
+			out = append(out, value)
+		}
+	}
+	return out
 }
 
 func comparisonSide(value any, kind string) string {

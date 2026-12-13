@@ -110,6 +110,15 @@ func variantView(d Definition, data map[string]any) (cliui.Document, bool) {
 		if len(rows) > 1 {
 			blocks = append(blocks, cliui.Paragraph(cliui.Styled(fmt.Sprintf("%d listeners", len(rows)), cliui.Muted)))
 		}
+		var unused []string
+		for _, value := range rows {
+			if row, _ := value.(map[string]any); row["unused"] == true {
+				unused = append(unused, text(row["name"]))
+			}
+		}
+		if len(unused) > 0 {
+			blocks = append(blocks, cliui.Paragraph(cliui.Words("Not used by any route or exposure: "+strings.Join(unused, ", ")+".")))
+		}
 		if data["replayed"] == true {
 			blocks = append(blocks, cliui.Paragraph(cliui.Literal("Saved result replayed.")))
 		}

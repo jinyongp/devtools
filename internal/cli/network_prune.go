@@ -98,6 +98,11 @@ func pruneGuidance(result any, invocation protocol.InvocationContext) (any, *pro
 			}
 		case proxy.OwnershipLocationMissing, proxy.OwnershipConfigUnavailable, proxy.OwnershipConfigInvalid, proxy.OwnershipUnrecognized:
 			if !named {
+				// A moved checkout keeps its records; offer that before removal.
+				if record.Status == string(proxy.OwnershipLocationMissing) && record.RouteRef != nil {
+					location := proxy.MissingLocation{InstanceID: record.RouteRef.InstanceID, ProfileName: record.ProfileName, Directory: record.Directory}
+					remedies = append(remedies, location.MoveAction(invocation))
+				}
 				option := "--route-ref"
 				if record.Kind == proxy.PruneOwner {
 					option = "--owner"

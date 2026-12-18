@@ -367,7 +367,7 @@ func (c *SessionClient) requestWithTicket(ctx context.Context, operation string,
 	if c.Endpoint.Protocol != SessionProtocol && operation != "retire" {
 		return nil, ErrSessionProtocol
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, sessionRequestTimeout)
 	defer cancel()
 	connection, err := dialSession(ctx, c.Endpoint.Endpoint)
 	if err != nil {
@@ -417,12 +417,56 @@ func (c *SessionClient) Status(ctx context.Context) (SessionStatus, error) {
 	}
 	return r.Status, nil
 }
+
+// sessionRequestTimeout bounds one client request, which includes the wait for
+// an OS prompt. It is not extended: the daemon and its native helper end their
+// own work at the same bound, so a longer client wait would only outlive them.
+// sessionTimeoutGrace is how long a client that gave up keeps asking whether the
+// daemon finished unlocking just after the deadline.
+var (
+	sessionRequestTimeout = 30 * time.Second
+	sessionTimeoutGrace   = 2 * time.Second
+)
+
 func (c *SessionClient) Unlock(ctx context.Context, passphrase *Material, interactive bool) error {
-	defer progress.Begin(ctx, "Unlocking the vault")()
+	message := "Unlocking the vault"
+	if interactive {
+		message = "Waiting for the OS authentication prompt; complete it in your desktop session"
+	}
+	defer progress.Begin(ctx, message)()
 	b := passphrase.CopyBytes()
 	defer clear(b)
+	started := time.Now()
 	_, err := c.request(ctx, "unlock", b, interactive)
+	// Only the client's own deadline closing the connection is a wait that ran
+	// out. An answer the daemon sent, even key_backend_unavailable near the
+	// bound, is a key-store failure and keeps its meaning.
+	_, answered := KeyStoreFailure(err)
+	if err != nil && interactive && !answered && ctx.Err() == nil && errors.Is(err, ErrUnavailable) && time.Since(started) >= sessionRequestTimeout*9/10 {
+		// The user may have approved at the last moment: the daemon finishes the
+		// unlock on its own, so report success when it did.
+		if c.unlockedWithin(ctx, sessionTimeoutGrace) {
+			return nil
+		}
+		return MarkInteractionTimeout(err)
+	}
 	return err
+}
+
+func (c *SessionClient) unlockedWithin(ctx context.Context, grace time.Duration) bool {
+	// The grace bounds the whole check, including a daemon that stops answering.
+	ctx, cancel := context.WithTimeout(ctx, grace)
+	defer cancel()
+	deadline := time.Now().Add(grace)
+	for {
+		if status, err := c.Status(ctx); err == nil && status.State == Unlocked {
+			return true
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return false
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 func (c *SessionClient) InspectCached(ctx context.Context) (*Material, error) {
 	r, err := c.request(ctx, "inspect", nil, false)

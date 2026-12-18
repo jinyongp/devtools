@@ -192,6 +192,40 @@ func TestVaultFailureGuidanceWithoutRecoverIsPinned(t *testing.T) {
 	}
 }
 
+// A wait for the OS prompt that ran out keeps the public code and tells the user
+// to run the same explicit command again; an unmarked unavailable key store does
+// not claim a prompt was involved.
+func TestInteractionTimeoutGuidance(t *testing.T) {
+	timed := VaultError(context.Background(), vault.MarkKeyStoreFailure(vault.MarkInteractionTimeout(vault.ErrUnavailable), true))
+	body, err := json.Marshal(protocol.Public(timed, "vault unlock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+		Details struct {
+			Reason   string `json:"reason"`
+			Retry    string `json:"retry"`
+			Remedies []struct {
+				Argv []string `json:"argv"`
+			} `json:"remedies"`
+		} `json:"details"`
+	}
+	if err = json.Unmarshal(body, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Code != "key_backend_unavailable" || decoded.Details.Reason != "interaction_timeout" || decoded.Details.Retry != "after_dependency_change" ||
+		len(decoded.Details.Remedies) != 1 || strings.Join(decoded.Details.Remedies[0].Argv, " ") != "devtools vault unlock --interactive" ||
+		!strings.Contains(decoded.Message, "not completed in time") {
+		t.Fatalf("%s", body)
+	}
+	plain := VaultError(context.Background(), vault.ErrUnavailable)
+	if plain.Details["reason"] != nil || strings.Contains(plain.Message, "prompt") {
+		t.Fatalf("an unavailable key store claimed a prompt timeout: %v %s", plain.Details, plain.Message)
+	}
+}
+
 // A key-store denial is explained by where it came from: whether the request
 // allowed OS prompts and which protection the vault uses. Each row is derived
 // from the expected-guidance table in the workstream spec, not from the output.

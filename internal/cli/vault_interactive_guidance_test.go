@@ -54,6 +54,21 @@ func TestVaultInitializationDenialOffersInteractiveRetry(t *testing.T) {
 	}
 }
 
+// A prompt wait that ran out is answered with the same explicit setup, even
+// though the request already allowed the prompt.
+func TestVaultInitializationPromptTimeoutOffersTheSameSetupAgain(t *testing.T) {
+	directory := filepath.Join(privateTempDir(t), "vault")
+	cause := vault.MarkKeyStoreFailure(vault.MarkInteractionTimeout(vault.ErrUnavailable), true)
+	e := vaultInitializationError(context.Background(), directory, "secret-service", cause)
+	remedies, _ := e.Details["remedies"].([]protocol.Remedy)
+	if e.Code != "key_backend_unavailable" || e.Details["reason"] != "interaction_timeout" || len(remedies) != 1 || strings.Join(remedies[0].Argv, " ") != "devtools vault init --interactive" {
+		t.Fatalf("code %s details %v", e.Code, e.Details)
+	}
+	if strings.Contains(e.Message, "passphrase") {
+		t.Fatalf("a timed-out prompt was answered with a protection change: %s", e.Message)
+	}
+}
+
 // Resuming a protection change needs the permission the first attempt lacked.
 func TestRewrapResumeKeepsOSPromptPermission(t *testing.T) {
 	scope := protocol.InvocationContext{}

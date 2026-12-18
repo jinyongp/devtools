@@ -318,6 +318,12 @@ func VaultError(ctx context.Context, err error) *protocol.Error {
 	if guidance.message != "" {
 		message = guidance.message
 	}
+	if code == vault.ErrUnavailable.Error() && vault.InteractionTimedOut(err) {
+		// The key store is there; the wait for its prompt ended. The same
+		// explicit command, run again with the user present, is the answer.
+		message = interactionTimeoutMessage
+		details = map[string]any{"reason": reasonInteractionTimeout, "retry": "after_dependency_change", "remedies": []protocol.Remedy{interactionTimeoutRemedy()}}
+	}
 	failure := protocol.NewError(code, message, 3, details)
 	if code == "storage_error" {
 		return protocol.WithStorageDetails(failure, "values", "prepare_values", "profile_store", err)

@@ -21,7 +21,14 @@ const (
 	reasonPromptNotDone    = "os_prompt_not_completed"
 	reasonAccessDenied     = "os_access_denied"
 	reasonUnknown          = "unknown"
+
+	reasonInteractionTimeout  = "interaction_timeout"
+	interactionTimeoutMessage = "The OS authentication prompt was not completed in time. Run vault unlock --interactive again while you can complete the prompt in your desktop session."
 )
+
+func interactionTimeoutRemedy() protocol.Remedy {
+	return protocol.Remedy{Relation: protocol.SameStoreAction, Effect: "value_write", Argv: []string{"devtools", "vault", "unlock", "--interactive"}, RequiredInputs: []string{}, Message: "Run the unlock again and complete the OS authentication prompt in your desktop session."}
+}
 
 // denialReason classifies a key-store denial from what the client knows: only
 // failures that came back from a key-store request count, so a sentinel reused

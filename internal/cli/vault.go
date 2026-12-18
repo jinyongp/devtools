@@ -140,6 +140,13 @@ func (a *App) initializeVault(ctx context.Context, streams IO, r Request) (any, 
 	master, err := keys.Initialize(ctx, id, backend, protector)
 	if err != nil {
 		if backend != "passphrase" {
+			// DPAPI shows no prompt, so its deadline is never a prompt wait.
+			if interactive && vault.NativeBackend() != "dpapi" && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+				// The protector bounds its own wait for the OS prompt.
+				// Keep only the public identity: a deadline in the chain would be
+				// reported as a canceled command instead.
+				err = vault.MarkInteractionTimeout(vault.ErrUnavailable)
+			}
 			err = vault.MarkKeyStoreFailure(err, interactive)
 		}
 		return nil, vaultInitializationError(ctx, directory, backend, err)
@@ -197,6 +204,12 @@ func vaultInitializationError(ctx context.Context, directory, backend string, er
 	}
 	status, statusErr := vault.InspectSession(ctx, directory)
 	if statusErr != nil || status.State != vault.Uninitialized {
+		return e
+	}
+	if vault.InteractionTimedOut(err) {
+		// Setup created nothing, so the same setup can be run again.
+		e.Message = "The OS authentication prompt was not completed in time. Run vault init --interactive again while you can complete the prompt in your desktop session."
+		e.Details["remedies"] = []protocol.Remedy{initializeInteractiveRemedy()}
 		return e
 	}
 	if needsPrompt {

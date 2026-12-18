@@ -57,7 +57,10 @@ macOS Keychain은 OS의 기존 앱 접근 조건을 유지한다. 업데이트�
 `os_access_denied`는 `--interactive`로 바뀌지 않는 거부다. Linux는 창이 필요한 상태를
 `key_interaction_required`로 보고하므로 이 코드는 peer·D-Bus 접근 거부이고, Windows DPAPI에는
 허용할 창이 없다. 생성한 사용자·데스크톱 세션(sudo나 다른 계정이 아님)에서 `vault status`로
-확인한다. 근거를 알 수 없으면 `unknown`이다. 해결 전에는 원본·키·접근 가능한 기존 빌드를 보존한다. 설치/업데이트 완료와 Keychain의
+확인한다. 근거를 알 수 없으면 `unknown`이다. `--interactive`가 연 OS 확인 창을 30초
+안에 처리하지 못하면 코드는 `key_backend_unavailable` 그대로 `details.reason`이
+`interaction_timeout`이고, 같은 명령을 다시 실행한다. 대기 중에는 "OS 확인 창을 처리하라"는
+진행 문구를 보이며, 한도 직후에 도착한 승인은 받아들이지 않으므로 잠금 상태가 유지된다. 해결 전에는 원본·키·접근 가능한 기존 빌드를 보존한다. 설치/업데이트 완료와 Keychain의
 새 앱 승인 완료는 별도이며, 일반 명령마다 OS 확인을 자동 반복하지 않는다.
 
 keyring이 없는 서버·컨테이너에서는 처음부터 암호 backend를 명시한다. 터미널에서는

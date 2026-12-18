@@ -93,6 +93,13 @@ Follow [local secret setup and migration](secret-protection.md#기존-저장소�
 before using them. Keep the existing key material and recovery backup. On macOS,
 a changed application signature can require explicit Keychain approval with
 `devtools vault unlock --interactive`; installation success does not grant that approval.
+When `devtools update` changes the executable of a Keychain-protected vault, its result
+lists that command under `next_actions` (or among the remedies when storage preparation
+still needs attention). The update does not prompt or end the key session itself, and the
+step is announced by the version that performs the update, so the first update from an
+older release does not carry it. A direct `brew upgrade`, a re-run of the installer and
+that first update have no result to carry it; the first command that needs the key then
+reports the same step.
 
 Update the Agent Skill separately if you installed it:
 

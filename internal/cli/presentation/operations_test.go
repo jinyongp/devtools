@@ -40,6 +40,17 @@ func TestUpdateReportsOutcomeAndShortcutWarningsWithoutDetails(t *testing.T) {
 	}
 }
 
+// The step that can follow an update is shown, once, as the next action.
+func TestUpdateShowsTheKeychainReapprovalAsNextAction(t *testing.T) {
+	remedy := map[string]any{"argv": []string{"devtools", "vault", "unlock", "--interactive"}, "state": "ready", "message": "The Keychain may ask you to approve this updated version.", "required_inputs": []string{}, "effect": "value_write"}
+	data := map[string]any{"action": "update", "version": "0.56.0", "changed": true, "binary_changed": true, "alias": map[string]any{"name": "dvt", "status": "unchanged"}, "next_actions": []any{remedy}}
+	out, err := cliui.Render(publicDocument(t, "update", data), cliui.Options{CommandShells: []cliui.Shell{cliui.POSIX}})
+	shown := string(out)
+	if err != nil || strings.Count(shown, "devtools vault unlock --interactive") != 1 || !strings.Contains(shown, "Next:") {
+		t.Fatal(shown, err)
+	}
+}
+
 func TestOperationStatesDoNotClaimNewEffects(t *testing.T) {
 	for _, tc := range []struct {
 		command string

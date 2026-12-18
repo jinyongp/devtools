@@ -118,7 +118,11 @@ func updateView(definition Definition, data map[string]any) (cliui.Document, boo
 		blocks = append(blocks, cliui.Fields(cliui.Field{Label: cliui.Literal("Shortcut '" + name + "'"), Value: cliui.Literal(status)}))
 	}
 	blocks = append(blocks, remaining(alias, map[string]bool{"name": true, "status": true}, "alias", definition)...)
-	blocks = append(blocks, remaining(data, map[string]bool{"version": true, "action": true, "changed": true, "alias": true, "binary_changed": true, "storage": true}, "", definition)...)
+	blocks = append(blocks, remaining(data, map[string]bool{"version": true, "action": true, "changed": true, "alias": true, "binary_changed": true, "storage": true, "next_actions": true}, "", definition)...)
+	// A step that can follow the update, such as a macOS Keychain re-approval.
+	if actions, valid := actionBlocks(data["next_actions"]); valid && len(actions) > 0 {
+		blocks = append(blocks, cliui.Section(cliui.Literal("Next"), actions...))
+	}
 	return cliui.NewDocument(blocks...), true
 }
 

@@ -5,9 +5,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/jinyongp/devtools/internal/progress"
 	"github.com/jinyongp/devtools/internal/protocol"
+	"github.com/jinyongp/devtools/internal/vault"
 )
 
 // Set by package-manager builds to preserve ownership of installed files.
@@ -37,6 +39,7 @@ func (a *App) registerUpdate(version string) {
 			"changed":        map[string]any{"type": "boolean"},
 			"binary_changed": map[string]any{"type": "boolean"},
 			"storage":        storageUpdateSchema(),
+			"next_actions":   arraySchema(remedySchema()),
 			"action":         stringSchema(),
 			"version":        stringSchema(),
 			"alias": object(map[string]any{
@@ -70,9 +73,57 @@ func (a *App) registerUpdate(version string) {
 			if err != nil || !installedExecutableName(filepath.Base(executable)) {
 				return nil, protocol.NewError("update_failed", "Update requires an installed devtools executable.", 1, nil)
 			}
-			return updateExecutable(ctx, executable, r.Options, streams)
+			result, failure := updateExecutable(ctx, executable, r.Options, streams)
+			directory, e := a.vaultDirectory()
+			if e != nil {
+				return result, failure
+			}
+			return announceKeychainReapproval(result, failure, runtime.GOOS, directory)
 		},
 	})
+}
+
+// announceKeychainReapproval adds the re-approval step after an update that
+// changed the executable. An update whose storage still needs attention reports
+// an error that carries the executable change, so the step goes into its
+// remedies instead of being lost.
+func announceKeychainReapproval(result any, failure *protocol.Error, goos, vaultDirectory string) (any, *protocol.Error) {
+	if failure != nil {
+		report, _ := failure.Details["report"].(map[string]any)
+		if changed, _ := report["binary_changed"].(bool); changed {
+			if actions := keychainReapprovalActions(goos, vaultDirectory); len(actions) > 0 {
+				remedies, _ := failure.Details["remedies"].([]protocol.Remedy)
+				failure.Details["remedies"] = append(remedies, actions...)
+			}
+		}
+		return result, failure
+	}
+	if report, ok := result.(map[string]any); ok {
+		if changed, _ := report["binary_changed"].(bool); changed {
+			if actions := keychainReapprovalActions(goos, vaultDirectory); len(actions) > 0 {
+				report["next_actions"] = actions
+			}
+		}
+	}
+	return result, nil
+}
+
+// keychainReapprovalActions announces the one step that can follow a binary
+// update on macOS: the Keychain applies its own per-application access rules, so
+// a changed executable may need the user's approval to read the vault key. The
+// update does not retire the key session or trigger the prompt itself; ordinary
+// commands keep refusing to prompt until the user runs this once. Other
+// platforms, passphrase vaults and a missing vault have nothing to announce.
+func keychainReapprovalActions(goos, vaultDirectory string) []protocol.Remedy {
+	if goos != "darwin" {
+		return nil
+	}
+	slot, err := (vault.KeyFileStore{Directory: vaultDirectory}).Read()
+	if err != nil || slot.Backend != "keychain" {
+		return nil
+	}
+	return []protocol.Remedy{protocol.LocalAction([]string{"devtools", "vault", "unlock", "--interactive"}, nil,
+		"The Keychain may ask you to approve this updated version before it reads the vault key. Run this in your desktop session and complete the prompt; ordinary commands never prompt on their own.", "value_write").Remedy(protocol.InvocationContext{})}
 }
 
 func updateExecutable(ctx context.Context, executable string, options map[string]string, streams ...IO) (any, *protocol.Error) {

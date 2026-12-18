@@ -22,7 +22,8 @@ func (a *App) registerVaultRewrap() {
 		{Name: "from-backend", Required: true, Pattern: "^(native|passphrase)$", Description: "Original protection; retain this selection when resuming after slot publication."},
 		{Name: "backend", Required: true, Pattern: "^(native|passphrase)$", Description: "Explicit target protection for the same root key; never changes provider credentials."},
 		requestIDOption(uuidPattern),
-		{Name: "interactive", Boolean: true, Description: "Allow native OS authentication UI for this explicit protection change."},
+		{Name: "interactive", Boolean: true, Description: "Allow native OS authentication UI for this explicit protection change, even without a terminal. On a terminal with text output it is the default for a human."},
+		{Name: "no-interactive", Boolean: true, Description: noInteractiveDescription},
 	}
 	for _, prefix := range []string{"current", "new"} {
 		options = append(options, filePathOption(prefix+"-passphrase-file", false), Option{Name: prefix + "-passphrase-stdin", Boolean: true,
@@ -181,11 +182,15 @@ func (a *App) rewrapVault(ctx context.Context, streams IO, r Request) (result an
 		}
 		defer newPass.Destroy()
 	}
+	prompt, selection := allowOSPrompt(streams, r)
+	if selection != nil {
+		return nil, selection
+	}
 	protector := func(backend string, pass *vault.Material) (vault.Protector, error) {
 		if backend == "passphrase" {
 			return vault.PassphraseProtector{VaultID: slot.VaultID, Passphrase: pass}, nil
 		}
-		return vault.NativeProtection(slot.VaultID, r.Options["interactive"] == "true")
+		return vault.NativeProtection(slot.VaultID, prompt)
 	}
 	old, err := protector(from, oldPass)
 	if err != nil {

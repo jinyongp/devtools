@@ -34,16 +34,17 @@ func interactionTimeoutRemedy() protocol.Remedy {
 // failures that came back from a key-store request count, so a sentinel reused
 // by a serialization guard is never presented as an OS approval.
 //
-// Only a macOS Keychain refusal is resolved by allowing the OS prompt. Linux
-// reports a missing prompt permission as key_interaction_required and uses
-// key_access_denied for a peer or D-Bus access refusal, and Windows DPAPI never
-// shows a prompt, so --interactive cannot change either outcome.
+// Allowing the prompt resolves a macOS Keychain refusal. Linux reports a missing
+// prompt permission as key_interaction_required, so a request that did not allow
+// the prompt was refused by a peer or D-Bus check that a prompt cannot change;
+// when it did allow the prompt, a dismissed prompt is also reported as a denial.
+// Windows DPAPI never shows a prompt.
 func denialReason(err error) string {
 	interactive, fromKeyStore := vault.KeyStoreFailure(err)
 	switch {
 	case !fromKeyStore:
 		return reasonUnknown
-	case vault.NativeBackend() != "keychain":
+	case vault.NativeBackend() == "dpapi" || vault.NativeBackend() == "secret-service" && !interactive:
 		return reasonAccessDenied
 	case interactive:
 		return reasonPromptNotDone

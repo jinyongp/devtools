@@ -5,7 +5,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/jinyongp/devtools/internal/cli/presentation"
 	"github.com/jinyongp/devtools/internal/maintenance"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/values"
@@ -80,20 +82,47 @@ func (a *App) registerVault() {
 		}
 		return map[string]any{"item": status}, nil
 	}})
-	initOptions := append(vaultPassphraseOptions(), Option{Name: "backend", Default: "native", Pattern: "^(native|passphrase)$", Description: "Use existing OS protection or explicitly choose a passphrase session."}, Option{Name: "interactive", Boolean: true, Description: "Allow native OS authentication UI for this explicit setup operation."})
+	initOptions := append(vaultPassphraseOptions(), Option{Name: "backend", Default: "native", Pattern: "^(native|passphrase)$", Description: "Use existing OS protection or explicitly choose a passphrase session."}, Option{Name: "interactive", Boolean: true, Description: "Allow native OS authentication UI for this explicit setup operation, even without a terminal. On a terminal with text output it is the default for a human."}, Option{Name: "no-interactive", Boolean: true, Description: noInteractiveDescription})
 	a.commands = append(a.commands, Command{Name: "vault init", Description: "Initialize local key protection and safely migrate all legacy value profiles; original user files remain intact.", Options: initOptions, Output: changedItemOutput(vaultStatusSchema()), Run: a.initializeVault})
 	a.commands = append(a.commands, Command{Name: "vault recover", Description: "Finish an encrypted storage transition or a setup interrupted before migration; requires an unlocked session.", Options: []Option{}, Output: changedItemOutput(vaultStatusSchema()), Run: a.recoverVault})
 	a.registerVaultRewrap()
 	for _, action := range []string{"unlock", "lock"} {
 		options := []Option{}
 		if action == "unlock" {
-			options = append(vaultPassphraseOptions(), Option{Name: "interactive", Boolean: true, Description: "Allow native OS authentication UI for this explicit unlock operation."})
+			options = append(vaultPassphraseOptions(), Option{Name: "interactive", Boolean: true, Description: "Allow native OS authentication UI for this explicit unlock operation, even without a terminal. On a terminal with text output it is the default for a human."}, Option{Name: "no-interactive", Boolean: true, Description: noInteractiveDescription})
 		}
 		a.commands = append(a.commands, Command{Name: "vault " + action, Description: action + " the reusable vault key session. Lock cannot revoke environments already delivered to applications.", Options: options, Output: changedItemOutput(vaultStatusSchema()), Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 			return a.changeVaultLock(ctx, streams, r, action)
 		}})
 	}
 }
+
+const noInteractiveDescription = "Never allow native OS authentication UI, even on a terminal."
+
+// allowOSPrompt decides whether an explicit native vault operation may show the
+// OS authentication prompt. --interactive always allows it, including without a
+// terminal, and --no-interactive never does. Otherwise a person at a real
+// terminal gets the prompt, while agents, CI, pipes and JSON output keep the
+// default of never prompting. Ordinary commands do not call this.
+func allowOSPrompt(streams IO, r Request) (bool, *protocol.Error) {
+	forced, disabled := r.Options["interactive"] == "true", r.Options["no-interactive"] == "true"
+	if forced && disabled {
+		return false, argumentError("Choose either --interactive or --no-interactive.", "interactive")
+	}
+	// DPAPI shows no prompt, so nothing is waited for and no prompt is announced.
+	if vault.NativeBackend() == "dpapi" {
+		return false, nil
+	}
+	if forced || disabled {
+		return forced, nil
+	}
+	ci := strings.ToLower(os.Getenv("CI"))
+	return !r.Agent && ci != "1" && ci != "true" && r.OutputFormat == presentation.FormatText && terminalStreams(streams), nil
+}
+
+// terminalStreams is replaceable so the decision can be tested without a pty.
+var terminalStreams = hasTerminalStreams
+
 func (a *App) initializeVault(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 	directory, e := a.vaultDirectory()
 	if e != nil {
@@ -110,10 +139,14 @@ func (a *App) initializeVault(ctx context.Context, streams IO, r Request) (any, 
 		return nil, values.VaultError(ctx, err)
 	}
 	backend := r.Options["backend"]
-	interactive := r.Options["interactive"] == "true"
+	interactive, selection := allowOSPrompt(streams, r)
+	if selection != nil {
+		return nil, selection
+	}
 	var protector vault.Protector
 	var pass *vault.Material
 	if backend == "passphrase" {
+		interactive = false // no OS prompt exists for a passphrase session
 		pass, e = a.vaultPassphrase(ctx, streams, r.Options, "init", true)
 		if e != nil {
 			return nil, e
@@ -260,7 +293,12 @@ func (a *App) changeVaultLock(ctx context.Context, streams IO, r Request, action
 		return nil, values.VaultError(ctx, err)
 	}
 	if action == "unlock" {
-		err = client.Unlock(ctx, pass, r.Options["interactive"] == "true")
+		prompt, selection := allowOSPrompt(streams, r)
+		if selection != nil {
+			return nil, selection
+		}
+		// A passphrase vault has no OS prompt to allow.
+		err = client.Unlock(ctx, pass, prompt && slot.Backend != "passphrase")
 	} else {
 		err = client.Lock(ctx)
 	}

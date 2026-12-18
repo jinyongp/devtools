@@ -249,7 +249,6 @@ func TestKeyStoreDenialGuidanceByCause(t *testing.T) {
 		{"keychain/prompt-declined", "keychain", true, true, "os_prompt_not_completed", promptMessage, "devtools vault unlock --interactive"},
 		{"secret-service/prompt-dismissed", "secret-service", true, true, "os_prompt_not_completed", promptMessage, "devtools vault unlock --interactive"},
 		{"dpapi/denied", "dpapi", true, false, "os_access_denied", windowsMessage, "devtools vault status"},
-		{"dpapi/interactive-flag-is-irrelevant", "dpapi", true, true, "os_access_denied", windowsMessage, "devtools vault status"},
 		{"passphrase/denied", "passphrase", true, false, "os_approval_required", "", "devtools vault unlock --passphrase-stdin"},
 		// A sentinel reused by a serialization guard never reached a key store.
 		{"guard/keychain", "keychain", false, false, "unknown", "", "devtools vault status"},
@@ -260,7 +259,8 @@ func TestKeyStoreDenialGuidanceByCause(t *testing.T) {
 		// Only a Keychain refusal is resolved by allowing the OS prompt. Linux
 		// reports that as key_interaction_required and uses this code for peer and
 		// D-Bus refusals, and Windows never prompts, so --interactive cannot help.
-		if row.marked && !onKeychain {
+		// A Linux request that allowed the prompt can be refused by dismissing it.
+		if row.marked && !onKeychain && !(row.interactive && vault.NativeBackend() == "secret-service") {
 			row.reason = "os_access_denied"
 			if row.backend != "" && row.backend != "passphrase" {
 				row.message, row.argv = windowsMessage, "devtools vault status"

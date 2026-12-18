@@ -55,7 +55,7 @@ func reviewedExampleWorkflow(c Command) []string {
 		}
 	}
 	if c.Name == "vault rewrap" {
-		steps = append(steps, "Select original and target backends explicitly. Use hidden input or private credential files; only one side may read stdin. Native authentication requires --interactive.", "After interruption retain the UUID, backend selections and target credentials. Inspect vault status and follow pending-operation recovery. Rewrap preserves manual lock and does not revoke old copies or app credentials.")
+		steps = append(steps, "Select original and target backends explicitly. Use hidden input or private credential files; only one side may read stdin. Native authentication is allowed by default on a real terminal and otherwise requires --interactive.", "After interruption retain the UUID, backend selections and target credentials. Inspect vault status and follow pending-operation recovery. Rewrap preserves manual lock and does not revoke old copies or app credentials.")
 	}
 	if c.Name == "secret generate" {
 		steps = append(steps, "Inspect secret list metadata before --replace. Secret plaintext is never returned.")

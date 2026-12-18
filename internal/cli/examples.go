@@ -108,7 +108,7 @@ func commandWorkflow(c Command) []string {
 		return []string{
 			"Discover schema vault rewrap and inspect vault status. Select the actual original and target backend explicitly; this changes protection of the same root key, not stored values or provider credentials.",
 			operationIDWorkflow,
-			"Provide original and target passphrases through hidden terminal input or private files; only one side may read piped stdin. Native authentication UI requires --interactive.",
+			"Provide original and target passphrases through hidden terminal input or private files; only one side may read piped stdin. Native authentication UI is allowed by default on a real terminal and otherwise requires --interactive.",
 			"After interruption retain the original UUID, backend selections and target credentials. Inspect vault status; after slot publication the retired original credentials are no longer required. Follow pending-operation remedies rather than reinitializing.",
 			"Rewrap preserves manual lock. Explicitly unlock the target protection before using a locked passphrase session. Existing app environments, provider credentials and old copies are not revoked.",
 		}

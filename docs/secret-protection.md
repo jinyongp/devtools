@@ -26,8 +26,14 @@ devtools vault init
 ```
 
 macOS는 Keychain, Windows는 현재 사용자 DPAPI, Linux는 이미 실행 중인 Secret
-Service를 사용한다. OS 확인 창을 허용하려면 해당 init/unlock에 `--interactive`를
-명시한다. 서비스를 설치·자동 시작하거나 실패 시 다른 backend로 전환하지 않는다.
+Service를 사용한다. 사람이 쓰는 실제 터미널(stdin·stdout·stderr가 모두 터미널이고
+text 출력, agent·CI 아님)에서 명시적으로 실행한 `vault unlock`, native `vault init`,
+native `vault rewrap`은 필요할 때 OS 확인 창을 자동으로 허용한다. 파이프·agent·CI·JSON
+출력에서는 허용하지 않으므로 `--interactive`를 명시한다. `--interactive`는 터미널이
+없어도 창을 허용하고, `--no-interactive`는 터미널에서도 허용하지 않는다. `run`·`sec`·`var`
+같은 일반 명령은 어떤 경우에도 창을 띄우지 않는다. 프로젝트 `init`의 `--interactive`는
+profile 질문을 뜻하며 이 옵션과 별개다. 서비스를 설치·자동 시작하거나 실패 시 다른
+backend로 전환하지 않는다.
 WSL은 별도의 Linux 저장소와 서비스를 사용한다. Windows의 키나 데이터 디렉터리를
 직접 공유하지 않는다.
 
@@ -55,9 +61,10 @@ macOS Keychain은 OS의 기존 앱 접근 조건을 유지한다. 업데이트�
 확인이 필요한 macOS Keychain 상태이고 위 명령이 해결책이다. `os_prompt_not_completed`는
 확인 창을 허용했지만 거절·미완료로 끝난 경우라 같은 명령을 다시 실행한다.
 `os_access_denied`는 `--interactive`로 바뀌지 않는 거부다. Linux는 창이 필요한 상태를
-`key_interaction_required`로 보고하므로 이 코드는 peer·D-Bus 접근 거부이고, Windows DPAPI에는
+`key_interaction_required`로 보고하므로 창을 허용하지 않은 요청의 이 코드는 peer·D-Bus
+접근 거부이고(허용한 창을 닫은 경우는 `os_prompt_not_completed`), Windows DPAPI에는
 허용할 창이 없다. 생성한 사용자·데스크톱 세션(sudo나 다른 계정이 아님)에서 `vault status`로
-확인한다. 근거를 알 수 없으면 `unknown`이다. `--interactive`가 연 OS 확인 창을 30초
+확인한다. 근거를 알 수 없으면 `unknown`이다. 허용한 OS 확인 창(`--interactive` 또는 터미널 기본값)을 30초
 안에 처리하지 못하면 코드는 `key_backend_unavailable` 그대로 `details.reason`이
 `interaction_timeout`이고, 같은 명령을 다시 실행한다. 대기 중에는 "OS 확인 창을 처리하라"는
 진행 문구를 보이며, 한도 직후에 도착한 승인은 받아들이지 않으므로 잠금 상태가 유지된다. 해결 전에는 원본·키·접근 가능한 기존 빌드를 보존한다. 설치/업데이트 완료와 Keychain의

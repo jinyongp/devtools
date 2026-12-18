@@ -6,7 +6,8 @@
 - `vault status` is passive. Public-only roots need no vault; protected-root value writes/execution require authentication even for a public profile. No-injection commands keep their behavior.
 - Before the first secret, use one-time `vault init` with existing native protection, or explicitly choose `--backend passphrase` on a keyringless host. Isolated roots require passphrase protection.
 - Do not install/start a keyring or silently switch backends.
-- Native authentication UI requires `vault unlock --interactive`. Bare `vault unlock` forbids OS prompts and may fail with `key_interaction_required`; run the explicit interactive command in the user's desktop session. Passphrase vaults instead use hidden terminal input or explicit private-file/piped input; never put a passphrase in argv/env.
+- Native authentication UI is never shown by ordinary commands. A person's real terminal (text output, not an agent or CI) lets `vault unlock`/`vault init`/`vault rewrap` prompt by default; `--no-interactive` forbids it. Agents are never given that default, so they need `--interactive`, which opens a desktop OS prompt: run it only when the user is present, tell them first, and do not loop on it.
+- Native authentication UI requires `vault unlock --interactive` from an agent. Bare `vault unlock` there forbids OS prompts and may fail with `key_interaction_required`; run the explicit interactive command in the user's desktop session. Passphrase vaults instead use hidden terminal input or explicit private-file/piped input; never put a passphrase in argv/env.
 - Reuse a warm key session across commands/profiles. Do not initialize/unlock for every command.
 - Manual lock survives daemon restart; passphrase sessions need explicit unlock after idle expiry. Metadata/diagnostics do not unlock or extend idle.
 - Lock cannot revoke values already delivered to apps.
@@ -15,7 +16,7 @@
 
 - Discover `schema vault rewrap` before use; vault support alone does not establish rewrap support. Read `vault status` and explicitly select both `--from-backend native|passphrase` and `--backend native|passphrase`.
 - Rewrap protects the same root key; profile bytes and values stay the same. Protocol 23 generates an omitted request ID; keep it and pass it explicitly for an identical retry. Older schemas may require a caller-generated ID. A warm session does not replace original-protector authentication.
-- Passphrases use hidden terminal input or `--current-passphrase-file/stdin` and `--new-passphrase-file/stdin`. Only one side can read stdin. Never use argv/env. Native sides accept no passphrase; OS UI requires `--interactive`. Isolated roots allow passphrase on both sides only.
+- Passphrases use hidden terminal input or `--current-passphrase-file/stdin` and `--new-passphrase-file/stdin`. Only one side can read stdin. Never use argv/env. Native sides accept no passphrase; an agent needs `--interactive` for the OS UI. Isolated roots allow passphrase on both sides only.
 - After interruption preserve the original UUID, backend selections and target credentials. Inspect `item.rewrap`: before slot publication original credentials are also needed; afterward target authentication suffices even if the old file/OS item is gone. Routing metadata with `integrity_verified:false` is not authenticated intent.
 - Same-native protection may authenticate and return `changed:false`. Replay preserves original `changed` and returns `replayed:true`.
 - Rewrap invalidates cached keys and previous launch preparation but preserves manual lock. Explicitly unlock a locked passphrase target. It does not rotate provider credentials, restart apps, revoke delivered environments or invalidate old copies/independent backup passphrases.

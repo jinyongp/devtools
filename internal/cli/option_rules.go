@@ -189,6 +189,7 @@ func optionRules(c *Command) []staticOptionRule {
 	case "command run", "process start", "project up":
 		add("forbid", "proxy-selection", "Specify only one of --proxy and --no-proxy, including explicit false values.", supplied("proxy"), supplied("no-proxy"))
 	case "vault init", "vault unlock":
+		add("forbid", "interaction-selection", "Choose either --interactive or --no-interactive.", supplied("interactive"), supplied("no-interactive"))
 		add("forbid", "passphrase-source", "Choose --passphrase-file or --passphrase-stdin; they cannot be used together.", supplied("passphrase-file"), activated("passphrase-stdin"))
 		if c.Name == "vault init" {
 			for _, source := range []optionTest{supplied("passphrase-file"), activated("passphrase-stdin")} {
@@ -196,6 +197,7 @@ func optionRules(c *Command) []staticOptionRule {
 			}
 		}
 	case "vault rewrap":
+		add("forbid", "interaction-selection", "Choose either --interactive or --no-interactive.", supplied("interactive"), supplied("no-interactive"))
 		add("forbid", "stdin-consumer", "--current-passphrase-stdin and --new-passphrase-stdin cannot both be true.", activated("current-passphrase-stdin"), activated("new-passphrase-stdin"))
 		for _, side := range [][2]string{{"current", "from-backend"}, {"new", "backend"}} {
 			add("forbid", side[0]+"-source", "Choose --"+side[0]+"-passphrase-file or --"+side[0]+"-passphrase-stdin.", supplied(side[0]+"-passphrase-file"), activated(side[0]+"-passphrase-stdin"))

@@ -2,7 +2,7 @@
 
 [문서 목록](README.md) · [설치와 첫 실행](../README.ko.md)
 
-이 문서는 현재 소스의 CLI protocol v26 입력·출력 규칙을 설명합니다. v6의 run 인자 규칙은 유지합니다.
+이 문서는 현재 소스의 CLI protocol v28 입력·출력 규칙을 설명합니다. v6의 run 인자 규칙은 유지합니다.
 이전 v0.22.3은 protocol v5입니다. 이전 protocol 전환과 JSON 경로 변경은
 아래 마이그레이션 절에 정리했습니다. 저장 파일 형식과 dashboard HTTP API는 CLI protocol
 버전과 별개이며, `devtools.toml`에는 버전 필드를 두지 않습니다.
@@ -120,7 +120,8 @@ stdout 선택이 JSON이면 stderr만 TTY여도 JSON 오류입니다. 기존 pro
 
 `ok: true`는 요청을 처리했다는 뜻이지 진단 대상이 정상이라는 뜻은 아닙니다. `doctor`의 `data.ready`, `process check`의 `data.readiness.ready`, 작업 검사의 `valid` 등은 별도로 확인해야 합니다. 기존 종료 코드와 진단 판정 규칙은 유지합니다.
 
-`schema_version`은 envelope 버전 1이며 CLI machine contract는 현재 `protocol_version: 27`입니다. 26에서 달라진 점은
+`schema_version`은 envelope 버전 1이며 CLI machine contract는 현재 `protocol_version: 28`입니다. 27에서 달라진 점은
+[protocol v28 마이그레이션](#protocol-v28-마이그레이션), 26에서 달라진 점은
 [protocol v27 마이그레이션](#protocol-v27-마이그레이션)을 확인하세요.
 
 v23은 현재 서비스·실행 이력 분리, 명시적 목록 범위·필터·정렬·페이지·text 열 선택,
@@ -283,6 +284,32 @@ text 렌더 실패 시 기존 오류는 전체 escaped public 진단과 원 종�
 | `task`·workstream·validation | 기존 `item`·`items`와 리비전·변경·재시도 메타데이터; context·tree·export·검사는 보고서 |
 | `diagnostics` | 전체 로컬 subsystem의 안전한 metadata 상태 보고서와 `ready`·`issues` |
 | `version`, `update`, `import`, `doctor`, `schema` | 각 기능의 보고서; `update`와 `import`는 변경 여부 포함 |
+
+## protocol v28 마이그레이션
+
+vault key 접근 실패의 원인별 안내, 터미널의 자동 OS 확인, `devtools update` 뒤 안내를
+추가합니다. envelope 1, 저장소 schema, 공개 오류 코드(`key_access_denied`,
+`key_interaction_required`, `key_backend_locked`, `key_backend_unavailable`, `vault_locked`)와
+기존 안내 argv는 유지합니다. 일반 명령은 계속 OS 확인 창을 스스로 띄우지 않습니다.
+
+- `details.reason`: `key_access_denied`에 `os_approval_required`(OS 승인이 필요함),
+  `os_prompt_not_completed`(요청한 확인이 끝나지 않음), `os_access_denied`(OS가 접근을 거부함),
+  `unknown`이 추가됩니다. 알 수 없는 원인은 `unknown`이며 기존 소비자는 무시해도 됩니다.
+- 대화형 확인을 기다리다 시간이 지나면 `key_backend_unavailable`의 `details.reason`이
+  `interaction_timeout`이고, `vault unlock --interactive`를 다시 실행하라는 안내를 포함합니다.
+  늦게 승인해도 이미 포기한 요청은 거부되어 vault는 잠긴 채 남습니다.
+- 안내의 `remedies`: OS 승인이 필요한 거부는 `vault unlock --interactive`를, native
+  `vault init`·`vault rewrap` 실패는 해당 명령의 `--interactive`를 제안합니다. Windows
+  DPAPI는 `--interactive`를 무시하므로 거부를 `os_access_denied`로 분류하고 확인 안내를 하지 않습니다.
+- `--no-interactive`: `vault init`, `vault unlock`, `vault rewrap`에 추가됩니다. `--interactive`와
+  함께 쓰면 `invalid_argument`입니다.
+- 동작 변경: 명시적 `vault unlock`, native `vault init`, native `vault rewrap`은 stdin·stdout·stderr가
+  모두 포그라운드 터미널이고 출력이 text이며 agent·CI가 아닐 때 `--interactive` 없이도 OS 확인을
+  허용합니다. `--interactive`는 터미널 없이도 허용하고 `--no-interactive`는 금지합니다.
+  JSON·파이프·agent·CI 호출과 그 밖의 명령은 이전처럼 확인을 요청하지 않습니다.
+- `update`: 결과에 선택 필드 `next_actions`가 추가됩니다. macOS에서 Keychain vault의
+  실행 파일이 바뀐 경우에만 `vault unlock --interactive`를 담습니다(저장소 준비가 남은
+  오류에서는 `remedies`). 업데이트가 직접 확인을 요청하거나 key session을 끝내지 않습니다.
 
 ## protocol v27 마이그레이션
 

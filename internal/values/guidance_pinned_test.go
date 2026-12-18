@@ -256,6 +256,10 @@ func TestKeyStoreDenialGuidanceByCause(t *testing.T) {
 		{"no-slot", "", true, false, "os_approval_required", "", "devtools vault status"},
 	}
 	for _, row := range rows {
+		// A DPAPI slot cannot exist on a macOS host; the reason follows the host.
+		if row.backend == "dpapi" && onKeychain {
+			continue
+		}
 		// Only a Keychain refusal is resolved by allowing the OS prompt. Linux
 		// reports that as key_interaction_required and uses this code for peer and
 		// D-Bus refusals, and Windows never prompts, so --interactive cannot help.

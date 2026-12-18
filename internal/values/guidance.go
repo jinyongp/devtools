@@ -108,10 +108,9 @@ func authenticationRecovery(root, _ string) recoveryGuidance {
 		g.action = protocol.LocalAction([]string{"devtools", "vault", "status"}, nil, "Inspect the same vault protection before choosing its authentication input.", "read")
 	case slot.Backend == "passphrase":
 		g.action = protocol.LocalAction([]string{"devtools", "vault", "unlock", "--passphrase-stdin"}, []string{"stdin"}, "Provide the vault passphrase through private stdin (or a private passphrase file), unlock this vault, then retry. Never put it in argv or chat.", "value_write")
-	case slot.Backend == "dpapi":
-		// DPAPI has no prompt for --interactive to allow.
-		g.action = protocol.LocalAction([]string{"devtools", "vault", "unlock"}, nil, "Explicitly unlock the existing vault for the current Windows user, then retry.", "value_write")
 	default:
+		// DPAPI shows no prompt, so --interactive is accepted and has no effect
+		// there; the installed Windows scenario runs this exact command.
 		g.action = protocol.LocalAction([]string{"devtools", "vault", "unlock", "--interactive"}, nil, "Allow the OS authentication prompt to unlock this vault, then retry. Complete any prompt in your desktop session.", "value_write")
 	}
 	return g

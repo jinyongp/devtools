@@ -14,7 +14,7 @@ import (
 
 func writeUpdateKeySlot(t *testing.T, backend string) string {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "vault")
+	dir := filepath.Join(privateTempDir(t), "vault")
 	root, err := platformfs.OpenRoot(dir, true)
 	if err != nil {
 		t.Fatal(err)

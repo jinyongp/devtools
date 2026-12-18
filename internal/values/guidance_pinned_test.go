@@ -118,7 +118,7 @@ func TestVaultFailureGuidanceIsPinned(t *testing.T) {
 		{"secret-service", "secret-service", func(i int) pinnedRemedy { return vaultGuidanceRows[i].nat }},
 	}
 	for _, slot := range slots {
-		root := t.TempDir()
+		root := privateTempDir(t)
 		if slot.backend != "" {
 			writeKeySlot(t, root, slot.backend)
 		}
@@ -266,7 +266,7 @@ func TestKeyStoreDenialGuidanceByCause(t *testing.T) {
 				row.message, row.argv = windowsMessage, "devtools vault status"
 			}
 		}
-		root := t.TempDir()
+		root := privateTempDir(t)
 		if row.backend != "" {
 			writeKeySlot(t, root, row.backend)
 		}

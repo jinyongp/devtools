@@ -87,6 +87,11 @@ func TestPauseForegroundJobReturnsOnlyAfterContinue(t *testing.T) {
 		}
 		pending := []unix.PollFd{{Fd: int32(events.Fd()), Events: unix.POLLIN}}
 		ready, err := unix.Poll(pending, 0)
+		// The child's stop and continue signals can interrupt the poll; asking
+		// again with the same zero timeout observes the same state.
+		for err == syscall.EINTR {
+			ready, err = unix.Poll(pending, 0)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

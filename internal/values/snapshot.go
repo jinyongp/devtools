@@ -291,7 +291,7 @@ func VaultError(ctx context.Context, err error) *protocol.Error {
 		return storageupgrade.Required("values")
 	}
 	code := "storage_error"
-	for _, known := range []error{vault.ErrLocked, vault.ErrKeyMissing, vault.ErrIntegrity, vault.ErrInvalid, vault.ErrTooLarge, vault.ErrUnavailable, vault.ErrRecovery, vault.ErrLockPending, vault.ErrDenied, vault.ErrInteractionRequired, vault.ErrBackendLocked, vault.ErrSessionProtocol, vault.ErrInputChanged} {
+	for _, known := range vault.KnownErrors() {
 		if errors.Is(err, known) {
 			code = known.Error()
 			break
@@ -303,27 +303,14 @@ func VaultError(ctx context.Context, err error) *protocol.Error {
 			code = err.Error()
 		}
 	}
+	guidance := vaultGuidance[code]
 	var details map[string]any
-	switch code {
-	case vault.ErrLocked.Error(), vault.ErrInteractionRequired.Error(), vault.ErrBackendLocked.Error():
-		details = map[string]any{"remedies": []protocol.Remedy{{Relation: protocol.SameStoreAction, Effect: "value_write", Argv: []string{"devtools", "vault", "unlock"}, RequiredInputs: []string{}, Message: "Explicitly unlock the existing vault. For passphrase protection, use --passphrase-file or --passphrase-stdin in non-interactive use."}}}
-	case vault.ErrKeyMissing.Error(), vault.ErrRecovery.Error(), vault.ErrIntegrity.Error(), vault.ErrUnavailable.Error(), vault.ErrDenied.Error():
-		details = map[string]any{"remedies": []protocol.Remedy{{Relation: protocol.SameStoreAction, Argv: []string{"devtools", "vault", "status"}, RequiredInputs: []string{}, Message: "Inspect existing protection. Initialize only an uninitialized vault; recover existing keys and storage when recovery is required."}}}
+	if guidance.remedies != nil {
+		details = map[string]any{"remedies": guidance.remedies()}
 	}
-	message := "Cannot prepare verified profile values."
-	switch code {
-	case vault.ErrLocked.Error():
-		message = "The vault is locked. Unlock its existing protection before retrying."
-	case vault.ErrInteractionRequired.Error():
-		message = "The OS key store requires authentication UI. Run vault unlock --interactive in your desktop session, complete the prompt, then retry."
-	case vault.ErrBackendLocked.Error():
-		message = "The OS key store is locked. Unlock it in your desktop session, then unlock this vault."
-	case vault.ErrDenied.Error():
-		message = "The OS key store denied or canceled access to this vault's key. Review its access permission and any authentication prompt before retrying."
-	case vault.ErrUnavailable.Error():
-		message = "The OS key store is unavailable in this session. Restore access to the existing key store before retrying."
-	case vault.ErrKeyMissing.Error():
-		message = "The vault key is missing. Inspect the existing protection and recover its original key."
+	message := genericVaultMessage
+	if guidance.message != "" {
+		message = guidance.message
 	}
 	failure := protocol.NewError(code, message, 3, details)
 	if code == "storage_error" {

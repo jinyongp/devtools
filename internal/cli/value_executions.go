@@ -38,11 +38,8 @@ func (a *App) executionStore(r Request) (valuehandoff.Store, *protocol.Error) {
 // Handoff revisions and request receipts belong to a different domain from
 // value edits. Share only vault recovery, using the store actually observed.
 func executionRecovery(s valuehandoff.Store, r Request, e *protocol.Error) *protocol.Error {
-	if e != nil {
-		switch e.Code {
-		case "vault_locked", "key_interaction_required", "key_backend_locked", "integrity_failed":
-			values.Recover(e, s.Root, s.Profile, "", "", r.Invocation)
-		}
+	if e != nil && values.HasVaultRecovery(e.Code) {
+		values.Recover(e, s.Root, s.Profile, "", "", r.Invocation)
 	}
 	return e
 }

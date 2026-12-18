@@ -1,10 +1,6 @@
 package values
 
-import (
-	"github.com/jinyongp/devtools/internal/protocol"
-	"github.com/jinyongp/devtools/internal/vault"
-	"path/filepath"
-)
+import "github.com/jinyongp/devtools/internal/protocol"
 
 // Recover annotates known conditions using the store that observed them. Reading
 // the key slot here never starts a session or attempts native authentication.
@@ -27,22 +23,18 @@ func Recover(e *protocol.Error, root, profile, env, requestID string, scope prot
 	case "request_conflict":
 		e.Details["retry"] = "inspect_first"
 		action = protocol.LocalAction([]string{"devtools", "values", "request", "show", requestID, "--profile", profile}, nil, "Inspect saved request metadata. A lost response requires the original UUID and identical input; a new intent requires a state review and a new UUID.", "read")
-	case "vault_locked", "key_interaction_required", "key_backend_locked":
-		e.Details["retry"] = "after_dependency_change"
-		slot, err := (vault.KeyFileStore{Directory: filepath.Join(root, "vault")}).Read()
-		if err != nil {
-			action = protocol.LocalAction([]string{"devtools", "vault", "status"}, nil, "Inspect the same vault protection before choosing its authentication input.", "read")
-		} else if slot.Backend == "passphrase" {
-			action = protocol.LocalAction([]string{"devtools", "vault", "unlock", "--passphrase-stdin"}, []string{"stdin"}, "Provide the vault passphrase through private stdin (or a private passphrase file), unlock this vault, then retry. Never put it in argv or chat.", "value_write")
-		} else {
-			action = protocol.LocalAction([]string{"devtools", "vault", "unlock", "--interactive"}, nil, "Allow the OS authentication prompt to unlock this vault, then retry. Complete any prompt in your desktop session.", "value_write")
-		}
-	case "integrity_failed":
-		e.Message = "Cannot authenticate protected data. The passphrase may be incorrect or protected data may be damaged. Preserve the original keys and storage; do not delete or reinitialize them."
-		e.Details["retry"] = "inspect_first"
-		action = protocol.LocalAction([]string{"devtools", "vault", "status"}, nil, "Inspect the same vault state and verify the authentication input and original data before retrying.", "read")
 	default:
-		return
+		// Vault failures keep their store-aware guidance in one table.
+		guidance, known := vaultGuidance[e.Code]
+		if !known || guidance.recovery == nil {
+			return
+		}
+		refined := guidance.recovery(root)
+		if refined.message != "" {
+			e.Message = refined.message
+		}
+		e.Details["retry"] = refined.retry
+		action = refined.action
 	}
 	e.Details["remedies"] = []protocol.Remedy{action.Remedy(scope)}
 }

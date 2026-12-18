@@ -108,7 +108,7 @@ func sessionCode(err error) string {
 	if err == nil {
 		return ""
 	}
-	for _, known := range []error{ErrLocked, ErrKeyMissing, ErrIntegrity, ErrInvalid, ErrTooLarge, ErrUnavailable, ErrRecovery, ErrLockPending, ErrDenied, ErrInteractionRequired, ErrBackendLocked, ErrSessionProtocol, ErrInputChanged} {
+	for _, known := range KnownErrors() {
 		if errors.Is(err, known) {
 			return known.Error()
 		}
@@ -119,7 +119,7 @@ func sessionError(code string) error {
 	if code == "" {
 		return nil
 	}
-	for _, known := range []error{ErrLocked, ErrKeyMissing, ErrIntegrity, ErrInvalid, ErrTooLarge, ErrUnavailable, ErrRecovery, ErrLockPending, ErrDenied, ErrInteractionRequired, ErrBackendLocked, ErrSessionProtocol, ErrInputChanged} {
+	for _, known := range KnownErrors() {
 		if code == known.Error() {
 			return known
 		}

@@ -29,6 +29,14 @@ var (
 	ErrLockPending  = errors.New("lock_pending")
 )
 
+// KnownErrors is the closed set of failures that cross the key-session wire and
+// reach users as stable codes. Its order decides which code wins when an error
+// wraps several. A failure added here also needs an entry in the guidance table
+// of internal/values; its test fails until the entry exists.
+func KnownErrors() []error {
+	return []error{ErrLocked, ErrKeyMissing, ErrIntegrity, ErrInvalid, ErrTooLarge, ErrUnavailable, ErrRecovery, ErrLockPending, ErrDenied, ErrInteractionRequired, ErrBackendLocked, ErrSessionProtocol, ErrInputChanged}
+}
+
 // Protector wraps the random vault key. An implementation must never initialize
 // a replacement key, change backend, or lower protection after an unwrap error.
 type Protector interface {

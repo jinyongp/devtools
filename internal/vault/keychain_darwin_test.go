@@ -72,6 +72,26 @@ func TestNativeKeychainSyntheticVault(t *testing.T) {
 	testNativeRewrapRecovery(t)
 }
 
+// rawUnwrapStatus repeats Unwrap's non-interactive lookup and returns the
+// unmapped OSStatus. The lookup never requests data from an unlocked item.
+func rawUnwrapStatus(t *testing.T, p KeychainProtector) int32 {
+	t.Helper()
+	p.AllowInteraction = false
+	a, q, cleanup, err := p.query()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	a.dictSet(q, a.constants["kSecReturnData"], a.constants["true"])
+	a.dictSet(q, a.constants["kSecMatchLimit"], a.constants["kSecMatchLimitOne"])
+	var result uintptr
+	code := a.copy(q, &result)
+	if result != 0 {
+		a.release(result)
+	}
+	return code
+}
+
 // This test may lock only the dedicated keychain selected by the disposable
 // runner. Production callers never create or lock an OS collection implicitly.
 func TestNativeKeychainLockedCollectionRefusesSilentAccess(t *testing.T) {
@@ -118,6 +138,10 @@ func TestNativeKeychainLockedCollectionRefusesSilentAccess(t *testing.T) {
 	if !errors.Is(err, ErrInteractionRequired) && !errors.Is(err, ErrDenied) {
 		t.Fatal("locked collection allowed silent access or returned an unclassified error", err)
 	}
+	// Evidence for the remedy table: the mapped code alone cannot tell a locked
+	// collection from a creator-app denial. Record the unmapped status without
+	// any key material; check-macos-vault.py copies it into its summary.
+	t.Logf("locked_osstatus=%d mapped=%v", rawUnwrapStatus(t, p), err)
 	if err = security("unlock-keychain", "-p", "", path); err != nil {
 		t.Fatal("cannot unlock synthetic keychain")
 	}

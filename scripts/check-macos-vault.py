@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shlex
 import subprocess
 import sys
@@ -42,6 +43,12 @@ def main():
             passed = {event.get('Test') for event in events if event.get('Action') == 'pass'}
             if not {'TestNativeKeychainSyntheticVault', 'TestNativeKeychainLockedCollectionRefusesSilentAccess', 'TestNativeKeychainSessionReuseCounts'} <= passed:
                 raise RuntimeError('Required native Keychain tests did not actually pass')
+            # The remedy table distinguishes locked and denied collections only
+            # with the unmapped OSStatus, which the Go test logs without values.
+            statuses = [match[1] for event in events if event.get('Action') == 'output'
+                        for match in [re.search(r'locked_osstatus=(-?\d+) mapped=(\w+)', event.get('Output', ''))] if match]
+            if len(statuses) != 1:
+                raise RuntimeError('Locked Keychain OSStatus evidence was not recorded exactly once')
             subprocess.run([sys.executable, '-B', 'scripts/check-macos-installed-vault.py'], env=env, check=True, timeout=300)
         finally:
             try:
@@ -51,7 +58,8 @@ def main():
                 if created:
                     security('delete-keychain', keychain)
     print(json.dumps({'platform': platform.platform(), 'architecture': platform.machine(),
-                      'keychain_tests': 'pass', 'synthetic_keychain_removed': True}))
+                      'keychain_tests': 'pass', 'locked_osstatus': int(statuses[0]),
+                      'synthetic_keychain_removed': True}))
 
 
 if __name__ == '__main__':

@@ -49,6 +49,11 @@ func rewrapRemedy(scope protocol.InvocationContext, requestID, from, target stri
 			argv = append(argv, "--"+pair[0], rewrapPublicBackend(pair[1]))
 		}
 	}
+	// Resuming needs the same OS prompt permission the first attempt lacked.
+	// Agent use never prompts by default; Windows has no prompt to allow.
+	if vault.NativeBackend() != "dpapi" && (from != "" && from != "passphrase" || target != "" && target != "passphrase") {
+		argv = append(argv, "--interactive")
+	}
 	if needCurrent && from == "passphrase" {
 		inputs = append(inputs, "current-passphrase-file")
 	}

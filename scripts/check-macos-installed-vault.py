@@ -83,9 +83,17 @@ def main():
             if denied:
                 if result.returncode == 0:
                     raise RuntimeError('Locked Keychain allowed native unlock')
-                code = json.loads(result.stderr)['error']['code']
+                error = json.loads(result.stderr)['error']
+                code = error['code']
                 if code not in ('key_interaction_required', 'key_access_denied'):
                     raise RuntimeError('Unclassified locked Keychain response')
+                # A refusal that never showed a prompt must say what the user can do:
+                # allow the OS prompt explicitly, in the same profile and storage.
+                argv = [remedy['argv'] for remedy in error['details']['remedies']]
+                if ['devtools', 'vault', 'unlock', '--interactive'] not in argv:
+                    raise RuntimeError('Locked Keychain guidance does not offer vault unlock --interactive: ' + code)
+                if code == 'key_access_denied' and error['details']['reason'] != 'os_approval_required':
+                    raise RuntimeError('Locked Keychain denial was not classified as needing OS approval')
                 return code
             if result.returncode or result.stderr:
                 try:

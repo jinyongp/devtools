@@ -308,6 +308,12 @@ func VaultError(ctx context.Context, err error) *protocol.Error {
 	if guidance.remedies != nil {
 		details = map[string]any{"remedies": guidance.remedies()}
 	}
+	if code == vault.ErrDenied.Error() {
+		if details == nil {
+			details = map[string]any{}
+		}
+		details["reason"] = denialReason(err)
+	}
 	message := genericVaultMessage
 	if guidance.message != "" {
 		message = guidance.message

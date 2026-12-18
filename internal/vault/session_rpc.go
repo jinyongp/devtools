@@ -402,7 +402,7 @@ func (c *SessionClient) requestWithTicket(ctx context.Context, operation string,
 	}
 	if err = sessionError(response.Error); err != nil {
 		clear(response.Key)
-		return nil, err
+		return nil, MarkKeyStoreFailure(err, interactive)
 	}
 	if operation != "use" && operation != "inspect" && len(response.Key) > 0 {
 		clear(response.Key)

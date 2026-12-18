@@ -110,6 +110,7 @@ func (a *App) initializeVault(ctx context.Context, streams IO, r Request) (any, 
 		return nil, values.VaultError(ctx, err)
 	}
 	backend := r.Options["backend"]
+	interactive := r.Options["interactive"] == "true"
 	var protector vault.Protector
 	var pass *vault.Material
 	if backend == "passphrase" {
@@ -131,13 +132,16 @@ func (a *App) initializeVault(ctx context.Context, streams IO, r Request) (any, 
 			return nil, protocol.NewError("isolated_operation_forbidden", "Native key-store mutation is unavailable in an isolated root; explicitly use passphrase protection.", 3, nil)
 		}
 		backend = vault.NativeBackend()
-		protector, err = vault.NativeProtection(id, r.Options["interactive"] == "true")
+		protector, err = vault.NativeProtection(id, interactive)
 		if err != nil {
-			return nil, vaultInitializationError(ctx, directory, backend, err)
+			return nil, vaultInitializationError(ctx, directory, backend, vault.MarkKeyStoreFailure(err, interactive))
 		}
 	}
 	master, err := keys.Initialize(ctx, id, backend, protector)
 	if err != nil {
+		if backend != "passphrase" {
+			err = vault.MarkKeyStoreFailure(err, interactive)
+		}
 		return nil, vaultInitializationError(ctx, directory, backend, err)
 	}
 	defer master.Destroy()
@@ -159,7 +163,7 @@ func (a *App) initializeVault(ctx context.Context, streams IO, r Request) (any, 
 	if err != nil {
 		return nil, values.VaultError(ctx, err)
 	}
-	if err = client.Unlock(ctx, pass, r.Options["interactive"] == "true"); err != nil {
+	if err = client.Unlock(ctx, pass, interactive); err != nil {
 		return nil, values.VaultError(ctx, err)
 	}
 	status, err := client.Status(ctx)
@@ -169,15 +173,36 @@ func (a *App) initializeVault(ctx context.Context, streams IO, r Request) (any, 
 	return map[string]any{"item": status, "changed": true}, nil
 }
 
+// initializeInteractiveRemedy offers the retry that allows the OS prompt after a
+// non-interactive native setup was refused. Setup has created nothing yet.
+func initializeInteractiveRemedy() protocol.Remedy {
+	return protocol.Remedy{Relation: protocol.SameStoreAction, Effect: "value_write", Argv: []string{"devtools", "vault", "init", "--interactive"}, RequiredInputs: []string{}, Message: "Initialize the vault again and allow the OS authentication prompt in your desktop session."}
+}
+
 // A setup alternative is safe only before a key slot or protected storage exists.
 // Later failures must retain the existing unlock/recovery guidance.
 func vaultInitializationError(ctx context.Context, directory, backend string, err error) *protocol.Error {
 	e := values.VaultError(ctx, err)
-	if backend == "passphrase" || !errors.Is(err, vault.ErrUnavailable) || ctx.Err() != nil {
+	if backend == "passphrase" || ctx.Err() != nil {
+		return e
+	}
+	interactive, fromKeyStore := vault.KeyStoreFailure(err)
+	// Allowing the prompt resolves a missing prompt permission everywhere a
+	// prompt exists, and a Keychain refusal on macOS. A Linux denial is a peer or
+	// D-Bus refusal that a prompt cannot change.
+	needsPrompt := fromKeyStore && !interactive && vault.NativeBackend() != "dpapi" &&
+		(errors.Is(err, vault.ErrInteractionRequired) || errors.Is(err, vault.ErrDenied) && vault.NativeBackend() == "keychain")
+	if !needsPrompt && !errors.Is(err, vault.ErrUnavailable) {
 		return e
 	}
 	status, statusErr := vault.InspectSession(ctx, directory)
 	if statusErr != nil || status.State != vault.Uninitialized {
+		return e
+	}
+	if needsPrompt {
+		e.Message = "The OS key store needs authentication UI to set up this vault. Run vault init --interactive in your desktop session and complete the prompt."
+		e.Details["remedies"] = []protocol.Remedy{initializeInteractiveRemedy()}
+		e.Details["retry"] = "after_dependency_change"
 		return e
 	}
 	message := "Cannot initialize the vault because the OS key store is unavailable."

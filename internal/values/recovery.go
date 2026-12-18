@@ -29,11 +29,15 @@ func Recover(e *protocol.Error, root, profile, env, requestID string, scope prot
 		if !known || guidance.recovery == nil {
 			return
 		}
-		refined := guidance.recovery(root)
+		reason, _ := e.Details["reason"].(string)
+		refined := guidance.recovery(root, reason)
 		if refined.message != "" {
 			e.Message = refined.message
 		}
 		e.Details["retry"] = refined.retry
+		if refined.reason != "" {
+			e.Details["reason"] = refined.reason
+		}
 		action = refined.action
 	}
 	e.Details["remedies"] = []protocol.Remedy{action.Remedy(scope)}

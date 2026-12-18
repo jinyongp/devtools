@@ -11,8 +11,62 @@ import (
 // The stored protection decides which authentication input to ask for.
 type recoveryGuidance struct {
 	message string // replaces the first message when set
+	reason  string // replaces details.reason when set
 	retry   string
 	action  protocol.Action
+}
+
+const (
+	reasonApprovalRequired = "os_approval_required"
+	reasonPromptNotDone    = "os_prompt_not_completed"
+	reasonAccessDenied     = "os_access_denied"
+	reasonUnknown          = "unknown"
+)
+
+// denialReason classifies a key-store denial from what the client knows: only
+// failures that came back from a key-store request count, so a sentinel reused
+// by a serialization guard is never presented as an OS approval.
+//
+// Only a macOS Keychain refusal is resolved by allowing the OS prompt. Linux
+// reports a missing prompt permission as key_interaction_required and uses
+// key_access_denied for a peer or D-Bus access refusal, and Windows DPAPI never
+// shows a prompt, so --interactive cannot change either outcome.
+func denialReason(err error) string {
+	interactive, fromKeyStore := vault.KeyStoreFailure(err)
+	switch {
+	case !fromKeyStore:
+		return reasonUnknown
+	case vault.NativeBackend() != "keychain":
+		return reasonAccessDenied
+	case interactive:
+		return reasonPromptNotDone
+	default:
+		return reasonApprovalRequired
+	}
+}
+
+// deniedRecovery chooses the next step for a key-store denial by the reason
+// and the stored protection. Only the macOS Keychain offers a prompt that
+// --interactive can allow.
+func deniedRecovery(root, reason string) recoveryGuidance {
+	g := recoveryGuidance{retry: "after_dependency_change", reason: reason}
+	slot, err := (vault.KeyFileStore{Directory: filepath.Join(root, "vault")}).Read()
+	switch {
+	case err != nil || reason == reasonUnknown || reason == "":
+		g.action = protocol.LocalAction([]string{"devtools", "vault", "status"}, nil, "Inspect the same vault protection before choosing its authentication input.", "read")
+	case slot.Backend == "passphrase":
+		g.action = protocol.LocalAction([]string{"devtools", "vault", "unlock", "--passphrase-stdin"}, []string{"stdin"}, "Provide the vault passphrase through private stdin (or a private passphrase file), unlock this vault, then retry. Never put it in argv or chat.", "value_write")
+	case reason == reasonAccessDenied:
+		g.message = "The OS key store refused access to this vault's key, and allowing a prompt would not change that. Run devtools as the same user and desktop session that created the vault, not through sudo or another account, then inspect its protection."
+		g.action = protocol.LocalAction([]string{"devtools", "vault", "status"}, nil, "Inspect the same vault protection before choosing its authentication input.", "read")
+	case reason == reasonPromptNotDone:
+		g.message = "The OS authentication prompt was declined or did not complete. Run the same unlock again and complete the prompt in your desktop session."
+		g.action = protocol.LocalAction([]string{"devtools", "vault", "unlock", "--interactive"}, nil, "Run the unlock again and complete the OS authentication prompt in your desktop session.", "value_write")
+	default:
+		g.message = "The OS key store needs your approval before this command can read the vault key. Run vault unlock --interactive in your desktop session, approve the prompt, then retry."
+		g.action = protocol.LocalAction([]string{"devtools", "vault", "unlock", "--interactive"}, nil, "Allow the OS authentication prompt to unlock this vault, then retry. Complete any prompt in your desktop session.", "value_write")
+	}
+	return g
 }
 
 // vaultGuidanceEntry is the one place that decides what a vault failure tells
@@ -25,7 +79,7 @@ type vaultGuidanceEntry struct {
 	remedies func() []protocol.Remedy
 	// recovery replaces it once the store is known. Reading the key slot never
 	// starts a session or attempts native authentication.
-	recovery func(root string) recoveryGuidance
+	recovery func(root, reason string) recoveryGuidance
 }
 
 const genericVaultMessage = "Cannot prepare verified profile values."
@@ -46,7 +100,7 @@ func explicitUnlock() []protocol.Remedy {
 	return []protocol.Remedy{{Relation: protocol.SameStoreAction, Effect: "value_write", Argv: []string{"devtools", "vault", "unlock"}, RequiredInputs: []string{}, Message: "Explicitly unlock the existing vault. For passphrase protection, use --passphrase-file or --passphrase-stdin in non-interactive use."}}
 }
 
-func authenticationRecovery(root string) recoveryGuidance {
+func authenticationRecovery(root, _ string) recoveryGuidance {
 	g := recoveryGuidance{retry: "after_dependency_change"}
 	slot, err := (vault.KeyFileStore{Directory: filepath.Join(root, "vault")}).Read()
 	switch {
@@ -54,13 +108,16 @@ func authenticationRecovery(root string) recoveryGuidance {
 		g.action = protocol.LocalAction([]string{"devtools", "vault", "status"}, nil, "Inspect the same vault protection before choosing its authentication input.", "read")
 	case slot.Backend == "passphrase":
 		g.action = protocol.LocalAction([]string{"devtools", "vault", "unlock", "--passphrase-stdin"}, []string{"stdin"}, "Provide the vault passphrase through private stdin (or a private passphrase file), unlock this vault, then retry. Never put it in argv or chat.", "value_write")
+	case slot.Backend == "dpapi":
+		// DPAPI has no prompt for --interactive to allow.
+		g.action = protocol.LocalAction([]string{"devtools", "vault", "unlock"}, nil, "Explicitly unlock the existing vault for the current Windows user, then retry.", "value_write")
 	default:
 		g.action = protocol.LocalAction([]string{"devtools", "vault", "unlock", "--interactive"}, nil, "Allow the OS authentication prompt to unlock this vault, then retry. Complete any prompt in your desktop session.", "value_write")
 	}
 	return g
 }
 
-func integrityRecovery(string) recoveryGuidance {
+func integrityRecovery(string, string) recoveryGuidance {
 	return recoveryGuidance{
 		message: "Cannot authenticate protected data. The passphrase may be incorrect or protected data may be damaged. Preserve the original keys and storage; do not delete or reinitialize them.",
 		retry:   "inspect_first",
@@ -77,7 +134,7 @@ var vaultGuidance = map[string]vaultGuidanceEntry{
 	vault.ErrUnavailable.Error():         {message: "The OS key store is unavailable in this session. Restore access to the existing key store before retrying.", remedies: inspectExistingProtection},
 	vault.ErrRecovery.Error():            {remedies: inspectExistingProtection},
 	vault.ErrLockPending.Error():         {},
-	vault.ErrDenied.Error():              {message: "The OS key store denied or canceled access to this vault's key. Review its access permission and any authentication prompt before retrying.", remedies: inspectExistingProtection},
+	vault.ErrDenied.Error():              {message: "The OS key store denied or canceled access to this vault's key. Review its access permission and any authentication prompt before retrying.", remedies: inspectExistingProtection, recovery: deniedRecovery},
 	vault.ErrInteractionRequired.Error(): {message: "The OS key store requires authentication UI. Run vault unlock --interactive in your desktop session, complete the prompt, then retry.", remedies: explicitUnlock, recovery: authenticationRecovery},
 	vault.ErrBackendLocked.Error():       {message: "The OS key store is locked. Unlock it in your desktop session, then unlock this vault.", remedies: explicitUnlock, recovery: authenticationRecovery},
 	vault.ErrSessionProtocol.Error():     {},

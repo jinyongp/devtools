@@ -3,6 +3,7 @@ package values
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -61,7 +62,7 @@ var vaultGuidanceRows = []struct {
 	{vault.ErrUnavailable, "The OS key store is unavailable in this session. Restore access to the existing key store before retrying.", remedyStatusKey, remedyStatusKey, remedyStatusKey, "", remedyStatusKey},
 	{vault.ErrRecovery, genericPrepareMessage, remedyStatusKey, remedyStatusKey, remedyStatusKey, "", remedyStatusKey},
 	{vault.ErrLockPending, genericPrepareMessage, remedyNone, remedyNone, remedyNone, "", remedyNone},
-	{vault.ErrDenied, "The OS key store denied or canceled access to this vault's key. Review its access permission and any authentication prompt before retrying.", remedyStatusKey, remedyStatusKey, remedyStatusKey, "", remedyStatusKey},
+	{vault.ErrDenied, "The OS key store denied or canceled access to this vault's key. Review its access permission and any authentication prompt before retrying.", remedyStatusOwn, remedyStatusOwn, remedyStatusOwn, "after_dependency_change", remedyStatusKey},
 	{vault.ErrInteractionRequired, "The OS key store requires authentication UI. Run vault unlock --interactive in your desktop session, complete the prompt, then retry.", remedyStatusOwn, remedyPassStdin, remedyInteract, "after_dependency_change", remedyPlainOpen},
 	{vault.ErrBackendLocked, "The OS key store is locked. Unlock it in your desktop session, then unlock this vault.", remedyStatusOwn, remedyPassStdin, remedyInteract, "after_dependency_change", remedyPlainOpen},
 	{vault.ErrSessionProtocol, genericPrepareMessage, remedyNone, remedyNone, remedyNone, "", remedyNone},
@@ -159,7 +160,10 @@ func TestEveryKnownVaultFailureHasGuidance(t *testing.T) {
 			t.Errorf("%s lost its store-aware recovery", code)
 		}
 	}
-	if HasVaultRecovery("key_access_denied") || HasVaultRecovery("storage_error") {
+	if !HasVaultRecovery("key_access_denied") {
+		t.Error("a key-store denial must be refined by the stored protection")
+	}
+	if HasVaultRecovery("storage_error") {
 		t.Error("recovery gained codes without a decision")
 	}
 	// A failure outside the vault domain keeps only the store context.
@@ -184,6 +188,93 @@ func TestVaultFailureGuidanceWithoutRecoverIsPinned(t *testing.T) {
 		}
 		if e.Message != want || e.ExitCode != 3 || e.Details["retry"] != nil {
 			t.Errorf("%s: message %q exit %d details %v", row.cause, e.Message, e.ExitCode, e.Details)
+		}
+	}
+}
+
+// A key-store denial is explained by where it came from: whether the request
+// allowed OS prompts and which protection the vault uses. Each row is derived
+// from the expected-guidance table in the workstream spec, not from the output.
+func TestKeyStoreDenialGuidanceByCause(t *testing.T) {
+	const (
+		approvalMessage = "The OS key store needs your approval before this command can read the vault key. Run vault unlock --interactive in your desktop session, approve the prompt, then retry."
+		promptMessage   = "The OS authentication prompt was declined or did not complete. Run the same unlock again and complete the prompt in your desktop session."
+		windowsMessage  = "The OS key store refused access to this vault's key, and allowing a prompt would not change that. Run devtools as the same user and desktop session that created the vault, not through sudo or another account, then inspect its protection."
+	)
+	onKeychain := vault.NativeBackend() == "keychain"
+	rows := []struct {
+		name, backend string
+		marked        bool
+		interactive   bool
+		reason        string
+		message       string
+		argv          string
+	}{
+		{"keychain/ordinary", "keychain", true, false, "os_approval_required", approvalMessage, "devtools vault unlock --interactive"},
+		{"secret-service/ordinary", "secret-service", true, false, "os_approval_required", approvalMessage, "devtools vault unlock --interactive"},
+		{"keychain/prompt-declined", "keychain", true, true, "os_prompt_not_completed", promptMessage, "devtools vault unlock --interactive"},
+		{"secret-service/prompt-dismissed", "secret-service", true, true, "os_prompt_not_completed", promptMessage, "devtools vault unlock --interactive"},
+		{"dpapi/denied", "dpapi", true, false, "os_access_denied", windowsMessage, "devtools vault status"},
+		{"dpapi/interactive-flag-is-irrelevant", "dpapi", true, true, "os_access_denied", windowsMessage, "devtools vault status"},
+		{"passphrase/denied", "passphrase", true, false, "os_approval_required", "", "devtools vault unlock --passphrase-stdin"},
+		// A sentinel reused by a serialization guard never reached a key store.
+		{"guard/keychain", "keychain", false, false, "unknown", "", "devtools vault status"},
+		// The failure's origin is known even when the stored protection is not.
+		{"no-slot", "", true, false, "os_approval_required", "", "devtools vault status"},
+	}
+	for _, row := range rows {
+		// Only a Keychain refusal is resolved by allowing the OS prompt. Linux
+		// reports that as key_interaction_required and uses this code for peer and
+		// D-Bus refusals, and Windows never prompts, so --interactive cannot help.
+		if row.marked && !onKeychain {
+			row.reason = "os_access_denied"
+			if row.backend != "" && row.backend != "passphrase" {
+				row.message, row.argv = windowsMessage, "devtools vault status"
+			}
+		}
+		root := t.TempDir()
+		if row.backend != "" {
+			writeKeySlot(t, root, row.backend)
+		}
+		cause := error(vault.ErrDenied)
+		if row.marked {
+			cause = vault.MarkKeyStoreFailure(cause, row.interactive)
+		}
+		e := VaultError(context.Background(), cause)
+		Recover(e, root, "example", "", "", protocol.InvocationContext{})
+		wantMessage := row.message
+		if wantMessage == "" {
+			wantMessage = "The OS key store denied or canceled access to this vault's key. Review its access permission and any authentication prompt before retrying."
+		}
+		got := pinnedRemedyOf(t, e)
+		reason, _ := e.Details["reason"].(string)
+		if e.Code != "key_access_denied" || e.Message != wantMessage || reason != row.reason || got.argv != row.argv {
+			t.Errorf("%s: code=%s reason=%q argv=%q message=%q", row.name, e.Code, reason, got.argv, e.Message)
+		}
+		if !errors.Is(cause, vault.ErrDenied) {
+			t.Errorf("%s: marking lost the sentinel", row.name)
+		}
+		// The public error is what installed scenarios and agents read.
+		public := protocol.Public(e, "vault unlock")
+		if public.Details["reason"] != row.reason {
+			t.Errorf("%s: public reason %v, want %s", row.name, public.Details["reason"], row.reason)
+		}
+		body, err := json.Marshal(public)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded struct {
+			Details struct {
+				Remedies []struct {
+					Argv []string `json:"argv"`
+				} `json:"remedies"`
+			} `json:"details"`
+		}
+		if err = json.Unmarshal(body, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if len(decoded.Details.Remedies) != 1 || strings.Join(decoded.Details.Remedies[0].Argv, " ") != row.argv {
+			t.Errorf("%s: public remedies %s, want %s", row.name, body, row.argv)
 		}
 	}
 }

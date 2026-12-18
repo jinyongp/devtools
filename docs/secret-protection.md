@@ -51,7 +51,13 @@ macOS Keychain은 OS의 기존 앱 접근 조건을 유지한다. 업데이트�
 버전의 접근 승인이 필요할 수 있다. 비대화형 명령의 `key_access_denied` 또는
 `key_interaction_required`는 저장 데이터가 사라졌다는 뜻이 아니다. OS 확인이 가능한
 터미널에서 `devtools vault unlock --interactive`로 명시적으로 확인을 허용한다.
-해결 전에는 원본·키·접근 가능한 기존 빌드를 보존한다. 설치/업데이트 완료와 Keychain의
+`key_access_denied`의 `details.reason`은 원인을 구분한다. `os_approval_required`는 OS
+확인이 필요한 macOS Keychain 상태이고 위 명령이 해결책이다. `os_prompt_not_completed`는
+확인 창을 허용했지만 거절·미완료로 끝난 경우라 같은 명령을 다시 실행한다.
+`os_access_denied`는 `--interactive`로 바뀌지 않는 거부다. Linux는 창이 필요한 상태를
+`key_interaction_required`로 보고하므로 이 코드는 peer·D-Bus 접근 거부이고, Windows DPAPI에는
+허용할 창이 없다. 생성한 사용자·데스크톱 세션(sudo나 다른 계정이 아님)에서 `vault status`로
+확인한다. 근거를 알 수 없으면 `unknown`이다. 해결 전에는 원본·키·접근 가능한 기존 빌드를 보존한다. 설치/업데이트 완료와 Keychain의
 새 앱 승인 완료는 별도이며, 일반 명령마다 OS 확인을 자동 반복하지 않는다.
 
 keyring이 없는 서버·컨테이너에서는 처음부터 암호 backend를 명시한다. 터미널에서는

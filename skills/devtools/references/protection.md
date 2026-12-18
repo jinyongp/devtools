@@ -7,7 +7,7 @@
 - Before the first secret, use one-time `vault init` with existing native protection, or explicitly choose `--backend passphrase` on a keyringless host. Isolated roots require passphrase protection.
 - Do not install/start a keyring or silently switch backends.
 - Native authentication UI is never shown by ordinary commands. A person's real terminal (text output, not an agent or CI) lets `vault unlock`/`vault init`/`vault rewrap` prompt by default; `--no-interactive` forbids it. Agents are never given that default, so they need `--interactive`, which opens a desktop OS prompt: run it only when the user is present, tell them first, and do not loop on it.
-- Native authentication UI requires `vault unlock --interactive` from an agent. Bare `vault unlock` there forbids OS prompts and may fail with `key_interaction_required`; run the explicit interactive command in the user's desktop session. Passphrase vaults instead use hidden terminal input or explicit private-file/piped input; never put a passphrase in argv/env.
+- Native authentication UI requires `vault unlock --interactive` from an agent. Bare `vault unlock` there forbids OS prompts and may fail with `key_interaction_required` (Linux) or `key_access_denied` with `details.reason: os_approval_required` (macOS); run the explicit interactive command in the user's desktop session. Passphrase vaults instead use hidden terminal input or explicit private-file/piped input; never put a passphrase in argv/env.
 - Reuse a warm key session across commands/profiles. Do not initialize/unlock for every command.
 - Manual lock survives daemon restart; passphrase sessions need explicit unlock after idle expiry. Metadata/diagnostics do not unlock or extend idle.
 - Lock cannot revoke values already delivered to apps.

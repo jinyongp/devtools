@@ -67,8 +67,10 @@ root 옵션은 명령 앞, 명령 옵션은 child `--` 앞에 있다.
 
 native vault가 잠겼거나 OS 인증창이 필요하면 실제 `devtools vault unlock --interactive`
 명령을 안내한다. 이 명령은 사용자의 desktop session에서 인증창을 허용한다.
-기본 `vault unlock`은 OS 인증창을 허용하지 않아 `key_interaction_required`로 실패할 수
-있다. passphrase vault는 별도로 비공개 stdin/file 입력을 요구한다. `vault status`는
+agent·CI·파이프·JSON 출력의 기본 `vault unlock`은 OS 인증창을 허용하지 않아 Linux에서는
+`key_interaction_required`, macOS에서는 `key_access_denied`(`details.reason`:
+`os_approval_required`)로 실패할 수 있다. 사람이 쓰는 실제 터미널의 `vault unlock`은
+`--interactive` 없이도 창을 허용한다([보호 문서](secret-protection.md)). passphrase vault는 별도로 비공개 stdin/file 입력을 요구한다. `vault status`는
 상태 확인만 하며 잠금을 해제하지 않는다. 키 없음·접근 거부·backend 불가 오류는
 각각 구분하고 초기화나 backend 변경으로 자동 복구하지 않는다.
 

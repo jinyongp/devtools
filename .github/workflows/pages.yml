@@ -58,7 +58,7 @@ jobs:
 
       - name: Verify published installer files
         id: installers
-        uses: releaseway/actions/distribute@9a7e940e474bbe73e870bd07b78d22152a9a3ef1 # v0.8.1
+        uses: releaseway/actions/distribute@b0e9c08b47715336ec6bd166b59f65a692277c7a # v0.8.2
         with:
           tag: ${{ steps.release.outputs.tag }}
           commit: ${{ steps.source.outputs.commit }}
@@ -87,7 +87,7 @@ jobs:
           retention-days: 30
 
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: ${{ steps.installers.outputs.path }}
       - name: Deploy installer page

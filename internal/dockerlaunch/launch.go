@@ -60,6 +60,9 @@ type Input struct {
 	// Sources names, by Compose secret, the stored value each file holds:
 	// its identity and version, never the value.
 	Sources map[string]string `json:"sources,omitempty"`
+	// Proxies are the public addresses, by proxy name, the service's
+	// bindings were made from.
+	Proxies map[string]string `json:"proxies,omitempty"`
 }
 
 // Selection names, without values, the env and bundle an input was read

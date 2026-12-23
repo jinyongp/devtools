@@ -78,7 +78,17 @@ func (h *Handler) forward(response http.ResponseWriter, request *http.Request, r
 		writeProxyError(response, request, routeUnavailablePage)
 		return
 	}
-	target := &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", fmt.Sprint(port))}
+	local := net.JoinHostPort("127.0.0.1", fmt.Sprint(port))
+	h.forwardTo(response, request, route, local, port, policy, func(writer http.ResponseWriter, request *http.Request, category string) {
+		writeUpstreamError(writer, request, category, h.Listener, local)
+	})
+}
+
+// forwardTo sends the request to address. A rewritten Host names the backend
+// as a loopback server on port wherever it runs, because development servers
+// accept only that or the public name.
+func (h *Handler) forwardTo(response http.ResponseWriter, request *http.Request, route, address string, port int, policy network.HostPolicy, failed func(http.ResponseWriter, *http.Request, string)) {
+	target := &url.URL{Scheme: "http", Host: address}
 	started := time.Now()
 	attempt := &upstreamAttempt{next: h.Transport, client: request.Context()}
 	if attempt.next == nil {
@@ -102,7 +112,7 @@ func (h *Handler) forward(response http.ResponseWriter, request *http.Request, r
 		Rewrite: func(proxyRequest *httputil.ProxyRequest) {
 			proxyRequest.SetURL(target)
 			proxyRequest.SetXForwarded()
-			proxyRequest.Out.Host = target.Host
+			proxyRequest.Out.Host = net.JoinHostPort("127.0.0.1", fmt.Sprint(port))
 			if policy == network.HostPreserve {
 				proxyRequest.Out.Host = proxyRequest.In.Host
 			}
@@ -135,7 +145,7 @@ func (h *Handler) forward(response http.ResponseWriter, request *http.Request, r
 				// sharing session is revoked.
 				panic(http.ErrAbortHandler)
 			}
-			writeUpstreamError(writer, request, category, h.Listener, target.Host)
+			failed(writer, request, category)
 		},
 		ModifyResponse: func(upstream *http.Response) error {
 			// Only the proxy may claim to have generated a response.
@@ -188,10 +198,12 @@ func projectHost(host string) bool {
 
 // loopbackTransport returns the connection pool of one listener or exposure,
 // with its own record of which backends are down.
-func loopbackTransport() *http.Transport {
+func loopbackTransport() *http.Transport { return upstreamTransport(newLoopbackDialer()) }
+
+func upstreamTransport(dialer *loopbackDialer) *http.Transport {
 	return &http.Transport{
 		Proxy:             nil,
-		DialContext:       newLoopbackDialer().DialContext,
+		DialContext:       dialer.DialContext,
 		ForceAttemptHTTP2: false,
 		// A page load fans out to many backend connections; keep them for the
 		// burst instead of dialing each one again.

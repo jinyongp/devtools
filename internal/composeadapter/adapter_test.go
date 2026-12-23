@@ -185,6 +185,22 @@ func TestComposeCommandUnescapesDollar(t *testing.T) {
 	}
 }
 
+func TestExecReferencesStayInTheContainer(t *testing.T) {
+	m := parse(t, model)
+	p := shopContext(map[string]string{"api": "api", "db": "db"})
+	c := p.Commands["api"]
+	c.Exec = []string{"sh", "-c", "echo $${PUBLIC_URL}"}
+	p.Commands["api"] = c
+	if spec, rejections := m.Spec(p, "api", dockerspec.KindService); len(rejections) != 0 || spec.Cmd[2] != "echo ${PUBLIC_URL}" {
+		t.Fatalf("%q %v", spec.Cmd, rejections)
+	}
+	c.Exec = []string{"echo", "${bind.PUBLIC_URL}"}
+	p.Commands["api"] = c
+	if _, rejections := m.Spec(p, "api", dockerspec.KindService); len(rejections) != 1 || rejections[0].Field != "exec" || !strings.Contains(rejections[0].Reason, "commands.api cannot use ${...}") {
+		t.Fatalf("%v", rejections)
+	}
+}
+
 // edit applies a change to the api service of the fixture.
 func edit(t *testing.T, change func(services map[string]map[string]any, top map[string]any)) *Model {
 	t.Helper()

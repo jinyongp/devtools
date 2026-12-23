@@ -346,7 +346,12 @@ func (m *Model) Spec(p project.Context, commandName string, kind dockerspec.Kind
 	spec.Kind = kind
 	if len(command.Exec) > 0 {
 		// devtools.toml exec replaces the container command, like Compose command.
-		spec.Cmd = append([]string(nil), command.Exec...)
+		// Its values arrive with the launcher, so only the environment has them.
+		expanded, e := project.ExpandExec(command.Exec, nil)
+		if e != nil {
+			return dockerspec.Spec{}, []dockerspec.Rejection{{Service: spec.Service, Field: "exec", Reason: fmt.Sprintf("of commands.%s cannot use ${...}; bindings arrive as environment variables, and $${NAME} passes ${NAME} on to a shell in the container", commandName)}}
+		}
+		spec.Cmd = expanded
 	}
 	spec.Values = dockerspec.Values{Env: command.Env, Bundle: command.Bundle, Inject: command.Inject, ValuesUpdate: command.ValuesUpdate}
 	for name, b := range command.Bind {

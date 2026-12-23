@@ -177,7 +177,7 @@ func (a *upstreamAttempt) classify(err error) (category, phase string) {
 		category = UpstreamUpgradeFailed
 	case timeout && phase == UpstreamPhaseDial:
 		category = UpstreamConnectTimeout
-	case ports.Refused(err):
+	case ports.Refused(err) || unresolved(err):
 		category = UpstreamConnectionRefused
 	case addressUnavailableError(err):
 		category = UpstreamAddressUnavailable

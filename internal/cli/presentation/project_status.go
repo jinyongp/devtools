@@ -7,6 +7,39 @@ import (
 	"github.com/jinyongp/devtools/internal/cliui"
 )
 
+// composeBlocks shows the Compose services Docker mode runs and the
+// addresses that reach them.
+func composeBlocks(value any) []cliui.Block {
+	docker, _ := value.(map[string]any)
+	var blocks []cliui.Block
+	if services, _ := docker["services"].([]any); len(services) > 0 {
+		columns := []ViewColumn{{"command", "Command", ""}, {"service", "Service", ""}, {"state", "State", "state"}}
+		for _, value := range services {
+			if service, _ := value.(map[string]any); text(service["health"]) != "" {
+				columns = append(columns, ViewColumn{"health", "Health", ""})
+				break
+			}
+		}
+		blocks = append(blocks, cliui.Section(cliui.Literal("Compose services"), inventoryTable(inventoryLayout{columns: columns, adaptive: true}, services)))
+	}
+	ingress, _ := docker["ingress"].(map[string]any)
+	var fields []cliui.Field
+	proxies, _ := ingress["proxies"].([]any)
+	for _, value := range proxies {
+		proxy, _ := value.(map[string]any)
+		if url := text(proxy["url"]); url != "" {
+			fields = append(fields, cliui.Field{Label: cliui.Literal(text(proxy["name"])), Value: cliui.Literal(url)})
+		}
+	}
+	if url := text(ingress["dashboard"]); url != "" {
+		fields = append(fields, cliui.Field{Label: cliui.Literal("Dashboard"), Value: cliui.Literal(url)})
+	}
+	if len(fields) > 0 {
+		blocks = append(blocks, cliui.Section(cliui.Literal("Addresses"), cliui.Fields(fields...)))
+	}
+	return blocks
+}
+
 func projectInspectionView(data map[string]any) cliui.Document {
 	blocks := []cliui.Block{cliui.Heading(cliui.Literal("Project status"), 1)}
 	blocks = append(blocks, selectedFields(data, "profile", "directory"))
@@ -122,7 +155,9 @@ func projectInspectionView(data map[string]any) cliui.Document {
 	if len(other) > 0 {
 		blocks = append(blocks, cliui.Section(cliui.Literal("Tracked executions"), inventoryTable(inventoryLayout{columns: []ViewColumn{{"command", "Command", ""}, {"mode", "Mode", ""}, {"state", "State", "state"}, {"control.state", "Control", ""}, {"id", "Execution ID", ""}}}, other)))
 	}
-	if len(rows) == 0 && len(other) == 0 && len(interrupted) == 0 && data["complete"] != false {
+	compose := composeBlocks(data["docker"])
+	blocks = append(blocks, compose...)
+	if len(rows) == 0 && len(other) == 0 && len(interrupted) == 0 && len(compose) == 0 && data["complete"] != false {
 		blocks = append(blocks, cliui.Paragraph(cliui.Literal("No active executions or assigned services.")))
 	}
 	diagnostics, _ := data["diagnostics"].([]any)

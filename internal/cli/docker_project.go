@@ -163,6 +163,10 @@ func (a *App) callControl(ctx context.Context, profile string, request dockermod
 type dockerLifecycleOutput struct {
 	lifecycle.Result
 	Docker dockerctl.Result `json:"docker"`
+	// Addresses reach the services this request started.
+	Addresses []dockermode.IngressProxy `json:"addresses,omitempty"`
+	// NextActions are what a service that did start still needs.
+	NextActions []protocol.Remedy `json:"next_actions,omitempty"`
 }
 
 func (a *App) dockerLifecycle(ctx context.Context, request Request, action string) (any, *protocol.Error) {
@@ -206,11 +210,16 @@ func (a *App) dockerLifecycle(ctx context.Context, request Request, action strin
 		result = dockerctl.Result{Op: action, RequestID: id, Items: []dockerctl.Item{}}
 	}
 	out := dockerLifecycleOutput{Result: lifecycle.Result{Action: action, Profile: p.Profile, Directory: p.Root, Replayed: result.Replayed, Items: []lifecycle.Item{}}, Docker: result}
+	ready := map[string]bool{}
 	for _, item := range result.Items {
 		converted := lifecycle.Item{Command: item.Command, Changed: item.Changed}
 		switch item.Status {
 		case dockerctl.StatusStarted, dockerctl.StatusReplaced, dockerctl.StatusRunning:
 			converted.Status = "ready"
+			ready[item.Service] = true
+			if len(item.Next) > 0 {
+				out.NextActions = append(out.NextActions, protocol.Action{Argv: item.Next, Message: item.Command + ": " + item.Reason, Effect: "system_write", Relation: protocol.ManualAction}.Remedy(protocol.InvocationContext{}))
+			}
 		case dockerctl.StatusStopped:
 			converted.Status = "stopped"
 		case dockerctl.StatusAbsent:
@@ -234,6 +243,17 @@ func (a *App) dockerLifecycle(ctx context.Context, request Request, action strin
 		out.Changed = out.Changed || item.Changed
 		out.Items = append(out.Items, converted)
 	}
+	if len(ready) > 0 && len(p.DockerProxies) > 0 {
+		// The services run either way; `project status` explains a gateway
+		// that has no address.
+		if ingress, err := a.dockerAddresses(ctx, p); err == nil {
+			for _, proxy := range ingress.Proxies {
+				if ready[proxy.Service] {
+					out.Addresses = append(out.Addresses, proxy)
+				}
+			}
+		}
+	}
 	return out, nil
 }
 
@@ -247,8 +267,8 @@ func (a *App) dockerStatus(ctx context.Context, request Request) (any, *protocol
 	if _, err := dockerTargets(p, request.Args, []string{"project", "status"}); err != nil {
 		return nil, err
 	}
-	var status dockerctl.Status
-	if err := a.callControl(ctx, p.Profile, dockermode.Request{Op: "services"}, &status); err != nil {
+	status, err := a.dockerRecords(ctx, p.Profile, &p)
+	if err != nil {
 		return nil, err
 	}
 	if len(request.Args) > 0 {
@@ -261,6 +281,9 @@ func (a *App) dockerStatus(ctx context.Context, request Request) (any, *protocol
 		status.Services = append([]dockerctl.ServiceStatus{}, selected...)
 	}
 	next := []protocol.Remedy{}
+	if c := status.Ingress.Condition; c != nil && len(c.Next) > 0 {
+		next = append(next, protocol.Action{Argv: c.Next, Message: c.Message, Effect: "system_write", Relation: protocol.ManualAction}.Remedy(protocol.InvocationContext{}))
+	}
 	for _, s := range status.Services {
 		if len(s.Next) > 0 {
 			// `project logs` reads; `project up` starts a container.
@@ -488,6 +511,11 @@ func (a *App) controlHandler(base dockermode.Status, client *dockermode.EngineCl
 		case "services":
 			status, err := c.Status(ctx, managedServices(base.Directory))
 			return status, failure(err)
+		case "published":
+			published, err := c.Published(ctx, r.Service, r.Port)
+			return published, failure(err)
+		case "gateway":
+			return nil, &dockermode.Failure{Code: "invalid_request", Message: "the devtools service runs the gateway"}
 		case "logs":
 			if len(r.Commands) != 1 {
 				return nil, &dockermode.Failure{Code: "invalid_request", Message: "name one command"}

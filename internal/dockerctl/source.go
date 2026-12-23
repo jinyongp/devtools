@@ -118,9 +118,9 @@ func (m matcher) reincludes() bool {
 }
 
 // writeSource streams root as a tar archive with paths relative to root,
-// leaving out ignored files. Links are archived as links; sockets and
-// devices are skipped.
-func writeSource(w io.Writer, root string, ignore []string) error {
+// leaving out ignored files; a root that is a single file is archived as
+// name. Links are archived as links; sockets and devices are skipped.
+func writeSource(w io.Writer, root, name string, ignore []string) error {
 	m, err := newMatcher(ignore)
 	if err != nil {
 		return err
@@ -130,8 +130,11 @@ func writeSource(w io.Writer, root string, ignore []string) error {
 		return err
 	}
 	tw := tar.NewWriter(w)
+	if info.IsDir() != (name == "") {
+		return fmt.Errorf("%s changed between a file and a directory while it was copied", filepath.Base(root))
+	}
 	if !info.IsDir() {
-		if err := addFile(tw, root, filepath.Base(root), info); err != nil {
+		if err := addFile(tw, root, name, info); err != nil {
 			return err
 		}
 		return tw.Close()

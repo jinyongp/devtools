@@ -45,7 +45,10 @@ type InputRecord struct {
 	Version string                 `json:"version"`
 	Select  dockerlaunch.Selection `json:"select"`
 	// Sources names the stored value each secret file holds.
-	Sources     map[string]string `json:"sources,omitempty"`
+	Sources map[string]string `json:"sources,omitempty"`
+	// Proxies are the public addresses the service received, which may
+	// differ from the ones published now.
+	Proxies     map[string]string `json:"proxies,omitempty"`
 	DeliveredAt *time.Time        `json:"delivered_at,omitempty"`
 	// Secret is set when the input held secret values, whose logs Devtools
 	// shows only masked.

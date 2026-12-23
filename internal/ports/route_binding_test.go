@@ -10,6 +10,7 @@ import (
 	"github.com/jinyongp/devtools/internal/project"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/tasks"
+	"github.com/jinyongp/devtools/internal/values"
 )
 
 func bindingProject(t *testing.T) project.Context {
@@ -61,6 +62,18 @@ func TestTypedBindingsPreserveNumberAndPreferConfiguredHTTPS(t *testing.T) {
 	}
 	st.Network.Routes = append(st.Network.Routes, network.GlobalRoute{ID: tasks.ID(), Name: "collision", Host: "api.localhost", Listener: "default", DNS: "external", Reservation: "unallocated"})
 	if _, e := st.Bind(p, c, "", nil); e == nil || e.Code != "host_conflict" {
+		t.Fatal(e)
+	}
+}
+func TestBindURLsUseGatewayAddresses(t *testing.T) {
+	template := "${bind.PUBLIC_URL}/callback"
+	c := project.Command{Bind: map[string]project.Binding{"PUBLIC_URL": {Proxy: "api"}, "CALLBACK": {Template: &template}}}
+	bound, e := BindURLs(c, map[string]string{"api": "https://api.p1.app.localhost:4000"}, "", &values.State{})
+	expected := map[string]string{"PUBLIC_URL": "https://api.p1.app.localhost:4000", "CALLBACK": "https://api.p1.app.localhost:4000/callback"}
+	if e != nil || !reflect.DeepEqual(bound, expected) {
+		t.Fatal(bound, e)
+	}
+	if _, e := BindURLs(c, map[string]string{}, "", &values.State{}); e == nil || e.Code != "route_not_found" {
 		t.Fatal(e)
 	}
 }

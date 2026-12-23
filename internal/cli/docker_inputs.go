@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jinyongp/devtools/internal/composeadapter"
@@ -13,6 +14,7 @@ import (
 	"github.com/jinyongp/devtools/internal/dockermode"
 	"github.com/jinyongp/devtools/internal/dockerspec"
 	"github.com/jinyongp/devtools/internal/maintenance"
+	"github.com/jinyongp/devtools/internal/ports"
 	"github.com/jinyongp/devtools/internal/project"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/values"
@@ -97,6 +99,7 @@ func (a *App) dockerInputs(ctx context.Context, p project.Context, composeProjec
 		return nil, e
 	}
 	root := maintenance.Root(profiles)
+	var urls map[string]string
 	inputs := map[string]dockerlaunch.Input{}
 	total := 0
 	for _, service := range order {
@@ -118,7 +121,20 @@ func (a *App) dockerInputs(ctx context.Context, p project.Context, composeProjec
 				args = append(args, "--bundle", selection)
 			}
 		}
-		in, e := prepareDockerInput(ctx, root, p.Profile, command, env, selection, spec, snapshot.Config.Commands[command].Requirements)
+		for _, binding := range spec.Values.Bind {
+			if binding.Proxy == "" || urls != nil {
+				continue
+			}
+			ingress, e := a.dockerAddresses(ctx, p)
+			if e != nil {
+				return nil, e
+			}
+			urls = map[string]string{}
+			for _, proxy := range ingress.Proxies {
+				urls[proxy.Name] = proxy.URL
+			}
+		}
+		in, e := prepareDockerInput(ctx, root, p.Profile, command, env, selection, spec, snapshot.Config.Commands[command], urls)
 		in.Select = dockerlaunch.Selection{Env: env, Bundle: selection, Args: args}
 		if e != nil {
 			return nil, e
@@ -147,8 +163,10 @@ func valueSource(slots []vault.SlotReference, key string) string {
 }
 
 // prepareDockerInput reads one service's values from the profile as the
-// host launcher would select them, and adds its Compose secret files.
-func prepareDockerInput(ctx context.Context, root, profile, command, env, selection string, spec dockerspec.Spec, required project.Requirements) (dockerlaunch.Input, *protocol.Error) {
+// host launcher would select them, and adds its Compose secret files and its
+// bindings, which urls gives the public proxy addresses for.
+func prepareDockerInput(ctx context.Context, root, profile, command, env, selection string, spec dockerspec.Spec, definition project.Command, urls map[string]string) (dockerlaunch.Input, *protocol.Error) {
+	required := definition.Requirements
 	snapshot, e := values.CaptureCurrent(ctx, root, profile, env, true, time.Now(), selection)
 	if e != nil {
 		return dockerlaunch.Input{}, e
@@ -200,16 +218,40 @@ func prepareDockerInput(ctx context.Context, root, profile, command, env, select
 	}
 	in := dockerlaunch.Input{}
 	patterns := map[string]bool{}
+	delivered := values.InputSpec{Selection: selection, Inject: spec.Values.Inject}
+	bound, e := ports.BindURLs(definition, urls, env, state)
+	if e != nil {
+		return dockerlaunch.Input{}, e
+	}
+	for key, value := range bound {
+		in.Env = append(in.Env, key+"="+value)
+		delivered.Shadowed = append(delivered.Shadowed, key)
+		if binding := definition.Bind[key]; binding.Template != nil {
+			_, _ = project.Expand(*binding.Template, func(ref string) (string, bool) {
+				if name, ok := strings.CutPrefix(ref, "var."); ok {
+					delivered.Bindings = append(delivered.Bindings, name)
+				}
+				return "", true
+			})
+		} else {
+			if in.Proxies == nil {
+				in.Proxies = map[string]string{}
+			}
+			in.Proxies[binding.Proxy] = value
+		}
+	}
 	if spec.Values.Inject {
 		for key, value := range all {
+			if _, replaced := bound[key]; replaced {
+				continue
+			}
 			in.Env = append(in.Env, key+"="+value)
 			if secretKeys[key] && value != "" {
 				patterns[value] = true
 			}
 		}
-		sort.Strings(in.Env)
 	}
-	var files []string
+	sort.Strings(in.Env)
 	for _, secret := range spec.Secrets {
 		value, ok := all[secret.Vault]
 		if !ok || !secretKeys[secret.Vault] {
@@ -223,7 +265,7 @@ func prepareDockerInput(ctx context.Context, root, profile, command, env, select
 			file.GID, _ = strconv.Atoi(secret.GID)
 		}
 		in.Files = append(in.Files, file)
-		files = append(files, secret.Vault)
+		delivered.Bindings = append(delivered.Bindings, secret.Vault)
 		if source := valueSource(snapshot.Metadata().Slots, secret.Vault); source != "" {
 			if in.Sources == nil {
 				in.Sources = map[string]string{}
@@ -237,7 +279,7 @@ func prepareDockerInput(ctx context.Context, root, profile, command, env, select
 	for value := range patterns {
 		in.Patterns = append(in.Patterns, []byte(value))
 	}
-	version, err := values.NewInputVersion(snapshot.Metadata(), env, values.InputSpec{Selection: selection, Inject: spec.Values.Inject, Bindings: files})
+	version, err := values.NewInputVersion(snapshot.Metadata(), env, delivered)
 	if err != nil {
 		return dockerlaunch.Input{}, values.VaultError(ctx, err)
 	}

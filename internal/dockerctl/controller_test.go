@@ -158,6 +158,7 @@ func newFixture(t *testing.T) *fixture {
 	f.write("app/sub/keep.txt", "keep")
 	f.write("app/.index.html.swp", "editor")
 	f.write("app/skip.log", "ignored")
+	f.write("settings.txt", "first")
 	f.engine = &faulty{Engine: dockerengine.New("/var/run/docker.sock")}
 	f.c = &Controller{Engine: f.engine, Store: Store{Root: filepath.Join(t.TempDir(), "state")}, Project: f.project, EngineID: "engine-test", Workspace: f.workspace,
 		Guide: []string{"docker", "compose", "-p", f.project, "exec", "devtools", "dvt"}, StopTimeout: time.Second, ReadyTimeout: 20 * time.Second}
@@ -171,7 +172,10 @@ func newFixture(t *testing.T) *fixture {
 	api := base("api", "sleep", "3600")
 	api.Env = map[string]string{"GREETING": "hi"}
 	api.DependsOn = []dockerspec.Dependency{{Service: "db", Condition: "service_healthy"}}
-	api.Sync = []dockerspec.Sync{{Path: "app", Target: "/app", Action: "sync", Ignore: []string{"*.log"}}}
+	api.Sync = []dockerspec.Sync{
+		{Path: "app", Target: "/app", Action: "sync", Ignore: []string{"*.log"}},
+		{Path: "settings.txt", Target: "/etc/app/settings.txt", Action: "sync"},
+	}
 	migrate := base("migrate", "sh", "-c", "ls /data; echo to-stderr >&2; exit 4")
 	migrate.Volumes = []dockerspec.Volume{{Type: "volume", Name: "data", Target: "/data"}}
 	migrate.DependsOn = []dockerspec.Dependency{{Service: "db", Condition: "service_healthy"}}
@@ -359,6 +363,7 @@ func TestReplaceCopiesCurrentSourcesAndKeepsDependencies(t *testing.T) {
 	// Changed while Watch was not running: a new file, an edit, a deletion.
 	f.write("app/index.html", "two")
 	f.write("app/new.txt", "new")
+	f.write("settings.txt", "second")
 	if err := os.Remove(filepath.Join(f.workspace, "app", "sub", "keep.txt")); err != nil {
 		t.Fatal(err)
 	}
@@ -375,6 +380,9 @@ func TestReplaceCopiesCurrentSourcesAndKeepsDependencies(t *testing.T) {
 	}
 	if body := docker(t, "exec", api, "cat", "/app/index.html"); body != "two" {
 		t.Fatalf("index %q", body)
+	}
+	if body := docker(t, "exec", api, "cat", "/etc/app/settings.txt"); body != "second" {
+		t.Fatalf("watched file %q", body)
 	}
 	if got := f.owned("db"); len(got) != 1 || got[0] != db {
 		t.Fatalf("db was touched: %v (was %s)", got, db)
@@ -804,7 +812,7 @@ func TestSourceReincludesBelowIgnoredDirectory(t *testing.T) {
 		}
 	}
 	var archive bytes.Buffer
-	if err := writeSource(&archive, root, []string{"sub", "!sub/keep.txt"}); err != nil {
+	if err := writeSource(&archive, root, "", []string{"sub", "!sub/keep.txt"}); err != nil {
 		t.Fatal(err)
 	}
 	var names []string

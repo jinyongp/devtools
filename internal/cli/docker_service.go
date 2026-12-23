@@ -84,7 +84,22 @@ func (a *App) registerDocker(version, commit string) {
 	a.commands = append(a.commands,
 		Command{Name: "docker serve", Description: "Run the devtools service of a Docker mode project inside the official image until it is stopped.", Options: dockerProjectOptions(), Output: dockerStoppedOutput(), Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 			status := base(serveService.role, r)
-			return a.runDockerService(ctx, streams, serveService, status, func(context.Context) dockermode.Status { return status }, nil, nil)
+			gateway := &dockerGateway{app: a, base: status, log: func(line string) {
+				_, _ = fmt.Fprintf(streams.Err, "devtools docker serve: %s\n", line)
+			}}
+			done := make(chan struct{})
+			started := false
+			result, e := a.runDockerService(ctx, streams, serveService, status, func(context.Context) dockermode.Status { return status }, gateway.handle, func() {
+				started = true
+				go func() {
+					defer close(done)
+					gateway.run(ctx)
+				}()
+			})
+			if started && ctx.Err() != nil {
+				<-done
+			}
+			return result, e
 		}},
 		Command{Name: "docker serve check", Description: "Report whether Docker mode is ready: the devtools service, the control channel, the engine and the mounted checkout.", Options: []Option{}, Output: itemOutput(dockerReadinessSchema()), Run: func(ctx context.Context, _ IO, _ Request) (any, *protocol.Error) {
 			return a.dockerServeCheck(ctx)
@@ -297,6 +312,15 @@ func (a *App) dockerServeCheck(ctx context.Context) (any, *protocol.Error) {
 	snapshot, condition := dockermode.ReadProject(ctx, a.composeRunner(), serve.Directory, serve.Project, dockerGuide(serve.Project))
 	if condition != nil {
 		return nil, dockerConditionError(*condition, "")
+	}
+	var gateway struct {
+		Condition *dockermode.Condition `json:"condition"`
+	}
+	if err := dockermode.Call(ctx, servePath, dockermode.Request{Op: "gateway"}, &gateway); err != nil {
+		return nil, dockerUnavailable(serveService, nil)
+	}
+	if gateway.Condition != nil {
+		return nil, dockerConditionError(*gateway.Condition, "")
 	}
 	return map[string]any{"item": map[string]any{"project": snapshot.Project, "revision": snapshot.Revision, "commands": snapshot.Commands, "serve": serve, "control": control}}, nil
 }

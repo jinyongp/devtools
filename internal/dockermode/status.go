@@ -58,6 +58,9 @@ type Request struct {
 	Commands   []string `json:"commands,omitempty"`
 	NewVolumes []string `json:"new_volumes,omitempty"`
 	Tail       int      `json:"tail,omitempty"`
+	// Service and Port name the gateway's Compose service and container port.
+	Service string `json:"service,omitempty"`
+	Port    int    `json:"port,omitempty"`
 	// Profile, ProfileID and StorageGeneration name the Devtools profile the
 	// request comes from; the control service keeps records per profile.
 	// Profile is the storage name and ProfileName the name the user sees;
@@ -101,7 +104,9 @@ func (f *Failure) Error() string { return f.Message }
 type Handler func(ctx context.Context, request Request) (any, error)
 
 // Operations is what a Handler may be asked for besides status.
-var Operations = []string{"up", "restart", "down", "run", "services", "logs", "password"}
+// The devtools service answers "gateway" with the state of its HTTPS gateway;
+// the control service answers "published" with the gateway's host port.
+var Operations = []string{"up", "restart", "down", "run", "services", "logs", "password", "published", "gateway"}
 
 // Refusal is returned before any effect when a connection may not use the
 // channel.

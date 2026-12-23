@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -51,6 +52,16 @@ type dockerFixture struct {
 	root, workspace string
 	api             atomic.Value
 	delay           atomic.Int64
+	// gateway is the port the gateway listens on; published is the host port
+	// the engine reports for it, or zero.
+	gateway   int
+	published atomic.Int64
+}
+
+// config writes devtools.toml with the fixture's gateway port.
+func (f *dockerFixture) config(t *testing.T, body string) {
+	t.Helper()
+	f.write(t, "devtools.toml", body+"[ingress]\nport = "+strconv.Itoa(f.gateway)+"\n")
 }
 
 func newDockerFixture(t *testing.T, root string) *dockerFixture {
@@ -60,7 +71,13 @@ func newDockerFixture(t *testing.T, root string) *dockerFixture {
 	if err := os.MkdirAll(filepath.Join(f.workspace, "app"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	f.write(t, "devtools.toml", "profile = \"app\"\n[commands.api]\ncompose = { service = \"api\" }\nvars = [\"API_URL\"]\n")
+	free, err := net.Listen("tcp4", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.gateway = free.Addr().(*net.TCPAddr).Port
+	_ = free.Close()
+	f.config(t, "profile = \"app\"\n[commands.api]\ncompose = { service = \"api\" }\nvars = [\"API_URL\"]\n")
 	f.write(t, "compose.yaml", "services: {}\n")
 	f.write(t, ".env", "TAG=1\n")
 	return f
@@ -109,11 +126,25 @@ func (f *dockerFixture) engine(t *testing.T) string {
 		t.Fatal(err)
 	}
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
+		path := r.URL.Path
+		if version, rest, ok := strings.Cut(strings.TrimPrefix(path, "/"), "/"); ok && strings.HasPrefix(version, "v1.") {
+			path = "/" + rest
+		}
+		switch path {
 		case "/version":
 			_ = json.NewEncoder(w).Encode(map[string]string{"ApiVersion": f.api.Load().(string), "Version": "29.4.1"})
 		case "/info":
 			_ = json.NewEncoder(w).Encode(map[string]string{"ID": "engine-1"})
+		case "/containers/json":
+			_, _ = io.WriteString(w, `[{"Id":"gateway","State":"running","Labels":{"com.docker.compose.project":"p1","com.docker.compose.service":"devtools"}}]`)
+		case "/containers/gateway/json":
+			bindings := "null"
+			if port := f.published.Load(); port != 0 {
+				bindings = fmt.Sprintf(`[{"HostIp":"127.0.0.1","HostPort":"%d"}]`, port)
+			}
+			fmt.Fprintf(w, `{"Id":"gateway","State":{"Status":"running","Running":true},"NetworkSettings":{"Ports":{"%d/tcp":%s}}}`, f.gateway, bindings)
+		case "/volumes":
+			_, _ = io.WriteString(w, `{"Volumes":[]}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -390,7 +421,7 @@ func TestDockerModeBoot(t *testing.T) {
 
 	// Atomic host edits are read by the next check: both revisions follow
 	// the files and the controller keeps its process.
-	f.write(t, "devtools.toml", "profile = \"app\"\n[commands.api]\ncompose = { service = \"api\" }\nvars = [\"API_URL\", \"DEBUG\"]\n")
+	f.config(t, "profile = \"app\"\n[commands.api]\ncompose = { service = \"api\" }\nvars = [\"API_URL\", \"DEBUG\"]\n")
 	f.write(t, ".env", "TAG=2\n")
 	_, edited := serveCheck()
 	next := edited.Data.Item

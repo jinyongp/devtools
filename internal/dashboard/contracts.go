@@ -13,4 +13,7 @@ type Contracts struct {
 	// records of a profile, named by its storage name: the same ones
 	// `project status` shows. An empty name selects the served checkout's.
 	Docker func(context.Context, string) (any, *protocol.Error)
+	// Guide is the host command prefix that runs this Devtools in Docker
+	// mode; empty means the host's own `devtools`.
+	Guide string
 }

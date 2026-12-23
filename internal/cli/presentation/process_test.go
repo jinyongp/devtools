@@ -36,6 +36,34 @@ func TestProcessStatusSummarizesControlReadinessAndChangedInputs(t *testing.T) {
 	}
 }
 
+func TestComposeServicesShowStateAndAddresses(t *testing.T) {
+	proxies := []any{map[string]any{"name": "web", "service": "web", "url": "https://web.p1.app.localhost:4000"}}
+	status := renderFixed(t, "project status", map[string]any{
+		"profile": "app", "directory": "/workspace", "complete": true, "items": []any{}, "observations": []any{}, "diagnostics": []any{}, "next_actions": []any{},
+		"docker": map[string]any{
+			"services": []any{map[string]any{"command": "site", "service": "web", "state": "running", "health": "healthy"}},
+			"ingress":  map[string]any{"dashboard": "https://devtools.p1.app.localhost:4000", "proxies": proxies},
+		},
+	})
+	for _, want := range []string{"Compose services", "site", "healthy", "https://web.p1.app.localhost:4000", "https://devtools.p1.app.localhost:4000"} {
+		if !strings.Contains(status, want) {
+			t.Fatalf("missing %q: %s", want, status)
+		}
+	}
+	if strings.Contains(status, "No active executions") {
+		t.Fatal(status)
+	}
+	up := renderFixed(t, "project up", map[string]any{
+		"action": "up", "profile": "app", "directory": "/workspace", "changed": true, "items": []any{map[string]any{"command": "site", "status": "ready"}}, "addresses": proxies,
+		"next_actions": []any{map[string]any{"message": "site: needs a step", "state": "ready", "argv": []any{"docker", "compose", "ps"}, "required_inputs": []any{}}},
+	})
+	for _, want := range []string{"https://web.p1.app.localhost:4000", "site: needs a step", "docker compose ps"} {
+		if !strings.Contains(up, want) {
+			t.Fatalf("missing %q: %s", want, up)
+		}
+	}
+}
+
 func TestSavedProcessRequestShowsRecordedResultWithoutAdvertisingLiveControl(t *testing.T) {
 	data := map[string]any{"item": map[string]any{"request_id": "request-id", "state": "completed", "result": map[string]any{
 		"item": map[string]any{"id": "execution-id", "command": "dev:web", "state": "running", "control": map[string]any{"stop": true}, "input_version": "INTERNAL-INPUT"},

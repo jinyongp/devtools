@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"os"
@@ -266,7 +267,17 @@ type Server struct {
 	stop          func()
 	results       map[string]cachedQuery
 	assetRoot     *os.Root
+	guide         string
 }
+
+// loginCommand is what a user runs for a new login link.
+func (s *Server) loginCommand() string {
+	if s.guide == "" {
+		return defaultCommand
+	}
+	return s.guide + " dashboard"
+}
+
 type cachedQuery struct {
 	Stamp   string
 	Expires time.Time
@@ -301,6 +312,7 @@ func serve(ctx context.Context, dir, data string, assetRoot *os.Root, ready func
 		s.resolveAction = contracts[0].ResolveAction
 		s.collection = contracts[0].Collection
 		s.docker = contracts[0].Docker
+		s.guide = contracts[0].Guide
 	}
 	s.stop = func() {
 		go func() {
@@ -327,8 +339,13 @@ func serve(ctx context.Context, dir, data string, assetRoot *os.Root, ready func
 	return e
 }
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	origin := s.registry.Address
-	if r.Host != strings.TrimPrefix(origin, "http://") || (r.Header.Get("Origin") != "" && r.Header.Get("Origin") != origin) {
+	s.serveOrigin(w, r, s.registry.Address)
+}
+
+// serveOrigin answers requests addressed to exactly origin.
+func (s *Server) serveOrigin(w http.ResponseWriter, r *http.Request, origin string) {
+	_, authority, _ := strings.Cut(origin, "://")
+	if authority == "" || r.Host != authority || (r.Header.Get("Origin") != "" && r.Header.Get("Origin") != origin) {
 		http.Error(w, "Forbidden", 403)
 		return
 	}
@@ -389,7 +406,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		delete(s.boot, v.Token)
 		if !ok || time.Now().After(expires) {
 			s.mu.Unlock()
-			http.Error(w, "Link expired. Run devtools dashboard for a new link.", 401)
+			http.Error(w, "Link expired. Run "+s.loginCommand()+" for a new link.", 401)
 			return
 		}
 		k := token()
@@ -417,7 +434,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mu.Unlock()
 		if !valid {
-			http.Error(w, "Session expired. Run devtools dashboard for a new link.", 401)
+			http.Error(w, "Session expired. Run "+s.loginCommand()+" for a new link.", 401)
 			return
 		}
 		if r.URL.Path == "/api/actions" {
@@ -574,9 +591,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				c := p.Commands[name]
 				item := map[string]any{"name": name, "env": c.Env, "inject": c.Inject, "serve": c.Serve, "mode": c.Mode()}
 				if c.Docker() {
-					// This dashboard runs on the host, which never operates Docker.
-					// The browser has no working directory, so name the checkout.
-					item["guidance"] = "docker compose --project-directory " + guidanceWord(p.Root) + " exec devtools dvt project up " + guidanceWord(name)
+					// A dashboard on the host never operates Docker. The browser has
+					// no working directory, so name the checkout; inside the
+					// devtools service that path is not one the host knows.
+					guide := s.guide
+					if guide == "" {
+						guide = "docker compose --project-directory " + guidanceWord(p.Root) + " exec devtools dvt"
+					}
+					item["guidance"] = guide + " project up " + guidanceWord(name)
 				}
 				commands = append(commands, item)
 			}
@@ -745,6 +767,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if e != nil {
 		http.NotFound(w, r)
 		return
+	}
+	if name == "index.html" {
+		b = bytes.Replace(b, []byte(`content="`+defaultCommand+`"`), []byte(`content="`+html.EscapeString(s.loginCommand())+`"`), 1)
 	}
 	switch filepath.Ext(name) {
 	case ".js":

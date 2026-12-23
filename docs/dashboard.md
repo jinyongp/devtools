@@ -21,6 +21,17 @@ Keep the login link private: its session can manage every profile for the curren
 The entry link is valid for five minutes and one use; the browser session
 lasts eight idle hours or until the server stops.
 
+In Docker mode the `devtools` service serves the dashboard itself over HTTPS, at
+the address `project status` shows. Print a login link from the host:
+
+```sh
+docker compose exec devtools dvt dashboard
+```
+
+Expired links and sessions name this command. The dashboard runs as long as the
+service does, so `dashboard stop` is refused with `docker compose stop devtools`.
+The process page lists the Compose services with their addresses and next steps.
+
 ## Browse tasks and dependencies
 
 Use the **Profile** selector to choose a profile. The central list opens item

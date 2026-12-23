@@ -82,6 +82,10 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 		if json.Unmarshal(data, &message) != nil || message.Message == "" {
 			message.Message = strings.TrimSpace(string(data))
 		}
+		if message.Message == "" {
+			// A HEAD answer carries no body.
+			message.Message = method + " " + path + ": " + http.StatusText(response.StatusCode)
+		}
 		return nil, &Error{Status: response.StatusCode, Message: message.Message}
 	}
 	return response, nil
@@ -255,6 +259,11 @@ type Container struct {
 			NetworkID string   `json:"NetworkID"`
 			Aliases   []string `json:"Aliases"`
 		} `json:"Networks"`
+		// Ports maps "8443/tcp" to the host addresses that reach it.
+		Ports map[string][]struct {
+			HostIP   string `json:"HostIp"`
+			HostPort string `json:"HostPort"`
+		} `json:"Ports"`
 	} `json:"NetworkSettings"`
 }
 

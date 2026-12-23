@@ -265,6 +265,12 @@ func mutationPurposeView(d Definition, data map[string]any) cliui.Document {
 	if rows, ok := data["items"].([]any); ok && len(rows) > 0 {
 		blocks = append(blocks, batchTable(rows))
 	}
+	if d.Command == "project up" || d.Command == "project restart" {
+		blocks = append(blocks, composeBlocks(map[string]any{"ingress": map[string]any{"proxies": data["addresses"]}})...)
+		if actions, ok := actionBlocks(data["next_actions"]); ok {
+			blocks = append(blocks, actions...)
+		}
+	}
 	if preview {
 		blocks = append(blocks, selectedFields(data, "candidate_digest", "revision", "apply_digest", "digest"))
 		if item["digest"] != nil {

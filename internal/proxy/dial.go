@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -56,9 +57,22 @@ func (r failedReader) Read([]byte) (int, error) { return 0, r.err }
 // tries it once and fails without waiting.
 type loopbackDialer struct {
 	dial func(ctx context.Context, network, address string) (net.Conn, error)
+	// services dials Compose service names on the project network instead of
+	// loopback addresses. A service being replaced has no address for a
+	// moment, which counts as refusing.
+	services bool
 
 	mu   sync.Mutex
 	down map[string]bool
+}
+
+func (d *loopbackDialer) refused(err error) bool {
+	return ports.Refused(err) || d.services && unresolved(err)
+}
+
+func unresolved(err error) bool {
+	var lookup *net.DNSError
+	return errors.As(err, &lookup)
 }
 
 func newLoopbackDialer() *loopbackDialer {
@@ -105,7 +119,7 @@ func (d *loopbackDialer) DialContext(ctx context.Context, network, address strin
 	if err != nil {
 		return nil, fmt.Errorf("invalid upstream address")
 	}
-	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+	if ip := net.ParseIP(host); !d.services && (ip == nil || !ip.IsLoopback()) {
 		return nil, fmt.Errorf("upstream is not loopback")
 	}
 	stats, _ := ctx.Value(dialStatsKey{}).(*dialStats)
@@ -128,7 +142,7 @@ func (d *loopbackDialer) DialContext(ctx context.Context, network, address strin
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if !ports.Refused(err) || stats.single {
+		if !d.refused(err) || stats.single {
 			return nil, err
 		}
 		remaining := time.Until(deadline)

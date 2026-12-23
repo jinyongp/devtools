@@ -37,6 +37,9 @@ func (a *App) registerDashboard() {
 				return nil, err
 			}
 			profile := r.Options["profile"]
+			if dockerMode() {
+				return a.dockerDashboard(ctx, action, profile)
+			}
 			if action == "start" {
 				p, err := a.resolveStoredProject(".", profile)
 				if err == nil {

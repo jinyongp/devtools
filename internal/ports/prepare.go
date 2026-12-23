@@ -273,6 +273,45 @@ func (st *State) bind(p project.Context, c project.Command, env string, state *v
 			out[key] = network.BackendURL(assignment.Port)
 		}
 	}
+	if e := bindTemplates(c, keys, env, state, out, pending); e != nil {
+		return nil, nil, e
+	}
+	return out, pending, nil
+}
+
+// BindURLs resolves the bindings of a Compose target, whose proxies are
+// served by the Docker mode gateway at urls instead of by a host listener.
+func BindURLs(c project.Command, urls map[string]string, env string, state *values.State) (map[string]string, *protocol.Error) {
+	secrets, e := state.List(values.Secret, env)
+	if e != nil {
+		return nil, e
+	}
+	keys, out := []string{}, map[string]string{}
+	for key, binding := range c.Bind {
+		for _, secret := range secrets {
+			if secret.Key == key {
+				return nil, fail("binding_conflict")
+			}
+		}
+		keys = append(keys, key)
+		if binding.Template != nil {
+			continue
+		}
+		url, ok := urls[binding.Proxy]
+		if !ok {
+			return nil, fail("route_not_found")
+		}
+		out[key] = url
+	}
+	sort.Strings(keys)
+	if e := bindTemplates(c, keys, env, state, out, map[string]bool{}); e != nil {
+		return nil, e
+	}
+	return out, nil
+}
+
+// bindTemplates expands template bindings from the direct ones in out.
+func bindTemplates(c project.Command, keys []string, env string, state *values.State, out map[string]string, pending map[string]bool) *protocol.Error {
 	for _, key := range keys {
 		binding := c.Bind[key]
 		if binding.Template == nil {
@@ -300,7 +339,7 @@ func (st *State) bind(p project.Context, c project.Command, env string, state *v
 			return "", false
 		})
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
 		if deferred {
 			pending[key] = true
@@ -308,7 +347,7 @@ func (st *State) bind(p project.Context, c project.Command, env string, state *v
 		}
 		out[key] = value
 	}
-	return out, pending, nil
+	return nil
 }
 
 // CheckPrepared checks every frozen assignment before a replacement stops its

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"path/filepath"
 	"sort"
@@ -440,7 +441,7 @@ func inputRecord(spec dockerspec.Spec, r Request) *InputRecord {
 		return nil
 	}
 	in := r.Inputs[spec.Service]
-	return &InputRecord{Version: in.Version, Select: in.Select, Secret: len(in.Patterns) > 0, Sources: in.Sources}
+	return &InputRecord{Version: in.Version, Select: in.Select, Secret: len(in.Patterns) > 0, Sources: in.Sources, Proxies: in.Proxies}
 }
 
 // reprepare plans a resumed request again from the project as it is now
@@ -1011,6 +1012,13 @@ func (c *Controller) overlap(ctx context.Context, state *ProjectState, e *Execut
 	return nil, nil
 }
 
+// syncsFile reports whether a watched path is a single file, whose target
+// names the file rather than a directory.
+func (c *Controller) syncsFile(s dockerspec.Sync) bool {
+	info, err := os.Stat(filepath.Join(c.Workspace, filepath.FromSlash(s.Path)))
+	return err == nil && !info.IsDir()
+}
+
 func (c *Controller) config(e *Execution) dockerengine.ContainerConfig {
 	spec := e.Spec
 	labels := map[string]string{}
@@ -1047,6 +1055,11 @@ func (c *Controller) config(e *Execution) dockerengine.ContainerConfig {
 		}
 	}
 	for _, s := range spec.Sync {
+		// A volume cannot be mounted on a file, so a watched file is written
+		// into the container itself.
+		if c.syncsFile(s) {
+			continue
+		}
 		// A fresh anonymous volume per container: it starts empty, receives
 		// the current sources, and goes away with the container (`rm -v`).
 		config.HostConfig.Mounts = append(config.HostConfig.Mounts, dockerengine.Mount{Type: "volume", Target: s.Target, VolumeOptions: &dockerengine.VolumeOptions{NoCopy: true}})
@@ -1168,14 +1181,20 @@ func (c *Controller) fill(ctx context.Context, e *Execution) (*Item, error) {
 	}
 	for _, s := range e.Spec.Sync {
 		source := filepath.Join(c.Workspace, filepath.FromSlash(s.Path))
+		// Extracting a file from the root creates a missing parent directory,
+		// as Compose Watch does.
+		into, file := s.Target, ""
+		if c.syncsFile(s) {
+			into, file = "/", strings.TrimPrefix(path.Clean(s.Target), "/")
+		}
 		reader, writer := io.Pipe()
 		read := make(chan error, 1)
 		go func() {
-			err := writeSource(writer, source, s.Ignore)
+			err := writeSource(writer, source, file, s.Ignore)
 			read <- err
 			writer.CloseWithError(err)
 		}()
-		err := c.Engine.CopyTo(ctx, e.ContainerID, s.Target, reader)
+		err := c.Engine.CopyTo(ctx, e.ContainerID, into, reader)
 		reader.CloseWithError(err)
 		readErr := <-read
 		if readErr != nil {
@@ -1307,7 +1326,7 @@ func (c *Controller) start(ctx context.Context, state *ProjectState, e *Executio
 			return c.discard(ctx, e, "the launcher of "+e.Service+" did not start it: "+oneLine(err.Error()), nil)
 		}
 		delivered := c.now()
-		e.Input.Version, e.Input.Select, e.Input.DeliveredAt, e.Input.Secret, e.Input.Sources = in.Version, in.Select, &delivered, len(in.Patterns) > 0, in.Sources
+		e.Input.Version, e.Input.Select, e.Input.DeliveredAt, e.Input.Secret, e.Input.Sources, e.Input.Proxies = in.Version, in.Select, &delivered, len(in.Patterns) > 0, in.Sources, in.Proxies
 		c.Inputs.put(e.ContainerID, in, started)
 	}
 	if resumed {

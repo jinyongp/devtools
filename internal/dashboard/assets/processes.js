@@ -65,7 +65,13 @@ function dockerServices(panel,data) {
   const section=text("section","",panel);section.className="docker-services";
   text("h3","Compose services",section);
   if(data.docker_error){text("p","Records unavailable: "+data.docker_error.message,section);return;}
-  const {services=[],unrecorded=[]}=data.docker;
+  const {services=[],unrecorded=[],ingress}=data.docker;
+  if(ingress?.condition){const p=text("p",ingress.condition.message+" ",section);text("code",(ingress.condition.next||[]).join(" "),p);}
+  for(const proxy of ingress?.proxies||[]){
+    const p=text("p",proxy.name+": ",section);
+    if(proxy.url){const link=text("a",proxy.url,p);link.href=proxy.url;link.target="_blank";link.rel="noreferrer";}
+    else text("span",proxy.host,p);
+  }
   if(!services.length)text("p","No service started by Devtools yet.",section);
   else{
     const table=text("table","",section);table.className="process-table";
@@ -77,7 +83,7 @@ function dockerServices(panel,data) {
       const state=[s.state,s.health,s.restarts?s.restarts+" restarts":"",s.exit_code==null?"":"exit "+s.exit_code].filter(Boolean).join(" · ");
       const badge=text("span",state,text("td","",row));badge.className="process-state";badge.classList.toggle("active",s.state==="running");
       const container=text("td",(s.container_id||"").slice(0,12),row);container.title=s.container_id||"";
-      text("td",s.started_at||"",row);
+      text("td",(s.started_at||"").replace(/\.\d+Z$/,"Z"),row);
       const next=text("td",s.reason||"",row);
       if(s.next)text("code",s.next.join(" "),next);
     }
@@ -109,7 +115,10 @@ async function loadProcesses(version) {
     mode.value=processFilters.mode;
     const refresh=()=>{processFilters.view=view.value;processFilters.search=search.value;processFilters.state=filter.value;processFilters.mode=mode.value;processFilters.cursor="";saveNavigation();load();};
     view.onchange=refresh;filter.onchange=refresh;mode.onchange=refresh;button(controls,"Search",refresh);search.onkeydown=event=>{if(event.key==="Enter")refresh();};
-    startProcess(panel,current,data.instances[0]?.directory||"");
+    // Docker mode starts services through its control service and has its own
+    // gateway, so the host's start and network controls do not apply.
+    const docker=data.docker||data.docker_error;
+    if(!docker)startProcess(panel,current,data.instances[0]?.directory||"");
     const projects=text("details","",panel);projects.className="process-projects";
     text("summary",`Projects & worktrees (${data.instances.length})`,projects);
     projects.open=projectsExpanded;
@@ -128,7 +137,8 @@ async function loadProcesses(version) {
         }
       }catch(e){if(generation===version)notice(e.message);}});
     }
-    if(data.docker||data.docker_error)dockerServices(panel,data);
+    if(docker)dockerServices(panel,data);
+    if(docker&&!data.items.length)return;
     const table=text("table","",panel);table.className="process-table";
     const header=text("tr","",text("thead","",table));
     for(const label of ["Command",query.view==="current"?"Current state":"State","Last attempt / reason","Environment","Project / worktree","Actions"]){const th=text("th",label,header);th.scope="col";}
@@ -184,7 +194,7 @@ async function loadProcesses(version) {
     const count=text("p",data.items.length+" "+(query.view==="current"?"services":"executions")+" shown"+(data.next_cursor?". More results available.":"."),panel);count.setAttribute("role","status");
     if(processFilters.cursor)button(panel,"First page",()=>{processFilters.cursor="";load();});
     if(data.next_cursor)button(panel,"Next page",()=>{processFilters.cursor=data.next_cursor;load();});
-    await loadNetwork(panel,current,version);
+    if(!docker)await loadNetwork(panel,current,version);
   } catch(e){if(generation===version)notice(e.message);}
 }
 $("processes-nav").onclick=()=>{scope="processes";ws="";processFilters.cursor="";load();};

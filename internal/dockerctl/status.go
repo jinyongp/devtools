@@ -28,8 +28,10 @@ type ServiceStatus struct {
 	Volumes     []string   `json:"volumes,omitempty"`
 	// Values names the env and bundle the service's values were read with.
 	Values *dockerlaunch.Selection `json:"values,omitempty"`
-	Reason string                  `json:"reason,omitempty"`
-	Next   []string                `json:"next,omitempty"`
+	// Delivered are the public proxy addresses the service received.
+	Delivered map[string]string `json:"delivered,omitempty"`
+	Reason    string            `json:"reason,omitempty"`
+	Next      []string          `json:"next,omitempty"`
 }
 
 // Unrecorded is a container or volume that carries this project's labels
@@ -108,7 +110,7 @@ func (c *Controller) observe(ctx context.Context, e *Execution) (ServiceStatus, 
 	s := ServiceStatus{Command: e.Command, Service: e.Service, ExecutionID: e.ID, ContainerID: e.ContainerID, RequestID: e.RequestID, Image: e.Spec.Image.ID, Reason: e.Reason, Restarts: e.Restarts, StartedAt: e.StartedAt, ExitCode: e.ExitCode}
 	if e.Input != nil {
 		selected := e.Input.Select
-		s.Values = &selected
+		s.Values, s.Delivered = &selected, e.Input.Proxies
 	}
 	if s.Reason == "dependency" {
 		s.Reason = ""

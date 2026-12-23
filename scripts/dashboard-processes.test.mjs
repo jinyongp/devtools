@@ -29,6 +29,19 @@ function fixture(control={state:"available",stop:true,restart:true,check:false})
   return {context,nodes,buttons,reads,writes,refreshReads,detail};
 }
 
+test("Docker mode shows its services and addresses without host controls",async()=>{
+  const f=fixture();let network=0;
+  f.context.loadNetwork=async()=>{network++;};
+  f.context.api=async()=>({instances:[{directory:"/workspace",instance_id:"instance",alias:"p1"}],items:[],docker:{
+    services:[{command:"web",state:"running",health:"healthy",container_id:"0123456789abcdef",started_at:"2026-01-02T03:04:05.123456789Z"}],
+    ingress:{proxies:[{name:"web",url:"https://web.p1.app.localhost:4000",host:"web.p1.app.localhost"}]}}});
+  await f.context.loadProcesses(1);
+  assert.ok(f.nodes.some(n=>n.tag==="a"&&n.href==="https://web.p1.app.localhost:4000"));
+  assert.ok(f.nodes.some(n=>n.value==="2026-01-02T03:04:05Z"));
+  assert.ok(f.buttons.every(b=>!b.label.startsWith("Start")));
+  assert.ok(f.nodes.every(n=>n.value!=="Last attempt / reason"));
+  assert.equal(network,0);
+});
 test("current services use actual execution IDs and load execution detail on demand",async()=>{
   const f=fixture();await f.context.loadProcesses(1);
   const query=new URL(f.reads[0],"http://test").searchParams;

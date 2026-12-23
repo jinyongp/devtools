@@ -27,6 +27,10 @@ function notice(message) {
   $("notice").textContent = message;
 }
 let sessionToken = "";
+// The server names the command that prints a login link where it runs.
+function loginCommand() {
+  return document.querySelector('meta[name="login-command"]')?.content || "devtools dashboard";
+}
 function connectionState(state, message = "") {
   document.body.dataset.connection = state;
   $("connection-status").hidden = state === "connected";
@@ -103,7 +107,7 @@ function storageFailureMessage(details) {
 }
 async function api(path, body, signal, track = true) {
   const readVersion = generation, readDetailVersion = detailGeneration;
-  if (!sessionToken) throw Error("Open the full link printed by devtools dashboard to connect this tab.");
+  if (!sessionToken) throw Error("Open the full link printed by " + loginCommand() + " to connect this tab.");
   const credential = sessionToken;
   const response = await fetch(path, {
     signal,
@@ -115,7 +119,7 @@ async function api(path, body, signal, track = true) {
   });
   if (response.status === 401 && credential === sessionToken) {
     rememberSession(""); setAuthenticated(false);
-    connectionState("disconnected", "Session expired. Run devtools dashboard again and open the newly printed link.");
+    connectionState("disconnected", "Session expired. Run " + loginCommand() + " again and open the newly printed link.");
   }
   if (!response.ok) {
     let message = await response.text();
@@ -666,7 +670,7 @@ window.addEventListener("hashchange", () => {
         if (!sessionToken || response.status !== 401) throw Error(await response.text());
       } else rememberSession((await response.json()).token);
     }
-    if (!sessionToken) throw Error("Open the full link printed by devtools dashboard to connect this tab.");
+    if (!sessionToken) throw Error("Open the full link printed by " + loginCommand() + " to connect this tab.");
     const fallbackProfile = params.get("profile") || "";
     const requested = new URLSearchParams(location.search).get("profile") ?? fallbackProfile;
     const profiles = await navigationProfiles(requested);
@@ -678,6 +682,6 @@ window.addEventListener("hashchange", () => {
   } catch (e) {
     setAuthenticated(false);
     const reason = e.name === "TimeoutError" ? "Dashboard connection timed out." : "Dashboard connection unavailable.";
-    connectionState("disconnected", reason + " Run devtools dashboard again and open the newly printed link.");
+    connectionState("disconnected", reason + " Run " + loginCommand() + " again and open the newly printed link.");
   }
 })();

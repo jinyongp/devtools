@@ -219,10 +219,10 @@ const (
 )
 
 // NeedsInput reports a service that receives profile values: injected
-// values or Compose secrets. Such a service starts through the launcher
-// with an input the devtools service prepared.
+// values, bindings or Compose secrets. Such a service starts through the
+// launcher with an input the devtools service prepared.
 func (s Spec) NeedsInput() bool {
-	return s.Values.Inject || len(s.Secrets) > 0
+	return s.Values.Inject || len(s.Values.Bind) > 0 || len(s.Secrets) > 0
 }
 
 // Validate checks the spec before any engine effect. Reserved names the

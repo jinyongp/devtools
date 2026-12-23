@@ -338,5 +338,34 @@ volume에 있으면, Devtools는 그 볼륨이 처음 받은 시크릿과 profil
 Devtools가 만드는 것을 보지 못한 볼륨은 어떤 암호를 갖는지 모르므로 같은 명령을 안내한다. 이
 이름들(`POSTGRES_PASSWORD_FILE`, `POSTGRES_USER`, `PGDATA`, `PGPORT`)은 서비스가 보는 순서대로
 주입한 값, Compose 환경, 이미지 환경에서 찾는다.
+
+`devtools` 서비스는 Compose proxy와 대시보드를 HTTPS 게이트웨이 하나로 제공한다. Compose에서
+`ports: ["127.0.0.1::8443"]`처럼 게이트웨이 포트를 게시하면 Docker가 고른 호스트 포트가 주소에
+들어가므로 여러 프로젝트를 동시에 띄워도 겹치지 않는다. `project up`, `project status`와
+대시보드의 프로세스 화면이 현재 주소를 보여 준다. 게시하지 않아도 서비스는 준비 상태가 되고, 주소가
+필요한 명령이 추가할 `ports`와 실행할 명령을 안내한다.
+
+- `${instance.alias}`는 처음 시작할 때 Compose 프로젝트 이름으로 정한다. DNS 이름으로 쓸 수 없는
+  이름(`_` 포함, `-`로 끝남, 63자 초과)은 고친 이름에 원래 이름의 해시를 붙여 서로 겹치지 않게 한다.
+  정한 이름은 `docker compose logs devtools`에 나오고 `instance name NAME`으로 바꾼다.
+- 인증서는 프로젝트마다 다른 CA가 발급한다. 브라우저가 있는 기기에 공개 인증서를 한 번 등록한다.
+
+  ```sh
+  docker compose exec devtools dvt proxy ca export --output /tmp/ca.pem
+  docker compose cp devtools:/tmp/ca.pem ./ca.pem
+  ```
+
+- 브라우저는 `*.localhost`를 스스로 루프백으로 보낸다. 이름을 해석하지 못하는 도구에는
+  `curl --resolve`처럼 주소를 지정한다.
+- 백엔드는 컨테이너의 `0.0.0.0`에서 수신해야 한다. `Host`는 기본으로 `127.0.0.1:PORT`로 바꿔 보내므로
+  개발 서버의 허용 호스트를 따로 설정하지 않는다. 공개 이름이 필요하면 `host_policy = "preserve"`를 쓴다.
+- `bind = { PUBLIC_URL = { proxy = "api" } }`는 시작할 때의 공개 주소를 환경변수로 전달한다. HMR의
+  WebSocket도 같은 주소를 쓴다. `devtools` 컨테이너를 다시 만들면 호스트 포트가 바뀔 수 있다. 그러면
+  `project status`가 이전 주소를 받은 서비스에만 `project up NAME`을 안내하고, 다른 서비스와
+  볼륨은 그대로 둔다. `bind` 값은 환경변수로만 전달하므로 `exec`에서 쓰려면 `$${PUBLIC_URL}`을
+  셸에 넘긴다.
+- `[ingress] port`를 바꾸면 Compose의 `ports`도 같은 포트로 바꾸고 `devtools`를 다시 만든다.
+  `docker serve check`가 두 값이 다르면 알린다.
+
 Devtools 서비스와 서비스 컨테이너를 다시 만들어도 profile, vault, 변수, 작업 이력은 Devtools 볼륨에,
 DB 데이터는 서비스의 named volume에 남는다. vault는 다시 시작한 뒤 잠금 해제가 필요하다.

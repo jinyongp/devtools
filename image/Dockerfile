@@ -5,9 +5,9 @@
 # `devtools run release:cli`; the image never compiles devtools itself.
 # Base images are pinned by multi-platform index digest (linux/amd64, linux/arm64).
 
-ARG DEBIAN_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
-ARG DOCKER_CLI_IMAGE=docker:29.4.1-cli@sha256:17b5c235f40be7432a7c0914c154e9278aed63bad4afe5607e4f91840696a9f8
-ARG COMPOSE_IMAGE=docker/compose-bin:v5.1.3@sha256:6d7c88928df9682427c7d5d0107be041e499c0f5a46760b2330274d1173faa48
+ARG DEBIAN_IMAGE=debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+ARG DOCKER_CLI_IMAGE=docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439
+ARG COMPOSE_IMAGE=docker/compose-bin:v5.8.1@sha256:37ba7d58d1177e10aa5a1bd0053aab6b8c4e09f20f24f5f27b5684bd430164cb
 
 FROM ${DOCKER_CLI_IMAGE} AS docker-cli
 FROM ${COMPOSE_IMAGE} AS compose

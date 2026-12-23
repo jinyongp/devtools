@@ -13,7 +13,7 @@ concurrency:
 env:
   # Oldest Compose that watches a service without a build section (sync only).
   PROBE_COMPOSE_MINIMUM: 2.32.0
-  ROOTLESS_DOCKER: 29.4.1
+  ROOTLESS_DOCKER: 29.10.2
 
 jobs:
   linux-rootful:

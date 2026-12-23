@@ -104,13 +104,14 @@ jobs:
           path: ${{ runner.temp }}/dist
       - name: Build on the native platform
         # The checks run the archive that is published, not a second export.
+        # This type is an OCI layout that every `docker load` also accepts.
         run: |
           mkdir "$RUNNER_TEMP/publish"
           docker buildx create --use --driver docker-container
           docker buildx build --platform "linux/${{ matrix.arch }}" --provenance=false \
             --build-arg VERSION="$VERSION" --build-arg COMMIT="$GITHUB_SHA" \
             -f image/Dockerfile -t "devtools-image-check:${{ matrix.arch }}" \
-            --output "type=oci,dest=$RUNNER_TEMP/publish/image-${{ matrix.arch }}.oci.tar" "$RUNNER_TEMP/dist"
+            --output "type=docker,oci-mediatypes=true,dest=$RUNNER_TEMP/publish/image-${{ matrix.arch }}.oci.tar" "$RUNNER_TEMP/dist"
           docker load --input "$RUNNER_TEMP/publish/image-${{ matrix.arch }}.oci.tar"
       - name: Accept the image
         timeout-minutes: 10
@@ -125,6 +126,11 @@ jobs:
           docker pull -q busybox:1.37
           python3 -B verify/docker_mode_values.py --image "devtools-image-check:${{ matrix.arch }}" \
             | tee "$RUNNER_TEMP/values-${{ matrix.arch }}.json"
+      - name: Accept recovery by following only the printed guidance
+        timeout-minutes: 10
+        run: |
+          python3 -B verify/docker_mode_recovery.py --image "devtools-image-check:${{ matrix.arch }}" \
+            | tee "$RUNNER_TEMP/recovery-${{ matrix.arch }}.json"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
@@ -163,6 +169,7 @@ jobs:
             ${{ runner.temp }}/gateway-${{ matrix.arch }}.json
             ${{ runner.temp }}/dashboard-${{ matrix.arch }}.png
             ${{ runner.temp }}/examples-${{ matrix.arch }}.json
+            ${{ runner.temp }}/recovery-${{ matrix.arch }}.json
           if-no-files-found: ignore
 
   rehearse:

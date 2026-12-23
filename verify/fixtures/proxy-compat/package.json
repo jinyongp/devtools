@@ -2,7 +2,7 @@
   "name": "devtools-proxy-compat-fixtures",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.26.0",
+  "packageManager": "pnpm@12.30.1",
   "engines": { "node": ">=22.22.3" },
   "dependencies": {
     "@nuxt/devtools": "3.4.4",

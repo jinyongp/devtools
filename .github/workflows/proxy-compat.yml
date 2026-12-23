@@ -57,7 +57,7 @@ jobs:
         run: |
           corepack pnpm install --frozen-lockfile --ignore-scripts
           corepack pnpm --dir verify/fixtures/proxy-compat install --frozen-lockfile --ignore-scripts
-          docker build -t devtools-proxy-browser:1.65.2 verify/proxy-browser
+          docker build -t devtools-proxy-browser:1.66.1 verify/proxy-browser
       - name: Package and extract this exact candidate
         env:
           VERSION: 0.0.0-proxy-compat
@@ -181,7 +181,7 @@ jobs:
         run: |
           corepack pnpm install --frozen-lockfile --ignore-scripts
           corepack pnpm --dir verify/fixtures/proxy-compat install --frozen-lockfile --ignore-scripts
-          docker build -t devtools-proxy-browser:1.65.2 verify/proxy-browser
+          docker build -t devtools-proxy-browser:1.66.1 verify/proxy-browser
           gh release download 2026.11.2 --repo cloudflare/cloudflared --pattern cloudflared-linux-amd64 --dir bin/providers
           chmod +x bin/providers/cloudflared-linux-amd64
           ln -s cloudflared-linux-amd64 bin/providers/cloudflared
@@ -248,7 +248,7 @@ jobs:
         run: |
           corepack pnpm install --frozen-lockfile --ignore-scripts
           corepack pnpm --dir verify/fixtures/proxy-compat install --frozen-lockfile --ignore-scripts
-          docker build -t devtools-proxy-browser:1.65.2 verify/proxy-browser
+          docker build -t devtools-proxy-browser:1.66.1 verify/proxy-browser
           docker pull tailscale/tailscale:v1.104.7@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4
           python3 -B scripts/package.py
           mkdir -p bin/candidate

@@ -1,0 +1,9 @@
+profile = "docker-web"
+
+[commands.web]
+compose = { service = "web" }
+bind = { VITE_PUBLIC_URL = { proxy = "web" } }
+
+[proxies.web]
+host = "web.${instance.alias}.${profile}.localhost"
+compose = { service = "web", port = 5173 }

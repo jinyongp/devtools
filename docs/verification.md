@@ -139,6 +139,7 @@ dashboard의 pnpm alias도 `dashboard-*.test.mjs` 패턴을 사용해 수동 파
 | --- | --- |
 | `verify/probes/native_windows.go` | 독립 Windows API 관찰. `focus=api`에서 수동 실행, full product gate 대체 불가 |
 | `verify/docker_mode_values.py` | 공식 이미지와 실제 Docker 엔진으로 값 전달, 재생성 뒤 상태 보존, PostgreSQL 암호 변경, 복원한 profile의 분리를 확인. `--image IMAGE`로 실행하며 만든 리소스는 지운다. `Docker mode image` workflow에서 실행 |
+| `verify/docker_mode_gateway.py` | `examples/docker/web`을 이름이 비슷한 두 프로젝트로 띄워 실제 Chromium으로 CA를 신뢰한 HTTPS, 호스트·Origin 거절, 새로고침 없는 HMR, 대시보드 로그인, 한쪽 중지, 게이트웨이 포트 변경 뒤 해당 서비스만 교체되는지 확인. `--image IMAGE`로 실행하며 Node와 Playwright Chromium이 필요하다. 같은 workflow에서 실행 |
 | `verify/probes/wsl.py` | 현재 WSL 환경의 interop·loopback 관찰. 자동 지원 판정이나 distro restart 검사 아님 |
 | `verify/probes/storage-identity/` | 고정된 과거 소스의 incident 재현·trace. 일반 release gate에 포함하지 않음. 필요한 조사에서만 실행 |
 | `perf/run.py`, `perf/fixture/` | hyperfine 공개 CLI·Go benchmark 측정과 격리 데이터 준비. 전체 측정은 수동 실행 |

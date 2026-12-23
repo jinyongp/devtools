@@ -1,0 +1,56 @@
+# Devtools runs in two services from one image: `devtools` holds the CLI, the
+# dashboard and the HTTPS gateway; `docker-control` alone holds the engine
+# socket. Services in the `managed` profile are started by Devtools.
+services:
+  devtools:
+    image: &devtools_image "${DEVTOOLS_IMAGE:?set DEVTOOLS_IMAGE in .env}"
+    init: true
+    command: ["docker", "serve", "--project", "${COMPOSE_PROJECT_NAME}"]
+    healthcheck: &health
+      test: ["CMD", "devtools", "docker", "serve", "check"]
+      interval: 2s
+      timeout: 10s
+      retries: 25
+    # A free host port on loopback only; the addresses Devtools prints use it.
+    ports: ["127.0.0.1::8443"]
+    volumes:
+      - &checkout {type: bind, source: ., target: /workspace, read_only: true, bind: {create_host_path: false}}
+      - devtools-state:/var/lib/devtools
+      - control:/run/dvt-control:ro
+    networks: [project]
+
+  docker-control:
+    image: *devtools_image
+    init: true
+    network_mode: none
+    command: ["docker", "controller", "--project", "${COMPOSE_PROJECT_NAME}"]
+    group_add: ["${DVT_DOCKER_GID:?set DVT_DOCKER_GID in .env, see .env.example}"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "devtools", "docker", "controller", "check"]
+    volumes:
+      - *checkout
+      - control:/run/dvt-control
+      - controller-state:/var/lib/devtools
+      - {type: bind, source: "${DVT_DOCKER_SOCKET:-/var/run/docker.sock}", target: /run/docker.sock, read_only: true, bind: {create_host_path: false}}
+
+  web:
+    build: .
+    profiles: [managed]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:5173/"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+    develop:
+      watch:
+        - {action: sync, path: ./src, target: /app/src}
+        - {action: sync, path: ./index.html, target: /app/index.html}
+    networks: [project]
+
+networks:
+  project: {}
+volumes:
+  devtools-state: {}
+  controller-state: {}
+  control: {}

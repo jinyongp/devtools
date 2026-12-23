@@ -154,7 +154,7 @@ func (a *App) callControl(ctx context.Context, profile string, request dockermod
 		return stopped
 	}
 	// The control service does not answer: the check explains why.
-	remedy := protocol.Action{Argv: []string{"dvt", "docker", "serve", "check"}, Message: "Check the control channel and the engine conditions.", Effect: "read", Relation: protocol.ManualAction}.Remedy(protocol.InvocationContext{})
+	remedy := protocol.Action{Argv: append(dockerGuide(serve.Project), "docker", "serve", "check"), Message: "Check the control channel and the engine conditions.", Effect: "read", Relation: protocol.ManualAction}.Remedy(protocol.InvocationContext{})
 	return protocol.NewError("docker_control_unavailable", "The docker-control service is not answering.", 3, map[string]any{"reason": "not_serving", "target": map[string]any{"kind": "service", "name": controlService.compose}, "remedies": []protocol.Remedy{remedy}})
 }
 

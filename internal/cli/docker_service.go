@@ -167,12 +167,19 @@ func (a *App) runController(ctx context.Context, streams IO, base dockermode.Sta
 	if e != nil {
 		return nil, e
 	}
+	dirs, err := a.currentPaths()
+	if err != nil {
+		return nil, argumentError("Cannot resolve user directories.", "")
+	}
+	// Creation records live on the controller-state volume, which only this
+	// service mounts; the socket directory is shared with the devtools service.
+	state := filepath.Join(dirs.Data, "docker-control")
 	record := filepath.Join(filepath.Dir(path), filepath.Base(dockermode.ControlRecord))
 	client := dockermode.NewEngineClient(a.dockerEngineSocket())
 	guide := dockerGuide(base.Project)
 	recreate := []string{"docker", "compose", "-p", base.Project, "up", "-d", "--wait", controlService.compose}
 	last := ""
-	handle, report, watch := a.controlHandler(base, client, filepath.Join(filepath.Dir(path), "state"), recreate, func(line string) {
+	handle, report, watch := a.controlHandler(base, client, state, recreate, func(line string) {
 		_, _ = fmt.Fprintf(streams.Err, "devtools docker controller: %s\n", line)
 	})
 	go watch(ctx)

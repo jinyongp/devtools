@@ -316,7 +316,12 @@ func (g *dockerGateway) serve(ctx context.Context) error {
 		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	// The dashboard and follow use the App, so neither may outlive this call.
+	var using sync.WaitGroup
+	defer func() {
+		cancel()
+		using.Wait()
+	}()
 	gateway := &proxy.Gateway{View: g.view, Authority: authority, Guide: dockerGuide(g.base.Project)}
 	server := gateway.Server()
 	// Browsers that do not trust the CA yet fail the handshake; that is not
@@ -342,12 +347,12 @@ func (g *dockerGateway) serve(ctx context.Context) error {
 	contracts.Guide = strings.Join(dockerGuide(g.base.Project), " ")
 	origin := func() string { return g.read(ctx).ingress.Dashboard }
 	ready, ended := make(chan struct{}), make(chan error, 2)
-	go func() {
+	using.Go(func() {
 		ended <- dashboard.ServeGateway(ctx, dirs.Cache, filepath.Join(data, "tasks"), origin, func(h http.Handler) {
 			gateway.Dashboard = h
 			close(ready)
 		}, contracts)
-	}()
+	})
 	select {
 	case <-ready:
 	case err := <-ended:
@@ -361,7 +366,7 @@ func (g *dockerGateway) serve(ctx context.Context) error {
 	g.mu.Lock()
 	g.port, g.failure = port, nil
 	g.mu.Unlock()
-	go g.follow(ctx)
+	using.Go(func() { g.follow(ctx) })
 	select {
 	case <-ctx.Done():
 		return nil

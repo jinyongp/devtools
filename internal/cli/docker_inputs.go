@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -57,7 +58,7 @@ func (a *App) withDockerInputs(ctx context.Context, p project.Context, names []s
 // prepared, and the vault need not be unlocked, when none does. A missing
 // value stops the request before the control service starts anything.
 func (a *App) dockerInputs(ctx context.Context, p project.Context, composeProject string, names []string, choice inputChoice) (map[string]dockerlaunch.Input, *protocol.Error) {
-	snapshot, condition := dockermode.ReadProject(ctx, a.composeRunner(), p.Root, composeProject, []string{"dvt"})
+	snapshot, condition := dockermode.ReadProject(ctx, a.composeRunner(), p.Root, composeProject, dockerGuide(composeProject))
 	if condition != nil {
 		return nil, dockerConditionError(*condition, "")
 	}
@@ -134,7 +135,7 @@ func (a *App) dockerInputs(ctx context.Context, p project.Context, composeProjec
 				urls[proxy.Name] = proxy.URL
 			}
 		}
-		in, e := prepareDockerInput(ctx, root, p.Profile, command, env, selection, spec, snapshot.Config.Commands[command], urls)
+		in, e := prepareDockerInput(ctx, dockerGuide(composeProject), root, p.Profile, command, env, selection, spec, snapshot.Config.Commands[command], urls)
 		in.Select = dockerlaunch.Selection{Env: env, Bundle: selection, Args: args}
 		if e != nil {
 			return nil, e
@@ -164,8 +165,9 @@ func valueSource(slots []vault.SlotReference, key string) string {
 
 // prepareDockerInput reads one service's values from the profile as the
 // host launcher would select them, and adds its Compose secret files and its
-// bindings, which urls gives the public proxy addresses for.
-func prepareDockerInput(ctx context.Context, root, profile, command, env, selection string, spec dockerspec.Spec, definition project.Command, urls map[string]string) (dockerlaunch.Input, *protocol.Error) {
+// bindings, which urls gives the public proxy addresses for. guide starts
+// the host command that stores a missing value.
+func prepareDockerInput(ctx context.Context, guide []string, root, profile, command, env, selection string, spec dockerspec.Spec, definition project.Command, urls map[string]string) (dockerlaunch.Input, *protocol.Error) {
 	required := definition.Requirements
 	snapshot, e := values.CaptureCurrent(ctx, root, profile, env, true, time.Now(), selection)
 	if e != nil {
@@ -192,7 +194,7 @@ func prepareDockerInput(ctx context.Context, root, profile, command, env, select
 		secretKeys[item.Key] = true
 	}
 	missing := func(kind, key string) *protocol.Error {
-		argv := []string{"dvt", kind, "set", key}
+		argv := append(slices.Clone(guide), kind, "set", key)
 		if env != "" {
 			argv = append(argv, "--env", env)
 		}

@@ -240,7 +240,7 @@ def missing_value_starts_nothing(f):
         body = f.api("project", "up", name, check=False) if name == "db" else f.api("run", name, check=False)
         expect(not body["ok"] and body["error"]["code"] == "value_missing", f"{name}: {body}")
         argv = body["error"]["details"]["remedies"][0]["argv"]
-        expect(argv[-4:] == ["secret", "set", "DB_PASSWORD", "--stdin"], f"guidance {argv}")
+        expect(argv == ["docker", "compose", "-p", f.name, "exec", "devtools", "dvt", "secret", "set", "DB_PASSWORD", "--stdin"], f"guidance {argv}")
     expect(f.containers() == before, "a missing value still created a container")
 
 

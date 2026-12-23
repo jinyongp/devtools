@@ -747,13 +747,14 @@ func (c *Controller) service(ctx context.Context, state *ProjectState, e *Execut
 		if err := c.sweep(ctx, state, e, previous); err != nil {
 			return item, err
 		}
-		if held, err := c.volumes(ctx, state, e, r); err != nil || held != nil {
+		// Overlap comes first, so a held start leaves no empty volume behind.
+		if held, err := c.overlap(ctx, state, e, previous); err != nil || held != nil {
 			if held != nil {
 				return *held, err
 			}
 			return item, err
 		}
-		if held, err := c.overlap(ctx, state, e, previous); err != nil || held != nil {
+		if held, err := c.volumes(ctx, state, e, r); err != nil || held != nil {
 			if held != nil {
 				return *held, err
 			}

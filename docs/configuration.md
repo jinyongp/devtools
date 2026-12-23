@@ -241,7 +241,9 @@ exec = ["pnpm", "test"]
 ```
 
 - `commands.NAME.compose`의 서비스를 공식 이미지의 `devtools` 서비스가 관리한다.
-  `exec`는 선택이며 지정하면 이미지의 명령을 대신한다.
+  `exec`는 선택이며 지정하면 이미지의 명령을 대신한다. 테스트와 마이그레이션처럼 여러 명령이
+  같은 서비스를 써도 되지만 요청 하나에는 그중 하나만 쓴다. 의존 서비스로 시작할 때는 서비스와
+  이름이 같은 명령, `exec`가 없는 명령, 이름순으로 고른다.
 - Compose 대상은 값 선택(`env`, `bundle`, `vars`, `secs`, `requires`, `tools`), `inject`,
   `values_update`, 출력 정책을 쓴다. `bind`는 같은 모드의 proxy(`{ proxy = NAME }`)와
   `template`만 쓴다.

@@ -89,7 +89,6 @@ func ReadProject(ctx context.Context, run composeadapter.Runner, root, name stri
 		return Snapshot{}, &Condition{Code: "compose_rejected", Message: rejections[0].Error(), Detected: fmt.Sprintf("%d rejected field(s)", len(rejections)), Next: check}
 	}
 	snapshot := Snapshot{Project: model.Name, Revision: Revision{Config: "sha256:" + file.Revision, Model: model.Hash}, Commands: []ManagedCommand{}, Model: model, Config: config}
-	targets := composeadapter.Targets(config)
 	names := make([]string, 0, len(config.Commands))
 	for commandName, command := range config.Commands {
 		if command.Compose != nil {
@@ -101,17 +100,15 @@ func ReadProject(ctx context.Context, run composeadapter.Runner, root, name stri
 	for _, commandName := range names {
 		command := config.Commands[commandName]
 		managed := ManagedCommand{Name: commandName, Service: command.Compose.Service, Env: command.Env, Bundle: command.Bundle, Vars: append([]string{}, command.Vars...), Secrets: append([]string{}, command.Secs...)}
-		if targets[command.Compose.Service] == commandName {
-			spec, rejections := model.Spec(config, commandName, dockerspec.KindService)
-			if len(rejections) == 0 {
-				for _, secret := range spec.Secrets {
-					if secret.Vault != "" && !contains(managed.Secrets, secret.Vault) {
-						managed.Secrets = append(managed.Secrets, secret.Vault)
-					}
+		spec, rejections := model.Spec(config, commandName, dockerspec.KindService)
+		if len(rejections) == 0 {
+			for _, secret := range spec.Secrets {
+				if secret.Vault != "" && !contains(managed.Secrets, secret.Vault) {
+					managed.Secrets = append(managed.Secrets, secret.Vault)
 				}
-				for _, sync := range spec.Sync {
-					watched = append(watched, sync.Path)
-				}
+			}
+			for _, sync := range spec.Sync {
+				watched = append(watched, sync.Path)
 			}
 		}
 		sort.Strings(managed.Secrets)

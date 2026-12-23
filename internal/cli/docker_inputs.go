@@ -59,7 +59,10 @@ func (a *App) dockerInputs(ctx context.Context, p project.Context, composeProjec
 	if condition != nil {
 		return nil, dockerConditionError(*condition, "")
 	}
-	targets := composeadapter.Targets(snapshot.Config)
+	targets, err := composeadapter.Select(snapshot.Config, names)
+	if err != nil {
+		return nil, argumentError(err.Error()+".", "command")
+	}
 	services := map[string]string{}
 	for service, command := range targets {
 		services[command] = service

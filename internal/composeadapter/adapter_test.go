@@ -148,6 +148,34 @@ func TestSpecTranslatesManagedService(t *testing.T) {
 	}
 }
 
+func TestSelectPrefersRequestedCommand(t *testing.T) {
+	p := shopContext(map[string]string{"api": "api", "migrate": "tools", "test": "tools"})
+	for _, name := range []string{"migrate", "test"} {
+		targets, err := Select(p, []string{name, "api"})
+		if err != nil || targets["tools"] != name || targets["api"] != "api" {
+			t.Fatalf("%s: %v %v", name, targets, err)
+		}
+	}
+	if _, err := Select(p, []string{"migrate", "migrate"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Select(p, []string{"migrate", "test"}); err == nil || !strings.Contains(err.Error(), "migrate and test both use Compose service tools") {
+		t.Fatal(err)
+	}
+}
+
+func TestDependencyStartsTheServiceItself(t *testing.T) {
+	p := shopContext(map[string]string{"backup": "db", "db": "db", "check": "cache", "store": "cache"})
+	for _, name := range []string{"backup", "check"} {
+		c := p.Commands[name]
+		c.Exec = []string{"sh", "-c", "true"}
+		p.Commands[name] = c
+	}
+	if targets, err := Select(p, []string{"api"}); err != nil || targets["db"] != "db" || targets["cache"] != "store" {
+		t.Fatalf("%v %v", targets, err)
+	}
+}
+
 func TestComposeCommandUnescapesDollar(t *testing.T) {
 	m := parse(t, model)
 	p := shopContext(map[string]string{"api": "api", "db": "db"})

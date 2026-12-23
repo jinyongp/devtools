@@ -240,7 +240,9 @@ type watchRule struct {
 }
 
 // Targets maps each Compose service that devtools.toml manages to the
-// command that selects it.
+// command that starts it as a dependency: of several commands on one
+// service, the one named like the service, then one that keeps the Compose
+// command, then the first by name.
 func Targets(p project.Context) map[string]string {
 	out := map[string]string{}
 	names := make([]string, 0, len(p.Commands))
@@ -248,14 +250,44 @@ func Targets(p project.Context) map[string]string {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	rank := func(name string) int {
+		switch c := p.Commands[name]; {
+		case name == c.Compose.Service:
+			return 0
+		case len(c.Exec) == 0:
+			return 1
+		}
+		return 2
+	}
 	for _, name := range names {
 		if c := p.Commands[name]; c.Compose != nil {
-			if _, taken := out[c.Compose.Service]; !taken {
+			if current, taken := out[c.Compose.Service]; !taken || rank(name) < rank(current) {
 				out[c.Compose.Service] = name
 			}
 		}
 	}
 	return out
+}
+
+// Select is Targets for a request: a service that several commands use,
+// such as a tools service with a migration and a test job, belongs to the
+// one the request names. One request cannot name two commands of a service,
+// which runs as one container.
+func Select(p project.Context, commands []string) (map[string]string, error) {
+	out := Targets(p)
+	chosen := map[string]string{}
+	for _, name := range commands {
+		c, ok := p.Commands[name]
+		if !ok || c.Compose == nil {
+			continue
+		}
+		service := c.Compose.Service
+		if other, taken := chosen[service]; taken && other != name {
+			return nil, fmt.Errorf("%s and %s both use Compose service %s; request them one at a time", other, name, service)
+		}
+		chosen[service], out[service] = name, name
+	}
+	return out, nil
 }
 
 // Check validates every managed service and the whole dependency graph

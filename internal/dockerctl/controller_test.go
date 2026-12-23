@@ -545,7 +545,11 @@ func TestRestoredProfileKeepsItsOwnRecords(t *testing.T) {
 			t.Fatalf("unrecorded for the restored profile: %+v", u)
 		}
 	}
+	volumes := docker(t, "volume", "ls", "-q", "--filter", "label="+dockerspec.OwnerProject+"="+f.project)
 	held := f.must("up", []string{"db"}, request())
+	if after := docker(t, "volume", "ls", "-q", "--filter", "label="+dockerspec.OwnerProject+"="+f.project); after != volumes {
+		t.Fatalf("a held start changed volumes:\n%s\nwas\n%s", after, volumes)
+	}
 	if statuses(held) != "db=held" || !strings.Contains(held.Items[0].Reason, "profile dev") || strings.Join(held.Items[0].Next, " ") != "docker container rm -f -v "+first.Items[0].ContainerID {
 		t.Fatalf("overlap with another profile: %+v", held)
 	}

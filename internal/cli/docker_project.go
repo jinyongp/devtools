@@ -459,13 +459,16 @@ func (a *App) controlHandler(base dockermode.Status, client *dockermode.EngineCl
 	}
 	// prepare reports a project it cannot use as a dockerctl.Failure, which
 	// a resumed request recognizes and answers with its recorded plan.
-	prepare := func(ctx context.Context) (dockerctl.Prepared, error) {
+	prepare := func(ctx context.Context, commands []string) (dockerctl.Prepared, error) {
 		snapshot, condition := dockermode.ReadProject(ctx, a.composeRunner(), base.Directory, base.Project, guide)
 		if condition != nil {
 			return dockerctl.Prepared{}, &dockerctl.Failure{Code: condition.Code, Message: condition.Message, Next: condition.Next}
 		}
 		prepared := dockerctl.Prepared{Specs: map[string]dockerspec.Spec{}, Commands: map[string]string{}}
-		targets := composeadapter.Targets(snapshot.Config)
+		targets, err := composeadapter.Select(snapshot.Config, commands)
+		if err != nil {
+			return prepared, &dockerctl.Failure{Code: "invalid_request", Message: err.Error()}
+		}
 		for service, command := range targets {
 			spec, rejections := snapshot.Model.Spec(snapshot.Config, command, dockerspec.KindService)
 			if len(rejections) > 0 {
@@ -505,7 +508,9 @@ func (a *App) controlHandler(base dockermode.Status, client *dockermode.EngineCl
 			item, err := c.Password(ctx, r.Commands[0], r.Inputs)
 			return item, failure(err)
 		}
-		result, err := c.Apply(ctx, dockerctl.Request{Op: r.Op, RequestID: r.RequestID, Commands: r.Commands, NewVolumes: r.NewVolumes, ReadyTimeout: r.ReadyTimeout, Inputs: r.Inputs}, prepare)
+		result, err := c.Apply(ctx, dockerctl.Request{Op: r.Op, RequestID: r.RequestID, Commands: r.Commands, NewVolumes: r.NewVolumes, ReadyTimeout: r.ReadyTimeout, Inputs: r.Inputs}, func(ctx context.Context) (dockerctl.Prepared, error) {
+			return prepare(ctx, r.Commands)
+		})
 		return result, failure(err)
 	}
 	// report logs each unrecorded volume once, after the engine checks pass.

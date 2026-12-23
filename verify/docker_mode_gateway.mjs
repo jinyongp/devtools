@@ -8,8 +8,25 @@ const input = JSON.parse(readFileSync(0, 'utf8'));
 const timeout = 20_000;
 const report = { sockets: [], errors: [] };
 const browser = await chromium.launch({ env: { ...process.env, HOME: input.home } });
+// What the browser saw, for a failure only. Addresses keep their path alone:
+// the dashboard's fragment is a login link.
+const seen = [];
+const observe = (name, page) => {
+  const started = Date.now();
+  const note = text => seen.push(`${name} +${Date.now() - started}ms ${text}`);
+  const path = address => new URL(address).pathname;
+  page.on('console', message => note(`console ${message.type()}`));
+  page.on('response', response => note(`${response.status()} ${path(response.url())}`));
+  page.on('requestfailed', request => note(`failed ${path(request.url())} ${request.failure()?.errorText}`));
+  page.on('websocket', socket => {
+    note(`socket ${path(socket.url())}`);
+    socket.on('socketerror', error => note(`socket error ${error}`));
+    socket.on('close', () => note('socket closed'));
+  });
+  return page;
+};
 try {
-  const page = await (await browser.newContext({ ignoreHTTPSErrors: false })).newPage();
+  const page = observe('web', await (await browser.newContext({ ignoreHTTPSErrors: false })).newPage());
   page.on('websocket', socket => report.sockets.push(socket.url()));
   page.on('pageerror', error => report.errors.push(error.message));
   let loads = 0;
@@ -25,7 +42,7 @@ try {
   report.count = await page.locator('#count').textContent();
   report.loads = loads;
 
-  const dashboard = await (await browser.newContext({ ignoreHTTPSErrors: false, viewport: { width: 1280, height: 800 } })).newPage();
+  const dashboard = observe('dashboard', await (await browser.newContext({ ignoreHTTPSErrors: false, viewport: { width: 1280, height: 800 } })).newPage());
   dashboard.on('pageerror', error => report.errors.push(error.message));
   await dashboard.goto(input.dashboard, { timeout });
   await dashboard.locator('body[data-connection="connected"]').waitFor({ timeout });
@@ -38,6 +55,8 @@ try {
   await again.goto(input.dashboard, { timeout });
   await again.locator('body[data-connection="disconnected"]').waitFor({ timeout });
   report.expired = await again.locator('#connection-status').textContent();
+} catch (error) {
+  throw new Error(`${error.message}\nBrowser:\n${seen.slice(-25).join('\n')}`);
 } finally {
   await browser.close();
 }

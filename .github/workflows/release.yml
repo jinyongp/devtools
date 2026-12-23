@@ -561,7 +561,7 @@ jobs:
         run: sh scripts/publish-release-tag.sh
       - name: Publish release
         id: publication
-        uses: releaseway/actions@b0e9c08b47715336ec6bd166b59f65a692277c7a # v0.8.2
+        uses: releaseway/actions@d0ffa47210620ca523305888b68af27baec5242d # v0.9.1
         with:
           tag: ${{ needs.validate-release.outputs.tag }}
           commit: ${{ inputs.commit }}
@@ -612,7 +612,7 @@ jobs:
     needs: [validate-release, release]
     # An optional skipped ancestor must not suppress post-release publication.
     if: ${{ !cancelled() && needs.validate-release.result == 'success' && needs.release.result == 'success' && !contains(inputs.version, '-') }}
-    uses: releaseway/homebrew-actions/.github/workflows/publish.yml@4ae725a5d94aa0eab7dc8a913011c4231fd38349 # v0.6.1
+    uses: releaseway/homebrew-actions/.github/workflows/publish.yml@f9e9f634da419d5182560689c338367580091ff0 # v0.7.1
     with:
       commit: ${{ inputs.commit }}
       version: ${{ needs.validate-release.outputs.tag }}

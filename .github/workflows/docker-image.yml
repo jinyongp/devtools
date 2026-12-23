@@ -3,7 +3,8 @@ name: Docker mode image
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    # Docker mode stays on its own branch, where a dispatch is not offered.
+    branches: [main, docker-mode]
     paths:
       - image/**
       - scripts/check-image.py
@@ -14,7 +15,13 @@ on:
       # Signal handling decides the clean-stop exit code the check asserts.
       - cmd/devtools/**
       - internal/dockermode/**
-      - internal/cli/docker_service.go
+      - internal/dockerctl/**
+      - internal/dockerengine/**
+      - internal/dockerlaunch/**
+      - internal/dockerspec/**
+      - internal/composeadapter/**
+      - internal/cli/docker_*.go
+      - verify/docker_mode_values.py
       - .github/workflows/docker-image.yml
 
 permissions:
@@ -26,6 +33,11 @@ concurrency:
 
 env:
   VERSION: 0.0.0-image.${{ github.run_number }}
+
+# An explicit bash sets pipefail, so a failed check piped to tee fails the step.
+defaults:
+  run:
+    shell: bash
 
 jobs:
   package:
@@ -86,10 +98,19 @@ jobs:
           python3 -B scripts/check-image.py --image "devtools-image-check:${{ matrix.arch }}" \
             --platform "linux/${{ matrix.arch }}" --version "$VERSION" --commit "$GITHUB_SHA" \
             | tee "$RUNNER_TEMP/image-${{ matrix.arch }}.json"
+      - name: Accept values and state across recreation
+        timeout-minutes: 10
+        run: |
+          docker pull -q postgres:17-alpine
+          docker pull -q busybox:1.37
+          python3 -B verify/docker_mode_values.py --image "devtools-image-check:${{ matrix.arch }}" \
+            | tee "$RUNNER_TEMP/values-${{ matrix.arch }}.json"
       - name: Preserve evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: image-evidence-${{ matrix.arch }}
-          path: ${{ runner.temp }}/image-${{ matrix.arch }}.json
+          path: |
+            ${{ runner.temp }}/image-${{ matrix.arch }}.json
+            ${{ runner.temp }}/values-${{ matrix.arch }}.json
           if-no-files-found: ignore

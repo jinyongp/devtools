@@ -1,0 +1,8 @@
+{
+  "name": "devtools-docker-queue",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "redis": "6.4.0"
+  }
+}

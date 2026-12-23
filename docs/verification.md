@@ -140,6 +140,8 @@ dashboard의 pnpm alias도 `dashboard-*.test.mjs` 패턴을 사용해 수동 파
 | `verify/probes/native_windows.go` | 독립 Windows API 관찰. `focus=api`에서 수동 실행, full product gate 대체 불가 |
 | `verify/docker_mode_values.py` | 공식 이미지와 실제 Docker 엔진으로 값 전달, 재생성 뒤 상태 보존, PostgreSQL 암호 변경, 복원한 profile의 분리를 확인. `--image IMAGE`로 실행하며 만든 리소스는 지운다. `Docker mode image` workflow에서 실행 |
 | `verify/docker_mode_gateway.py` | `examples/docker/web`을 이름이 비슷한 두 프로젝트로 띄워 실제 Chromium으로 CA를 신뢰한 HTTPS, 호스트·Origin 거절, 새로고침 없는 HMR, 대시보드 로그인, 한쪽 중지, 게이트웨이 포트 변경 뒤 해당 서비스만 교체되는지 확인. `--image IMAGE`로 실행하며 Node와 Playwright Chromium이 필요하다. 같은 workflow에서 실행 |
+| `verify/docker_mode_examples.py` | [Docker 안내](docker.md)의 `sh` 블록을 추출해 세 예제에서 순서대로 실행하고, 호스트 바이너리가 안내하는 명령과 `down -v` 뒤 상태까지 확인. 문서에 명령을 추가하면 자동으로 실행된다. 같은 workflow에서 실행 |
+| `scripts/publish-image.py` | `Docker mode image` workflow가 매번 임시 레지스트리에 게시를 연습하고, `docker-vVERSION` 태그에서만 GHCR에 게시한다. 두 아키텍처의 검사를 통과한 OCI 아카이브만 GHCR 버전 태그 하나로 연결한다. 태그가 다른 digest를 가리키면 중단하고, 로그인 없이 다시 읽어 확인한다. 첫 게시 뒤에는 GitHub에서 패키지를 공개로 바꾼 다음 publish job을 다시 실행한다 |
 | `verify/probes/wsl.py` | 현재 WSL 환경의 interop·loopback 관찰. 자동 지원 판정이나 distro restart 검사 아님 |
 | `verify/probes/storage-identity/` | 고정된 과거 소스의 incident 재현·trace. 일반 release gate에 포함하지 않음. 필요한 조사에서만 실행 |
 | `perf/run.py`, `perf/fixture/` | hyperfine 공개 CLI·Go benchmark 측정과 격리 데이터 준비. 전체 측정은 수동 실행 |

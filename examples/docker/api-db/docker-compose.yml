@@ -1,0 +1,89 @@
+# Devtools runs in two services from one image: `devtools` holds the CLI, the
+# dashboard and the HTTPS gateway; `docker-control` alone holds the engine
+# socket. Services in the `managed` profile are started by Devtools.
+services:
+  devtools:
+    image: &devtools_image "${DEVTOOLS_IMAGE:?set DEVTOOLS_IMAGE in .env}"
+    init: true
+    command: ["docker", "serve", "--project", "${COMPOSE_PROJECT_NAME}"]
+    healthcheck: &health
+      test: ["CMD", "devtools", "docker", "serve", "check"]
+      interval: 2s
+      timeout: 10s
+      retries: 25
+    # A free host port on loopback only; the addresses Devtools prints use it.
+    ports: ["127.0.0.1::8443"]
+    volumes:
+      - &checkout {type: bind, source: ., target: /workspace, read_only: true, bind: {create_host_path: false}}
+      - devtools-state:/var/lib/devtools
+      - control:/run/dvt-control:ro
+    networks: [project]
+
+  docker-control:
+    image: *devtools_image
+    init: true
+    network_mode: none
+    command: ["docker", "controller", "--project", "${COMPOSE_PROJECT_NAME}"]
+    group_add: ["${DVT_DOCKER_GID:?set DVT_DOCKER_GID in .env, see .env.example}"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "devtools", "docker", "controller", "check"]
+    volumes:
+      - *checkout
+      - control:/run/dvt-control
+      - controller-state:/var/lib/devtools
+      - {type: bind, source: "${DVT_DOCKER_SOCKET:-/var/run/docker.sock}", target: /run/docker.sock, read_only: true, bind: {create_host_path: false}}
+
+  db:
+    image: postgres:17-alpine
+    profiles: [managed]
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [{source: db_password, uid: "70", gid: "70", mode: 0400}]
+    volumes: ["db-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "app"]
+      interval: 1s
+      timeout: 2s
+      retries: 40
+    networks: [project]
+
+  api:
+    build: .
+    profiles: [managed]
+    command: ["node", "--watch-path=src", "src/server.js"]
+    secrets: [db_password]
+    depends_on: {db: {condition: service_healthy}}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/healthz"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+    develop:
+      watch:
+        - {action: sync, path: ./src, target: /app/src}
+    networks: [project]
+
+  # One-off commands from devtools.toml run in this service's image.
+  tools:
+    build: .
+    profiles: [managed]
+    secrets: [db_password]
+    depends_on: {db: {condition: service_healthy}}
+    develop:
+      watch:
+        - {action: sync, path: ./src, target: /app/src}
+    networks: [project]
+
+secrets:
+  # Devtools fills this from the DB_PASSWORD secret; see devtools.toml.
+  db_password: {environment: DVT_DB_PASSWORD}
+networks:
+  project: {}
+volumes:
+  db-data: {}
+  devtools-state: {}
+  controller-state: {}
+  control: {}

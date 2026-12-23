@@ -1,0 +1,22 @@
+profile = "docker-api"
+
+[compose]
+secret_env = { DVT_DB_PASSWORD = "DB_PASSWORD" }
+
+[commands.db]
+compose = { service = "db" }
+
+[commands.api]
+compose = { service = "api" }
+
+[commands.migrate]
+compose = { service = "tools" }
+exec = ["node", "src/migrate.js"]
+
+[commands.test]
+compose = { service = "tools" }
+exec = ["node", "--test"]
+
+[proxies.api]
+host = "api.${instance.alias}.${profile}.localhost"
+compose = { service = "api", port = 3000 }

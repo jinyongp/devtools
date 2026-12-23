@@ -1,0 +1,22 @@
+profile = "docker-queue"
+
+[commands.redis]
+compose = { service = "redis" }
+
+[commands.api]
+compose = { service = "api" }
+
+# The worker gets GREETING from the profile's stored variables.
+[commands.worker]
+compose = { service = "worker" }
+inject = true
+vars = ["GREETING"]
+
+# Queues one item, waits for the worker and exits non-zero without an answer.
+[commands.job]
+compose = { service = "tools" }
+exec = ["node", "src/job.js"]
+
+[proxies.api]
+host = "api.${instance.alias}.${profile}.localhost"
+compose = { service = "api", port = 3000 }

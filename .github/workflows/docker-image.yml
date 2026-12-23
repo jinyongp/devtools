@@ -5,9 +5,13 @@ on:
   push:
     # Docker mode stays on its own branch, where a dispatch is not offered.
     branches: [main, docker-mode]
+    # docker-vVERSION publishes the accepted image as VERSION.
+    tags: ['docker-v*']
     paths:
       - image/**
       - scripts/check-image.py
+      - scripts/publish-image.py
+      - docs/docker.md
       # Archive name and checksum format the image consumes.
       - scripts/package.py
       - scripts/project
@@ -34,9 +38,6 @@ concurrency:
   group: docker-image-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  VERSION: 0.0.0-image.${{ github.run_number }}
-
 # An explicit bash sets pipefail, so a failed check piped to tee fails the step.
 defaults:
   run:
@@ -47,7 +48,14 @@ jobs:
     name: Package Linux archives
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
+      - id: version
+        run: |
+          version="0.0.0-image.$GITHUB_RUN_NUMBER"
+          if [[ "$GITHUB_REF" == refs/tags/docker-v* ]]; then version="${GITHUB_REF_NAME#docker-v}"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -59,6 +67,8 @@ jobs:
         with:
           enable-cache: false
       - name: Package the archives the image consumes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           for target_arch in amd64 arm64; do
             COMMIT="$GITHUB_SHA" TARGET_OS=linux TARGET_ARCH="$target_arch" OUTPUT_DIR="$RUNNER_TEMP/dist" ./scripts/project package-cli "$VERSION"
@@ -81,7 +91,9 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 25
+    env:
+      VERSION: ${{ needs.package.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,10 +103,15 @@ jobs:
           name: image-archives
           path: ${{ runner.temp }}/dist
       - name: Build on the native platform
+        # The checks run the archive that is published, not a second export.
         run: |
-          docker buildx build --platform "linux/${{ matrix.arch }}" \
+          mkdir "$RUNNER_TEMP/publish"
+          docker buildx create --use --driver docker-container
+          docker buildx build --platform "linux/${{ matrix.arch }}" --provenance=false \
             --build-arg VERSION="$VERSION" --build-arg COMMIT="$GITHUB_SHA" \
-            -f image/Dockerfile -t "devtools-image-check:${{ matrix.arch }}" --load "$RUNNER_TEMP/dist"
+            -f image/Dockerfile -t "devtools-image-check:${{ matrix.arch }}" \
+            --output "type=oci,dest=$RUNNER_TEMP/publish/image-${{ matrix.arch }}.oci.tar" "$RUNNER_TEMP/dist"
+          docker load --input "$RUNNER_TEMP/publish/image-${{ matrix.arch }}.oci.tar"
       - name: Accept the image
         timeout-minutes: 10
         run: |
@@ -119,6 +136,22 @@ jobs:
           python3 -B verify/docker_mode_gateway.py --image "devtools-image-check:${{ matrix.arch }}" \
             --screenshot "$RUNNER_TEMP/dashboard-${{ matrix.arch }}.png" \
             | tee "$RUNNER_TEMP/gateway-${{ matrix.arch }}.json"
+      - name: Accept every documented command on the examples
+        timeout-minutes: 10
+        run: |
+          python3 -B verify/docker_mode_examples.py --image "devtools-image-check:${{ matrix.arch }}" \
+            | tee "$RUNNER_TEMP/examples-${{ matrix.arch }}.json"
+      - name: Record the accepted image
+        run: |
+          docker image inspect "devtools-image-check:${{ matrix.arch }}" --format '{{.Id}}' \
+            | jq -Rc --arg version "$VERSION" '{version: $version, image: .}' \
+            | tee "$RUNNER_TEMP/publish/accepted-${{ matrix.arch }}.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: publish-${{ matrix.arch }}
+          path: ${{ runner.temp }}/publish
+          if-no-files-found: error
+          retention-days: 1
       - name: Preserve evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -129,4 +162,60 @@ jobs:
             ${{ runner.temp }}/values-${{ matrix.arch }}.json
             ${{ runner.temp }}/gateway-${{ matrix.arch }}.json
             ${{ runner.temp }}/dashboard-${{ matrix.arch }}.png
+            ${{ runner.temp }}/examples-${{ matrix.arch }}.json
           if-no-files-found: ignore
+
+  rehearse:
+    name: Rehearse publishing on a local registry
+    needs: [package, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      registry:
+        image: registry:2
+        ports: ['5000:5000']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: publish-*
+          path: ${{ runner.temp }}/publish
+          merge-multiple: true
+      - name: Publish twice and run the published tag
+        env:
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          for attempt in first repeated; do
+            echo "$attempt publish"
+            python3 -B scripts/publish-image.py --plain-http --repository localhost:5000/devtools --version "$VERSION" --input "$RUNNER_TEMP/publish"
+          done
+          docker pull -q "localhost:5000/devtools:$VERSION"
+          python3 -B scripts/check-image.py --image "localhost:5000/devtools:$VERSION" --platform linux/amd64 --version "$VERSION" --commit "$GITHUB_SHA"
+
+  publish:
+    name: Publish the accepted image
+    if: startsWith(github.ref, 'refs/tags/docker-v')
+    needs: [package, rehearse]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: publish-*
+          path: ${{ runner.temp }}/publish
+          merge-multiple: true
+      - name: Tag the accepted digests and read them back anonymously
+        env:
+          VERSION: ${{ needs.package.outputs.version }}
+          TOKEN: ${{ github.token }}
+        run: |
+          printf %s "$TOKEN" | skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          python3 -B scripts/publish-image.py --repository "ghcr.io/$GITHUB_REPOSITORY" --version "$VERSION" --input "$RUNNER_TEMP/publish"

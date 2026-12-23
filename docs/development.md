@@ -375,6 +375,8 @@ Windows의 실행 근거는 Actions이며 실제 PC·WSL2 연계 한계는 [Wind
 모든 필수 job이 통과하면 macOS/Linux의 네 archive를 만들고 Windows native job이 실제 검증한
 두 ZIP을 checksum 확인 후 그대로 포함한다. 여섯 OS/CPU 배포물, Agent Skill과 checksum,
 설치기·버전 파일의 identity를 확인한다. 양쪽 Unix OS의 Skill도 byte 단위로 대조한다.
+같은 커밋과 버전의 Docker 모드 이미지는 `.github/workflows/docker-image.yml`이 amd64·arm64에서
+빌드하고 실제 엔진으로 검사한다.
 이 단계까지 실패하면 새 태그와 GitHub Release는 만들어지지 않는다.
 
 게시 job은 준비된 `release-assets` artifact를 내려받아 태그를 생성하고,
@@ -387,8 +389,10 @@ Releaseway의 고정 SHA와 입력은 `.github/workflows/release.yml`,
 저장소에서 immutable releases를 활성화해야 한다.
 게시 단계가 실패하면 같은 실행의 실패한 job을 재실행한다. 준비한 artifact를 그대로
 사용하므로 새 버전이나 태그 교체 없이 Releaseway의 게시 재시도를 사용할 수 있다.
-artifact는 30일간 보관한다. GitHub Release 게시 이후 Homebrew와 installer 배포는
-독립적으로 실행한다. 게시 액션의 `diagnostics-path`는 가능한 경우 `release-diagnostics`
+artifact는 30일간 보관한다. GitHub Release 게시 이후 Docker 이미지, Homebrew와 installer 배포는
+독립적으로 실행한다. 이미지는 검사한 그대로 `ghcr.io/jinyongp/devtools:VERSION`에 올리며
+사전 릴리스도 게시한다. 첫 게시는 패키지가 비공개라 익명 확인에서 멈추므로, GitHub에서 패키지를
+공개로 바꾼 뒤 같은 실행의 실패한 job을 재실행한다. 게시 액션의 `diagnostics-path`는 가능한 경우 `release-diagnostics`
 artifact로 남기며 진단 파일이 없다고 원격 변경이 없었다고 판단하지 않는다.
 installer job은 `.github/workflows/pages.yml`에 게시된 태그를
 전달하고, 해당 workflow가 릴리스의
@@ -403,7 +407,7 @@ Pages source는 저장소
 
 태그 생성과 게시 없이 모든 필수 검증·패키징을 실행하려면 다음 명령을 사용한다.
 후보 branch는 --ref에 해당 branch를 지정하고 같은 후보의 전체 SHA를 commit에 전달한다.
-Homebrew·Pages도 게시하지 않는다. 이 경우 `release-assets` artifact에서 준비된 배포물을 확인할 수 있다.
+Docker 이미지·Homebrew·Pages도 게시하지 않는다. 이 경우 `release-assets` artifact에서 준비된 배포물을 확인할 수 있다.
 `VERSION`은 확인한 릴리스 번호(접두사 `v` 제외)로 바꾼다.
 
 ```sh
@@ -446,7 +450,7 @@ Pull Request와 관련 파일의 main push에서는 `.github/workflows/homebrew.
 일반 PR의 `check.yml`은 spec 렌더링·audit을 검사하며 이 native 설치 검증을 대신하지 않는다.
 게시 워크플로는 source·spec commit과 Formula digest를 각 native 검증 기록에 연결하고,
 원본 검증 기록을 포함한 집계 artifact를 30일간 보관한다.
-사전 릴리스는 GitHub Releases에만 게시하고 Homebrew는 건너뛴다.
+사전 릴리스는 GitHub Releases와 GHCR에만 게시하고 Homebrew는 건너뛴다.
 
 게시 없이 현재 커밋의 native 설치를 확인하려면
 `.github/workflows/homebrew-native.yml`을 수동 실행한다. spec의 네 플랫폼에서

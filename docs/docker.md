@@ -34,7 +34,8 @@ cp .env.example .env
 docker run --rm -v /var/run/docker.sock:/s busybox stat -c %g /s
 ```
 
-`.env`에 출력된 숫자를 `DVT_DOCKER_GID`로, 이미지 버전을 `DEVTOOLS_IMAGE`로 적는다. rootless 엔진처럼
+`.env`에 출력된 숫자를 `DVT_DOCKER_GID`로 적고, `DEVTOOLS_IMAGE`의 `VERSION`을 `v`를 뺀
+[Devtools 릴리스](https://github.com/jinyongp/devtools/releases) 버전으로 바꾼다. rootless 엔진처럼
 소켓이 다른 곳에 있으면 위 명령의 경로를 바꾸고 `DVT_DOCKER_SOCKET`에도 같은 경로를 적는다.
 이어서 앱 이미지를 빌드하고 Devtools를 부팅한 뒤 서비스를 시작한다.
 

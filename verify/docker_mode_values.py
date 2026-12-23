@@ -246,14 +246,18 @@ def missing_value_starts_nothing(f):
 
 def declared_values_only(f):
     f.token, f.password = f.secret(), f.secret()
-    f.dvt("sec", "set", "API_TOKEN", "--stdin", stdin=f.token)
+    # A stored line end, which the service's echo drops, still masks the value.
+    f.dvt("sec", "set", "API_TOKEN", "--stdin", stdin=f.token + "\n")
     f.dvt("sec", "set", "DB_PASSWORD", "--stdin", stdin=f.password)
     revision = f.api("bundle", "list")["revision"]
+    revision = f.api("bundle", "set", "web", "--key", "GREETING", "--revision", revision)["revision"]
+    left_out = f.api("project", "up", "web", check=False)
+    expect(not left_out["ok"] and left_out["error"]["details"].get("reason") == "outside_selection", f"a secret outside the bundle: {left_out}")
     f.api("bundle", "set", "web", "--key", "GREETING", "--key", "API_TOKEN", "--revision", revision)
     f.api("task", "add", "--title", "kept task")
     items = f.up("db", "web", "plain")
     web = f.environment(items["web"]["container_id"])
-    expect(web.get("API_TOKEN") == f.token and web.get("GREETING") == "hello", "web did not get its values")
+    expect(web.get("API_TOKEN", "").rstrip("\n") == f.token and web.get("GREETING") == "hello", "web did not get its values")
     expect("DB_PASSWORD" not in web, "web got a value outside its bundle")
     for name in ("db", "plain"):
         env = f.environment(items[name]["container_id"])
@@ -277,10 +281,12 @@ def recreated_services_keep_state(f):
     f.compose("up", "-d", "--wait", "--force-recreate", "devtools", "docker-control")
     expect(f.api("var", "get", "GREETING")["value"] == "hello", "the variable was lost")
     expect([t["title"] for t in f.api("task", "list")["items"]] == ["kept task"], "the task history was lost")
+    locked = f.api("project", "up", "web", check=False)
+    expect(not locked["ok"] and locked["error"]["details"]["remedies"][0]["argv"] == ["docker", "compose", "-p", f.name, "exec", "devtools", "dvt", "vault", "unlock"], f"locked vault guidance: {locked}")
     f.dvt("vault", "unlock", "--passphrase-stdin", stdin=f.passphrase + "\n")
     expect(f.dvt("run", "query").stdout.strip() == "1", "the kept secret no longer opens the database")
     items = f.up("web")
-    expect(f.environment(items["web"]["container_id"]).get("API_TOKEN") == f.token, "the protected value was lost")
+    expect(f.environment(items["web"]["container_id"]).get("API_TOKEN", "").rstrip("\n") == f.token, "the protected value was lost")
 
 
 def changed_password_is_guided(f):

@@ -25,13 +25,16 @@ import (
 // inputChoice is the --env and --bundle a user gave for the named commands.
 type inputChoice struct {
 	env, bundle *string
+	// inject is set by an explicit --env, which injects the values even of
+	// a command that does not declare it, as on the host.
+	inject bool
 }
 
 func dockerInputChoice(request Request) inputChoice {
 	var choice inputChoice
 	if _, ok := request.OptionOffsets["env"]; ok {
 		env := request.Options["env"]
-		choice.env = &env
+		choice.env, choice.inject = &env, true
 	}
 	if _, ok := request.OptionOffsets["bundle"]; ok {
 		bundle := request.Options["bundle"]
@@ -106,6 +109,8 @@ func (a *App) dockerInputs(ctx context.Context, p project.Context, composeProjec
 	for _, service := range order {
 		command := targets[service]
 		spec, rejections := snapshot.Model.Spec(snapshot.Config, command, dockerspec.KindService)
+		forced := requested[service] && choice.inject && !spec.Values.Inject
+		spec.Values.Inject = spec.Values.Inject || forced
 		if len(rejections) > 0 || !spec.NeedsInput() {
 			// The control service reports a rejected service itself.
 			continue
@@ -135,8 +140,12 @@ func (a *App) dockerInputs(ctx context.Context, p project.Context, composeProjec
 				urls[proxy.Name] = proxy.URL
 			}
 		}
-		in, e := prepareDockerInput(ctx, dockerGuide(composeProject), root, p.Profile, command, env, selection, spec, snapshot.Config.Commands[command], urls)
-		in.Select = dockerlaunch.Selection{Env: env, Bundle: selection, Args: args}
+		// The project's own requirements apply to every command, as on the
+		// host.
+		definition := snapshot.Config.Commands[command]
+		definition.Requirements = snapshot.Config.Requirements.Merge(definition.Requirements)
+		in, e := prepareDockerInput(ctx, dockerGuide(composeProject), root, p.Profile, command, env, selection, spec, definition, urls)
+		in.Select = dockerlaunch.Selection{Env: env, Bundle: selection, Args: args, Inject: forced}
 		if e != nil {
 			return nil, e
 		}
@@ -163,6 +172,34 @@ func valueSource(slots []vault.SlotReference, key string) string {
 	return ""
 }
 
+// storedOutside reports whether the profile holds a value that a bundle
+// selection left out.
+func storedOutside(ctx context.Context, root, profile, env, kind, key string) bool {
+	snapshot, e := values.CaptureCurrent(ctx, root, profile, env, true, time.Now(), "all")
+	if e != nil {
+		return false
+	}
+	defer snapshot.Destroy()
+	state := snapshot.StateCopy()
+	if state == nil {
+		return false
+	}
+	want := values.Variable
+	if kind == "secret" {
+		want = values.Secret
+	}
+	listed, e := state.List(want, env)
+	if e != nil {
+		return false
+	}
+	for _, item := range listed {
+		if item.Key == key {
+			return true
+		}
+	}
+	return false
+}
+
 // prepareDockerInput reads one service's values from the profile as the
 // host launcher would select them, and adds its Compose secret files and its
 // bindings, which urls gives the public proxy addresses for. guide starts
@@ -171,6 +208,12 @@ func prepareDockerInput(ctx context.Context, guide []string, root, profile, comm
 	required := definition.Requirements
 	snapshot, e := values.CaptureCurrent(ctx, root, profile, env, true, time.Now(), selection)
 	if e != nil {
+		if e.Code == vault.ErrLocked.Error() {
+			// The vault is the devtools service's: name a command the host
+			// can run.
+			remedy := protocol.Action{Argv: append(slices.Clone(guide), "vault", "unlock"), Message: "Unlock the vault, then run this command again.", Effect: "system_write", Relation: protocol.ManualAction}.Remedy(protocol.InvocationContext{})
+			e = protocol.NewError(e.Code, e.Message, 3, map[string]any{"remedies": []protocol.Remedy{remedy}})
+		}
 		return dockerlaunch.Input{}, e
 	}
 	defer snapshot.Destroy()
@@ -194,6 +237,10 @@ func prepareDockerInput(ctx context.Context, guide []string, root, profile, comm
 		secretKeys[item.Key] = true
 	}
 	missing := func(kind, key string) *protocol.Error {
+		if selection != "" && selection != "all" && storedOutside(ctx, root, profile, env, kind, key) {
+			remedy := protocol.Action{Argv: append(slices.Clone(guide), "bundle", "list"), Message: "Add " + key + " to the bundle with `bundle set`, or select one that holds it.", Effect: "read", Relation: protocol.ManualAction}.Remedy(protocol.InvocationContext{})
+			return protocol.NewError("value_missing", command+" needs "+kind+" "+key+", which profile "+profile+" holds but value selection "+selection+" leaves out.", 3, map[string]any{"reason": "outside_selection", "target": map[string]any{"kind": kind, "name": key, "command": command}, "remedies": []protocol.Remedy{remedy}})
+		}
 		argv := append(slices.Clone(guide), kind, "set", key)
 		if env != "" {
 			argv = append(argv, "--env", env)
@@ -280,6 +327,11 @@ func prepareDockerInput(ctx context.Context, guide []string, root, profile, comm
 	}
 	for value := range patterns {
 		in.Patterns = append(in.Patterns, []byte(value))
+		// A program that reads the file or the variable usually drops the
+		// line end a value was stored with.
+		if line := strings.TrimRight(value, "\r\n"); line != "" && !patterns[line] {
+			in.Patterns = append(in.Patterns, []byte(line))
+		}
 	}
 	version, err := values.NewInputVersion(snapshot.Metadata(), env, delivered)
 	if err != nil {

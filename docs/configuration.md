@@ -258,7 +258,8 @@ exec = ["pnpm", "test"]
 호스트에 설치한 Devtools는 Docker Engine을 조작하지 않는다. `command list`와
 `command inspect`는 Compose 대상을 `mode: docker`로 표시한다. `run`, `project up`,
 `process start`, `doctor NAME` 같은 실행·점검 요청은 효과 없이 거절하고, 같은 체크아웃에서
-실행할 명령을 하나 안내한다.
+실행할 명령을 하나 안내한다. `process start`는 `project up`으로, `doctor`는 `docker serve check`로
+안내한다. Docker 모드의 `run`은 이름 뒤에 붙인 인자를 받지 않으므로 `exec`에 적는다.
 
 ```sh
 docker compose exec devtools dvt project up api
@@ -285,6 +286,19 @@ docker compose exec devtools dvt project up api
 호스트에서 `docker compose --profile managed watch --no-up`을 실행하면 그 컨테이너에 변경을
 동기화한다. 이름 있는 볼륨은 서비스 종료와 교체에서 보존한다.
 
+이름 없는 `project down`은 `devtools.toml`에 남아 있는지와 관계없이 기록된 컨테이너를 모두 내린다.
+끝나지 못한 시작이 남긴 컨테이너와 실행 중인 작업도 포함한다. 명령 이름을 바꿨으면 새 이름과
+시작할 때의 이름 모두로 찾는다. `run`이 기다리는 동안에도 다른 요청을 처리하며, 실행 중인 작업은
+`project status`에 나오고 `project down NAME`으로 멈춘다. 작업 출력은 스트림마다 마지막 1 MiB를
+보관하고, 앞부분을 버렸으면 알린다.
+
+관리 서비스의 Compose 정의에는 다음 조건이 있다. 지키지 않으면 시작하기 전에 거절한다.
+
+- 네트워크는 `devtools`처럼 Compose가 직접 시작하는 서비스도 써야 한다. Compose는 자신이 시작하는
+  서비스의 네트워크만 만든다.
+- `depends_on`의 `restart: true`와 `required: false`는 지원하지 않는다.
+- `healthcheck`를 적으면 `test`도 적는다. `disable: true`인 서비스는 시작하면 준비된 것으로 본다.
+
 결과의 `docker` 필드가 실행 ID, 컨테이너 ID와 다음 명령을 담는다. 대시보드의 프로세스 화면도
 같은 기록을 보여 준다. Devtools 밖에서 지운 컨테이너는 `removed_outside`, Compose가 대신 만든
 컨테이너와 기록 없는 Devtools 볼륨은 기록 없는 리소스로 표시하고 자동으로 연결하거나 지우지
@@ -301,8 +315,9 @@ profile의 기록은 첫 값을 저장한 뒤에도 이어진다. 호스트 실�
 
 `inject = true`인 Compose 대상과 Compose `secrets`를 쓰는 서비스는 profile 값을 받는다.
 `project up`과 `run`은 요청한 명령과 그 의존 서비스 가운데 값을 받는 서비스의 값을 호스트
-실행과 같은 규칙(`env`, `bundle`, `vars`, `secs`)으로 읽는다. `--env`, `--bundle`은 이름을 준
-명령에 적용한다. 필요한 값이 없으면 아무것도 시작하지 않고 저장할 명령 하나를 안내하며, 값을
+실행과 같은 규칙(`env`, `bundle`, `vars`, `secs`, 프로젝트의 `bundle`과 `requirements`)으로 읽는다.
+`--env`, `--bundle`은 이름을 준 명령에 적용하며, `--env`를 적으면 `inject`가 없는 명령에도 값을
+전달한다. 필요한 값이 없으면 아무것도 시작하지 않고 저장할 명령 하나를 안내하며, 값을
 받지 않는 서비스는 vault가 잠겨 있어도 시작한다. 값은 두 Devtools 서비스 사이의 제어 소켓으로만
 전달되고 컨테이너 생성 설정(`docker inspect`)과 제어 기록에는 남지 않는다. 제어 서비스는 이
 Devtools 빌드를 담은 `dvt-launcher-<digest>` 볼륨을 읽기 전용으로 연결해 서비스의 원래 명령
@@ -316,6 +331,11 @@ Compose 시크릿의 `target`은 `/run/secrets` 바로 아래 파일이어야 �
 값을 전달하는 도중 요청이 끊기면, 같은 요청을 다시 보냈을 때 런처가 명령을 시작했는지 확인한다.
 시작했으면 그 결과를 이어받아 작업을 다시 실행하지 않고, 시작하지 못했으면 컨테이너를 지운 뒤
 다시 실행할 명령을 안내한다.
+
+값을 받는 컨테이너는 런처 때문에 root로 만든다. 서비스의 명령은 선언한 사용자로 실행되고 시작할 때
+복사한 소스도 그 사용자가 소유하지만, healthcheck는 root로 실행되며 주입한 환경변수를 보지 못한다.
+healthcheck에 시크릿이 필요하면 `/run/secrets` 파일을 읽는다. Compose Watch가 나중에 동기화한 파일은
+root가 소유한다.
 
 값을 바꾸면 `project up NAME`으로 컨테이너를 다시 만들 때 적용한다. Compose Watch의
 `sync+restart`나 `docker restart`로 다시 시작한 컨테이너에는 제어 서비스가 기억한 값을 다시

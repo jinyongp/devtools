@@ -54,7 +54,8 @@ func projectUpArgv(names []string) []string { return append([]string{"project", 
 
 // dockerArgv repeats the user's request for the Compose targets only, keeping
 // explicit options that also apply inside the devtools service. Options precede
-// the names because `run` passes every word after its name to the program.
+// the names because `run` passes every word after its name to the program,
+// which Docker mode does not take.
 func dockerArgv(words []string, request Request) func([]string) []string {
 	return func(names []string) []string {
 		argv := append([]string{}, words...)
@@ -63,10 +64,10 @@ func dockerArgv(words []string, request Request) func([]string) []string {
 				argv = append(argv, "--"+name+"="+request.Options[name])
 			}
 		}
-		argv = append(argv, names...)
-		if len(request.Child) > 0 {
-			argv = append(append(argv, "--"), request.Child...)
-		}
-		return argv
+		return append(argv, names...)
 	}
 }
+
+// dockerCheckArgv is where a request to diagnose Compose targets goes: the
+// check covers all of them.
+func dockerCheckArgv([]string) []string { return []string{"docker", "serve", "check"} }

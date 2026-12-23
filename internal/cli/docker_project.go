@@ -4,10 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -53,17 +54,6 @@ func dockerTargets(p project.Context, names []string, words []string) ([]string,
 		return nil, protocol.NewError("host_command_in_docker_mode", strings.Join(host, ", ")+" is not a Compose target; the devtools service runs only Compose targets.", 3, map[string]any{"reason": "host_command", "commands": host, "remedies": []protocol.Remedy{remedy}})
 	}
 	return names, nil
-}
-
-func dockerComposeTargets(p project.Context) []string {
-	var names []string
-	for name, command := range p.Commands {
-		if command.Docker() {
-			names = append(names, name)
-		}
-	}
-	sort.Strings(names)
-	return names
 }
 
 // callControl sends one operation and turns its refusal or failure into the
@@ -156,7 +146,65 @@ func (a *App) callControl(ctx context.Context, profile string, request dockermod
 	}
 	// The control service does not answer: the check explains why.
 	remedy := protocol.Action{Argv: append(dockerGuide(serve.Project), "docker", "serve", "check"), Message: "Check the control channel and the engine conditions.", Effect: "read", Relation: protocol.ManualAction}.Remedy(protocol.InvocationContext{})
-	return protocol.NewError("docker_control_unavailable", "The docker-control service is not answering.", 3, map[string]any{"reason": "not_serving", "target": map[string]any{"kind": "service", "name": controlService.compose}, "remedies": []protocol.Remedy{remedy}})
+	details := map[string]any{"reason": "not_serving", "target": map[string]any{"kind": "service", "name": controlService.compose}, "remedies": []protocol.Remedy{remedy}}
+	message := "The docker-control service is not answering."
+	if errors.Is(err, dockermode.ErrLost) && request.RequestID != "" {
+		// It may have acted on the request before it stopped.
+		message = "The docker-control service stopped before it answered, so this request may have taken effect."
+		if request.Op == "run" && len(request.Commands) == 1 {
+			message += " Once it answers again, `project status` shows a job that still runs and `project logs " + request.Commands[0] + "` its output."
+		} else {
+			message += " Once it answers again, run the same command with --request-id " + request.RequestID + " to finish it."
+		}
+		details["effects"], details["retry"] = "unknown", "inspect_first"
+		details["target"] = map[string]any{"kind": "request", "request_id": request.RequestID}
+	}
+	return protocol.NewError("docker_control_unavailable", message, 3, details)
+}
+
+// dockerTargetsService reports whether a command runs a Compose service as
+// devtools.toml is now.
+func dockerTargetsService(p project.Context, command, service string) bool {
+	c, ok := p.Commands[command]
+	return ok && c.Compose != nil && c.Compose.Service == service
+}
+
+// dockerNamed reports whether name means a recorded service: the command
+// that started it, or one that runs it since that command was renamed.
+func dockerNamed(p project.Context, name string, s dockerctl.ServiceStatus) bool {
+	return s.Command == name || dockerTargetsService(p, name, s.Service) && !dockerTargetsService(p, s.Command, s.Service)
+}
+
+// dockerCommand is the command that runs a recorded service now; empty when
+// devtools.toml no longer has one.
+func dockerCommand(p project.Context, s dockerctl.ServiceStatus) string {
+	if dockerTargetsService(p, s.Command, s.Service) {
+		return s.Command
+	}
+	return composeadapter.Targets(p)[s.Service]
+}
+
+// dockerRecorded is dockerTargets for a request about what already runs: it
+// also accepts the name a running container was started with, which
+// devtools.toml may no longer have as a Compose target.
+func (a *App) dockerRecorded(ctx context.Context, p project.Context, names []string, words []string) *protocol.Error {
+	var others []string
+	for _, name := range names {
+		if !p.Commands[name].Docker() {
+			others = append(others, name)
+		}
+	}
+	if len(others) == 0 {
+		return nil
+	}
+	var status dockerctl.Status
+	if e := a.callControl(ctx, p.Profile, dockermode.Request{Op: "services"}, &status); e == nil {
+		others = slices.DeleteFunc(others, func(name string) bool {
+			return slices.ContainsFunc(status.Services, func(s dockerctl.ServiceStatus) bool { return s.Command == name })
+		})
+	}
+	_, e := dockerTargets(p, others, words)
+	return e
 }
 
 // dockerLifecycleOutput keeps the host lifecycle fields and adds the Docker
@@ -176,10 +224,14 @@ func (a *App) dockerLifecycle(ctx context.Context, request Request, action strin
 		return nil, err
 	}
 	names := request.Args
-	if action == lifecycle.ActionDown && len(names) == 0 {
-		names = dockerComposeTargets(p)
+	if action == lifecycle.ActionDown {
+		// Without names, the control service stops everything it recorded,
+		// whether or not devtools.toml still names it.
+		err = a.dockerRecorded(ctx, p, names, []string{"project", action})
+	} else {
+		_, err = dockerTargets(p, names, []string{"project", action})
 	}
-	if names, err = dockerTargets(p, names, []string{"project", action}); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	// The controller keys requests by the lowercase UUID form.
@@ -199,16 +251,12 @@ func (a *App) dockerLifecycle(ctx context.Context, request Request, action strin
 		call.ReadyTimeout = timeout
 	}
 	var result dockerctl.Result
-	if len(names) > 0 {
-		var prepare []func(string, *dockermode.Request) *protocol.Error
-		if action != lifecycle.ActionDown {
-			prepare = append(prepare, a.withDockerInputs(ctx, p, names, dockerInputChoice(request)))
-		}
-		if err := a.callControl(ctx, p.Profile, call, &result, prepare...); err != nil {
-			return nil, err
-		}
-	} else {
-		result = dockerctl.Result{Op: action, RequestID: id, Items: []dockerctl.Item{}}
+	var prepare []func(string, *dockermode.Request) *protocol.Error
+	if action != lifecycle.ActionDown {
+		prepare = append(prepare, a.withDockerInputs(ctx, p, names, dockerInputChoice(request)))
+	}
+	if err := a.callControl(ctx, p.Profile, call, &result, prepare...); err != nil {
+		return nil, err
 	}
 	out := dockerLifecycleOutput{Result: lifecycle.Result{Action: action, Profile: p.Profile, Directory: p.Root, Replayed: result.Replayed, Items: []lifecycle.Item{}}, Docker: result}
 	ready := map[string]bool{}
@@ -272,7 +320,7 @@ func (a *App) dockerStatus(ctx context.Context, request Request) (any, *protocol
 	if err != nil {
 		return nil, err
 	}
-	if _, err := dockerTargets(p, request.Args, []string{"project", "status"}); err != nil {
+	if err := a.dockerRecorded(ctx, p, request.Args, []string{"project", "status"}); err != nil {
 		return nil, err
 	}
 	status, err := a.dockerRecords(ctx, p.Profile, &p)
@@ -282,7 +330,7 @@ func (a *App) dockerStatus(ctx context.Context, request Request) (any, *protocol
 	if len(request.Args) > 0 {
 		var selected []dockerctl.ServiceStatus
 		for _, s := range status.Services {
-			if contains(request.Args, s.Command) {
+			if slices.ContainsFunc(request.Args, func(name string) bool { return dockerNamed(p, name, s) }) {
 				selected = append(selected, s)
 			}
 		}
@@ -329,7 +377,7 @@ func (a *App) dockerLogs(ctx context.Context, request Request) (any, *protocol.E
 	if err != nil {
 		return nil, err
 	}
-	if _, err := dockerTargets(p, request.Args, []string{"project", "logs"}); err != nil {
+	if err := a.dockerRecorded(ctx, p, request.Args, []string{"project", "logs"}); err != nil {
 		return nil, err
 	}
 	var logs struct {
@@ -350,18 +398,21 @@ func (a *App) dockerLogs(ctx context.Context, request Request) (any, *protocol.E
 // bundle it started with, which its status names. Values that cannot be
 // read are left out: the control service uses what it still holds.
 func (a *App) rereadInputs(ctx context.Context, p project.Context, command string) func(string, *dockermode.Request) *protocol.Error {
-	choice := inputChoice{}
+	choice, names := inputChoice{}, []string{command}
 	var status dockerctl.Status
 	if a.callControl(ctx, p.Profile, dockermode.Request{Op: "services"}, &status) == nil {
 		for _, s := range status.Services {
-			if s.Command == command && s.Values != nil {
+			if dockerNamed(p, command, s) && s.Values != nil {
 				env, bundle := s.Values.Env, s.Values.Bundle
-				choice = inputChoice{env: &env, bundle: &bundle}
+				choice = inputChoice{env: &env, bundle: &bundle, inject: s.Values.Inject}
+				if now := dockerCommand(p, s); now != "" {
+					names = []string{now}
+				}
 			}
 		}
 	}
 	return func(composeProject string, call *dockermode.Request) *protocol.Error {
-		if inputs, e := a.dockerInputs(ctx, p, composeProject, call.Commands, choice); e == nil {
+		if inputs, e := a.dockerInputs(ctx, p, composeProject, names, choice); e == nil {
 			call.Inputs = inputs
 		}
 		return nil
@@ -375,7 +426,7 @@ func (a *App) dockerPassword(ctx context.Context, request Request) (any, *protoc
 	if err != nil {
 		return nil, err
 	}
-	if _, err := dockerTargets(p, request.Args, []string{"project", "password"}); err != nil {
+	if err := a.dockerRecorded(ctx, p, request.Args, []string{"project", "password"}); err != nil {
 		return nil, err
 	}
 	var item dockerctl.Item
@@ -420,6 +471,12 @@ func (a *App) dockerRun(ctx context.Context, streams IO, request Request) (any, 
 		if item.Logs != nil {
 			_, _ = streams.Out.Write([]byte(item.Logs.Stdout))
 			_, _ = streams.Err.Write([]byte(item.Logs.Stderr))
+			if item.Logs.Truncated {
+				_, _ = fmt.Fprintln(streams.Err, "devtools: the start of the output was dropped; the last 1 MiB of each stream is kept")
+			}
+		}
+		if item.Reason != "" {
+			_, _ = fmt.Fprintln(streams.Err, "devtools: "+item.Command+": "+item.Reason)
 		}
 		return processResult{ExitCode: *item.ExitCode}, nil
 	}
@@ -490,6 +547,8 @@ func (a *App) controlHandler(base dockermode.Status, client *dockermode.EngineCl
 	var store sync.Mutex
 	// The values this service delivered stay in its memory only.
 	inputs := &dockerctl.Inputs{}
+	// One client, so its idle connections are used again.
+	engineAPI := dockerengine.New(a.dockerEngineSocket())
 	// controller serves one request. A request without a profile, such as
 	// the startup volume report, works from the shared base, where every
 	// profile's records count as another profile's.
@@ -500,7 +559,7 @@ func (a *App) controlHandler(base dockermode.Status, client *dockermode.EngineCl
 		if condition != nil {
 			return nil, &dockermode.Failure{Code: condition.Code, Message: condition.Message, Next: condition.Next}
 		}
-		c := &dockerctl.Controller{Engine: dockerengine.New(a.dockerEngineSocket()), Store: dockerctl.Store{Root: state, Base: state}, Project: base.Project, EngineID: engine.ID, Workspace: base.Directory, Guide: guide, Lock: &store, Inputs: inputs}
+		c := &dockerctl.Controller{Engine: engineAPI, Targets: managedCommands(base.Directory), Store: dockerctl.Store{Root: state, Base: state}, Project: base.Project, EngineID: engine.ID, Workspace: base.Directory, Guide: guide, Lock: &store, Inputs: inputs}
 		if r != nil {
 			id := dockerctl.Identity{Profile: r.Profile, Name: r.ProfileName, ProfileID: r.ProfileID, StorageGeneration: r.StorageGeneration, ReadAt: r.IdentityReadAt}
 			if !id.Valid() {
@@ -551,7 +610,7 @@ func (a *App) controlHandler(base dockermode.Status, client *dockermode.EngineCl
 		}
 		switch r.Op {
 		case "services":
-			status, err := c.Status(ctx, managedServices(base.Directory))
+			status, err := c.Status(ctx, slices.Collect(maps.Values(c.Targets)))
 			return status, failure(err)
 		case "published":
 			published, err := c.Published(ctx, r.Service, r.Port)
@@ -616,11 +675,12 @@ func (a *App) controlHandler(base dockermode.Status, client *dockermode.EngineCl
 	return handle, report, watch
 }
 
-// managedServices names the Compose services devtools.toml manages now, so
-// status reports a container Compose made for one before Devtools ran it.
-// An unreadable file leaves only the recorded services; the next request
+// managedCommands maps the Compose targets of devtools.toml to their
+// services as they are now, so a request finds a container under a renamed
+// command, and status reports one Compose made for a service before Devtools
+// ran it. An unreadable file leaves only what is recorded; the next request
 // reports why it cannot be read.
-func managedServices(root string) []string {
+func managedCommands(root string) map[string]string {
 	file, e := projectfile.Read(filepath.Join(root, project.Filename))
 	if e != nil {
 		return nil
@@ -629,12 +689,13 @@ func managedServices(root string) []string {
 	if e != nil {
 		return nil
 	}
-	services := []string{}
-	for service := range composeadapter.Targets(document.Context) {
-		services = append(services, service)
+	targets := map[string]string{}
+	for name, command := range document.Context.Commands {
+		if command.Compose != nil {
+			targets[name] = command.Compose.Service
+		}
 	}
-	sort.Strings(services)
-	return services
+	return targets
 }
 
 func failure(err error) error {

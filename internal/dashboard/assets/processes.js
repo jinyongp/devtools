@@ -79,7 +79,8 @@ function dockerServices(panel,data) {
     for(const label of ["Command","State","Container","Started","Next step"]){const th=text("th",label,header);th.scope="col";}
     const body=text("tbody","",table);
     for(const s of services){
-      const row=text("tr","",body);text("strong",s.command,text("td","",row));
+      const row=text("tr","",body),name=text("td","",row);text("strong",s.command,name);
+      if(s.kind)text("span",s.kind,name);
       const state=[s.state,s.health,s.restarts?s.restarts+" restarts":"",s.exit_code==null?"":"exit "+s.exit_code].filter(Boolean).join(" · ");
       const badge=text("span",state,text("td","",row));badge.className="process-state";badge.classList.toggle("active",s.state==="running");
       const container=text("td",(s.container_id||"").slice(0,12),row);container.title=s.container_id||"";
@@ -133,6 +134,7 @@ async function loadProcesses(version) {
         for(const port of details.ports)text("p",`${port.name}: 127.0.0.1:${port.port}`,available);
         for(const command of details.commands){
           if(command.guidance)text("p",`${command.name} runs as a Compose service. Start it with: ${command.guidance}`,available);
+          else if(docker)text("p",`${command.name} runs on the host, outside the devtools service.`,available);
           else startProcess(available,current,instance.directory,command.name);
         }
       }catch(e){if(generation===version)notice(e.message);}});
@@ -156,11 +158,11 @@ async function loadProcesses(version) {
       const active=item.active_execution_ids||[];
       const ids=active.length?active:[item.execution_id||last?.execution_id].filter(Boolean);
       if(state==="conflict")text("p",active.length+" active executions: "+active.join(", "),command);
-      if(ids.length===0)startProcess(actions,current,item.directory,item.command);
+      if(ids.length===0&&!docker)startProcess(actions,current,item.directory,item.command);
       for(const id of ids){
         const execution=item.kind==="execution"?item:(item.current||[]).find(execution=>execution.execution_id===id)||item;
         for(const action of ["stop","restart"]){
-          if(!execution.control?.[action])continue;
+          if(!execution.control?.[action]||docker&&action==="restart")continue;
           button(actions,(action==="stop"?"Stop":"Restart")+(ids.length>1?" "+id.slice(0,8):""),()=>edit(action+" "+item.command,p=>{
             text("p","Execution "+id+" in "+item.directory+".",p);
             if(action==="restart")text("p","Starts a new execution with the current project configuration and values.",p);

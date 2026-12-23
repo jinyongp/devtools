@@ -160,8 +160,9 @@ func (c *Client) InspectImage(ctx context.Context, ref string) (Image, error) {
 // ContainerConfig is the create request. Only the fields Docker mode sets
 // are listed; the engine fills the rest with its defaults.
 type ContainerConfig struct {
-	Image        string            `json:"Image"`
-	Entrypoint   []string          `json:"Entrypoint,omitempty"`
+	Image string `json:"Image"`
+	// Entrypoint is left out when nil; empty clears the image's own.
+	Entrypoint   []string          `json:"Entrypoint,omitzero"`
 	Cmd          []string          `json:"Cmd,omitempty"`
 	WorkingDir   string            `json:"WorkingDir,omitempty"`
 	User         string            `json:"User,omitempty"`
@@ -342,10 +343,15 @@ func (c *Client) RemoveContainer(ctx context.Context, id string) error {
 }
 
 // CopyTo extracts a tar archive into path inside the container, owned by the
-// container user as Compose Watch copies files. On a created container whose
-// path is a volume mount, the files land in the volume.
-func (c *Client) CopyTo(ctx context.Context, id, path string, archive io.Reader) error {
-	response, err := c.request(ctx, http.MethodPut, "/containers/"+url.PathEscape(id)+"/archive", url.Values{"path": {path}, "copyUIDGID": {"1"}}, archive, "application/x-tar")
+// container user as Compose Watch copies files, or as the archive says when
+// owned is set. On a created container whose path is a volume mount, the
+// files land in the volume.
+func (c *Client) CopyTo(ctx context.Context, id, path string, archive io.Reader, owned bool) error {
+	query := url.Values{"path": {path}}
+	if !owned {
+		query.Set("copyUIDGID", "1")
+	}
+	response, err := c.request(ctx, http.MethodPut, "/containers/"+url.PathEscape(id)+"/archive", query, archive, "application/x-tar")
 	if err != nil {
 		return err
 	}

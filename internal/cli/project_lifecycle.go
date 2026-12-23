@@ -100,7 +100,9 @@ func lifecycleOutputSchema() map[string]any {
 		"replayed":  map[string]any{"type": "boolean"},
 		"items":     map[string]any{"type": "array", "items": lifecycleItemSchema()},
 		// Present only inside the Docker mode devtools service.
-		"docker": map[string]any{"type": "object"},
+		"docker":       map[string]any{"type": "object"},
+		"addresses":    map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+		"next_actions": arraySchema(remedySchema()),
 	}, "action", "profile", "directory", "changed", "replayed", "items")
 }
 

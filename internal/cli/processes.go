@@ -153,7 +153,7 @@ func (a *App) registerProcesses() {
 			if action == "start" || action == "restart" {
 				defer func() {
 					// A Compose target is refused before any effect, so it leaves no attempt.
-					if condition != nil && condition.Code != "docker_mode_required" {
+					if condition != nil && condition.Code != "docker_mode_required" && condition.Code != "host_command_in_docker_mode" {
 						_ = s.RecordPreparationFailure(ctx, q, condition)
 					}
 				}()
@@ -181,8 +181,13 @@ func (a *App) registerProcesses() {
 					}
 					return nil, resolveErr
 				}
-				if e := execution.DockerModeError(p, []string{q.Command}, dockerDirectory(r, p.Root), "system_write", dockerArgv([]string{"process", "start"}, r)); e != nil {
+				if e := execution.DockerModeError(p, []string{q.Command}, dockerDirectory(r, p.Root), "system_write", dockerArgv([]string{"project", "up"}, r)); e != nil {
 					return nil, e
+				}
+				if dockerMode() {
+					if _, e := dockerTargets(p, []string{q.Command}, []string{"process", "start"}); e != nil {
+						return nil, e
+					}
 				}
 				startProject, q.Directory = p, p.Root
 				command, env := q.Command, q.Env

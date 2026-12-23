@@ -104,6 +104,31 @@ func TestCheckEngine(t *testing.T) {
 	})
 }
 
+// A request that was sent and never answered may have taken effect; one that
+// could not be sent has not.
+func TestCallTellsALostAnswerFromNoService(t *testing.T) {
+	path := filepath.Join(shortDir(t), "control.sock")
+	if err := Call(context.Background(), path, Request{Op: "up"}, nil); err == nil || errors.Is(err, ErrLost) {
+		t.Fatalf("no service: %v", err)
+	}
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		_, _ = conn.Read(make([]byte, 4096))
+		_ = conn.Close()
+	}()
+	if err := Call(context.Background(), path, Request{Op: "up"}, nil); !errors.Is(err, ErrLost) {
+		t.Fatalf("answer lost: %v", err)
+	}
+}
+
 func TestControlChannelRefusesBeforeEffects(t *testing.T) {
 	path := filepath.Join(shortDir(t), "control.sock")
 	ctx, cancel := context.WithCancel(context.Background())

@@ -811,20 +811,40 @@ func TestSourceReincludesBelowIgnoredDirectory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var archive bytes.Buffer
-	if err := writeSource(&archive, root, "", []string{"sub", "!sub/keep.txt"}); err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	reader := tar.NewReader(&archive)
-	for {
-		h, err := reader.Next()
-		if err != nil {
-			break
+	copied := func(s dockerspec.Sync) []string {
+		var archive bytes.Buffer
+		if err := writeSource(&archive, root, "", s, 0, 0); err != nil {
+			t.Fatal(err)
 		}
-		names = append(names, h.Name)
+		var names []string
+		reader := tar.NewReader(&archive)
+		for {
+			h, err := reader.Next()
+			if err != nil {
+				break
+			}
+			names = append(names, h.Name)
+		}
+		sort.Strings(names)
+		return names
 	}
-	sort.Strings(names)
+	// The .dockerignore of the build context applies too, relative to it.
+	for _, tc := range []struct {
+		watched, context string
+		ignore           []string
+		want             string
+	}{
+		{".", ".", []string{"sub"}, "top.txt"},
+		{"app", ".", []string{"app/sub/*", "!app/sub/keep.txt"}, "sub/ sub/keep.txt top.txt"},
+		{"app", "app", []string{"top.txt", "sub/drop.txt"}, "sub/ sub/keep.txt"},
+		{"app", "other", []string{"**"}, "sub/ sub/drop.txt sub/keep.txt top.txt"},
+	} {
+		got := strings.Join(copied(dockerspec.Sync{Path: tc.watched, Build: &dockerspec.BuildIgnore{Path: tc.context, Ignore: tc.ignore}}), " ")
+		if got != tc.want {
+			t.Errorf(".dockerignore %v of %s for %s copied %q, want %q", tc.ignore, tc.context, tc.watched, got, tc.want)
+		}
+	}
+	names := copied(dockerspec.Sync{Path: ".", Ignore: []string{"sub", "!sub/keep.txt"}})
 	if strings.Join(names, " ") != "sub/keep.txt top.txt" {
 		t.Fatalf("archive %v", names)
 	}

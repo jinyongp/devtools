@@ -118,6 +118,16 @@ func (s *Server) preflightProjectCommand(ctx context.Context, p project.Context,
 // projectUpWords is what the dashboard asks for when it starts a command.
 func projectUpWords(names []string) []string { return append([]string{"project", "up"}, names...) }
 
+// hostCommand refuses to run a host command in Docker mode, where the
+// dashboard's own process is in the devtools container.
+func (s *Server) hostCommand(name string) *protocol.Error {
+	if s.docker == nil {
+		return nil
+	}
+	remedy := protocol.Action{Argv: append([]string{"devtools"}, projectUpWords([]string{name})...), Message: "Run it on the host, outside the devtools service.", Effect: "system_write", Relation: protocol.ManualAction}.Remedy(protocol.InvocationContext{})
+	return protocol.NewError("host_command_in_docker_mode", name+" is not a Compose target; the devtools service runs only Compose targets.", 3, map[string]any{"reason": "host_command", "commands": []string{name}, "remedies": []protocol.Remedy{remedy}})
+}
+
 func (s *Server) checkSelectedProjectCommand(ctx context.Context, p project.Context, name string, envOverride, bundle *string, validate bool) *protocol.Error {
 	current, err := profilekey.ResolveProject(filepath.Dir(s.data), p.Root, "")
 	if err != nil {
@@ -127,6 +137,9 @@ func (s *Server) checkSelectedProjectCommand(ctx context.Context, p project.Cont
 		return protocol.NewError("instance_conflict", "Project identity changed.", 3, nil)
 	}
 	if err := execution.DockerModeError(current, []string{name}, current.Root, "system_write", projectUpWords); err != nil {
+		return err
+	}
+	if err := s.hostCommand(name); err != nil {
 		return err
 	}
 	command, err := execution.ResolveConfigured(current, name, envOverride, nil)
@@ -274,6 +287,10 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request) {
 			}
 			// Refuse a Compose target before the start receipt and attempt exist.
 			if e := execution.DockerModeError(p, []string{req.Process.Command}, p.Root, "system_write", projectUpWords); e != nil {
+				s.apiError(w, e)
+				return
+			}
+			if e := s.hostCommand(req.Process.Command); e != nil {
 				s.apiError(w, e)
 				return
 			}

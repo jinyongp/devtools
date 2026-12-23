@@ -248,9 +248,14 @@ func supported(op string) bool {
 	return false
 }
 
+// ErrLost reports a request that was sent and never answered, such as when
+// the control service stopped: whether it took effect is not known.
+var ErrLost = errors.New("the service went away before it answered")
+
 // Call sends a lifecycle operation to the control socket and decodes its
 // result into out. It waits as long as ctx allows; a refusal is returned as
-// *Refusal and an operation that could not complete as *Failure.
+// *Refusal, an operation that could not complete as *Failure, and a missing
+// answer as ErrLost.
 func Call(ctx context.Context, path string, request Request, out any) error {
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "unix", path)
@@ -269,7 +274,7 @@ func Call(ctx context.Context, path string, request Request, out any) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return err
+		return fmt.Errorf("%w: %w", ErrLost, err)
 	}
 	var r response
 	if err := json.Unmarshal(line, &r); err != nil {

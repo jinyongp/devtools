@@ -34,14 +34,15 @@ func (c *Controller) dbAuth(ctx context.Context, e Execution, injected []string)
 
 // trackDBAuth brings a service's record up to the stored value its input
 // names now. A data volume seen for the first time was initialized with the
-// file its container received only when that container's request created
-// it; otherwise which password it keeps is not known.
-func trackDBAuth(state *ProjectState, e Execution, auth dockerspec.DBAuth, source string) DBAuthRecord {
+// file its container received only when Devtools created it and that
+// container is the first that ran on it; otherwise which password it keeps
+// is not known.
+func trackDBAuth(state *ProjectState, e Execution, auth dockerspec.DBAuth, source string, first bool) DBAuthRecord {
 	volume := e.Volumes[auth.Volume]
 	rec, ok := state.DBAuth[e.Service]
 	if !ok || rec.Volume != volume {
 		initialized := ""
-		if created, ok := state.Volumes[auth.Volume]; ok && created.Name == volume && created.RequestID == e.RequestID && e.Input != nil {
+		if created, ok := state.Volumes[auth.Volume]; ok && created.Name == volume && first && e.Input != nil {
 			initialized = e.Input.Sources[auth.Secret]
 		}
 		rec = DBAuthRecord{Volume: volume, Initialized: initialized}
@@ -55,6 +56,23 @@ func trackDBAuth(state *ProjectState, e Execution, auth dockerspec.DBAuth, sourc
 	}
 	state.DBAuth[e.Service] = rec
 	return rec
+}
+
+// firstOn reports whether no container of another request than e's ran, or
+// may have run, on the engine volume e mounts for a Compose volume. A request
+// that failed before its start leaves the volume empty, and one that also
+// starts a job on the volume gives every container the same secret.
+func (c *Controller) firstOn(e Execution, volume string) (bool, error) {
+	executions, err := c.Store.Executions()
+	if err != nil {
+		return false, err
+	}
+	for _, other := range executions {
+		if other.RequestID != e.RequestID && other.Volumes[volume] == e.Volumes[volume] && (other.StartedAt != nil || other.Intent == "start") {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // followDBAuth records, for every PostgreSQL service the request carries
@@ -81,7 +99,11 @@ func (c *Controller) followDBAuth(ctx context.Context, state *ProjectState, r Re
 		if err != nil || !ok || source == "" {
 			continue
 		}
-		rec := trackDBAuth(state, e, auth, source)
+		first, err := c.firstOn(e, auth.Volume)
+		if err != nil {
+			return err
+		}
+		rec := trackDBAuth(state, e, auth, source, first)
 		changed = true
 		if rec.Current == rec.Initialized {
 			continue
@@ -116,7 +138,7 @@ func (c *Controller) dbAuthNotice(e Execution, rec DBAuthRecord) (string, []stri
 		if e.Input != nil {
 			args = e.Input.Select.Args
 		}
-		return lead + "; replace " + e.Command + " so it receives the new one, then set it in the database", append(c.guide("project", "up", e.Command), args...)
+		return lead + "; replace " + e.Command + " so it receives the new one, then set it in the database", c.again(&e, args...)
 	}
 	return lead + "; set it in the database so the services that read it can connect", c.guide("project", "password", e.Command)
 }
@@ -135,21 +157,15 @@ func (c *Controller) Password(ctx context.Context, command string, inputs map[st
 	if err != nil {
 		return Item{}, err
 	}
-	var e Execution
-	found := false
-	for _, id := range state.Services {
-		current, ok, err := c.Store.Execution(id)
-		if err != nil {
-			return Item{}, err
-		}
-		if ok && current.Command == command {
-			e, found = current, true
-		}
+	target, err := c.current(state, command)
+	if err != nil {
+		return Item{}, err
 	}
 	notRunning := &Failure{Code: "service_not_running", Message: command + " is not running; start it first", Next: c.guide("project", "up", command)}
-	if !found || e.ContainerID == "" {
+	if target == nil || target.ContainerID == "" {
 		return Item{}, notRunning
 	}
+	e := *target
 	ctr, err := c.Engine.InspectContainer(ctx, e.ContainerID)
 	if dockerengine.IsNotFound(err) || err == nil && !ctr.State.Running {
 		return Item{}, notRunning
@@ -195,7 +211,11 @@ func (c *Controller) Password(ctx context.Context, command string, inputs map[st
 	if source == "" {
 		return Item{}, &Failure{Code: "password_not_delivered", Message: "Devtools does not know which " + auth.Vault + " " + command + " received; replace it", Next: append(c.guide("project", "up", command), e.Input.Select.Args...)}
 	}
-	rec := trackDBAuth(&state, e, auth, source)
+	first, err := c.firstOn(e, auth.Volume)
+	if err != nil {
+		return Item{}, err
+	}
+	rec := trackDBAuth(&state, e, auth, source, first)
 	if err := c.Store.SaveProject(state); err != nil {
 		return Item{}, err
 	}

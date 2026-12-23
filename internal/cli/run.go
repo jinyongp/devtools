@@ -37,6 +37,9 @@ func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ an
 			envOverride = &env
 		}
 		if err := execution.DockerModeError(p, request.Args, "", "system_write", dockerArgv([]string{"run"}, request)); err != nil {
+			if len(request.Child) > 0 {
+				err.Message += " Docker mode does not take arguments after the name; put them in the command's exec."
+			}
 			return nil, err
 		}
 		command, err = execution.ResolveConfigured(p, request.Args[0], envOverride, request.Child)

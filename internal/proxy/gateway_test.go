@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,7 +55,13 @@ func TestGatewayServesComposeProxiesAndDashboard(t *testing.T) {
 		{Name: "down", Host: "down.localhost", Service: "127.0.0.1", Port: closedPort, Start: []string{"dvt", "project", "up", "down"}},
 		{Name: "gone", Host: "gone.localhost", Service: "devtools-test.invalid", Port: 80},
 	}}
-	gateway := &Gateway{Authority: authority, Guide: []string{"dvt"}, View: func(context.Context) (GatewayView, *protocol.Error) { return view, nil }, Dashboard: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "dashboard ", r.Host) })}
+	var broken atomic.Pointer[protocol.Error]
+	gateway := &Gateway{Authority: authority, Guide: []string{"dvt"}, View: func(context.Context) (GatewayView, *protocol.Error) {
+		if e := broken.Load(); e != nil {
+			return GatewayView{}, e
+		}
+		return view, nil
+	}, Dashboard: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "dashboard ", r.Host) })}
 	server := gateway.Server()
 	server.ErrorLog = log.New(io.Discard, "", 0)
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -128,6 +135,18 @@ func TestGatewayServesComposeProxiesAndDashboard(t *testing.T) {
 	if _, err := io.ReadFull(reader, echo); err != nil || string(echo) != "ping" {
 		t.Fatalf("upgraded stream: %q %v", echo, err)
 	}
+
+	// While the project file cannot be read, a host served before answers
+	// with the page that says so, not a failed handshake.
+	broken.Store(protocol.NewError("config_invalid", "devtools.toml cannot be read.", 3, nil))
+	if code, _, _ := get("web.localhost", "web.localhost"); code != 503 {
+		t.Fatalf("unreadable project: %d", code)
+	}
+	if connection, err := tls.Dial("tcp", address, &tls.Config{RootCAs: roots, ServerName: "never.localhost"}); err == nil {
+		_ = connection.Close()
+		t.Fatal("an unknown host got a certificate while the project is unreadable")
+	}
+	broken.Store(nil)
 
 	// Published beyond loopback, an error page names no service.
 	view.Local = false

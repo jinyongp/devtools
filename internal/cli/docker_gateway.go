@@ -133,13 +133,14 @@ func (a *App) dockerRecords(ctx context.Context, profile string, p *project.Cont
 	}
 	for i := range view.Services {
 		s := &view.Services[i]
-		if s.Reason != "" || s.State != "running" {
+		command := dockerCommand(*p, *s)
+		if s.Reason != "" || s.State != "running" || s.Kind != "" || command == "" {
 			continue
 		}
 		for _, name := range slices.Sorted(maps.Keys(s.Delivered)) {
 			if urls[name] != "" && urls[name] != s.Delivered[name] {
 				s.Reason = "received " + s.Delivered[name] + " for proxy " + name + ", which is now " + urls[name]
-				s.Next = append(append([]string{}, dockerGuide(view.Project)...), "project", "up", s.Command)
+				s.Next = append(append([]string{}, dockerGuide(view.Project)...), "project", "up", command)
 				if s.Values != nil {
 					s.Next = append(s.Next, s.Values.Args...)
 				}

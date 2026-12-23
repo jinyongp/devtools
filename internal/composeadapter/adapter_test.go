@@ -221,6 +221,32 @@ func edit(t *testing.T, change func(services map[string]map[string]any, top map[
 	return parse(t, string(data))
 }
 
+// What the Compose file takes out of the image stays taken out, and the
+// project's bundle applies to a command without its own.
+func TestSpecKeepsRemovedImageSettings(t *testing.T) {
+	m := edit(t, func(s map[string]map[string]any, _ map[string]any) {
+		s["api"]["entrypoint"] = []any{}
+		s["api"]["healthcheck"] = map[string]any{"disable": true}
+	})
+	p := shopContext(map[string]string{"api": "api", "db": "db"})
+	p.Bundle = "shared"
+	spec, rejections := m.Spec(p, "api", dockerspec.KindService)
+	if len(rejections) != 0 {
+		t.Fatal(rejections)
+	}
+	if spec.Entrypoint == nil || len(spec.Entrypoint) != 0 || !reflect.DeepEqual(spec.UnsetEnv, []string{"UNSET"}) || spec.Ready == nil || !reflect.DeepEqual(spec.Ready.Test, []string{"NONE"}) || spec.Healthy() || spec.Values.Bundle != "shared" {
+		t.Fatalf("%+v", spec)
+	}
+	data, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var read dockerspec.Spec
+	if err := json.Unmarshal(data, &read); err != nil || read.Entrypoint == nil {
+		t.Fatalf("the record drops the empty entrypoint: %v %s", err, data)
+	}
+}
+
 func TestCheckRejectsBeforeEffects(t *testing.T) {
 	cases := []struct {
 		name, want string
@@ -270,6 +296,19 @@ func TestCheckRejectsBeforeEffects(t *testing.T) {
 		}},
 		{"nested option", `"api": uses an option Devtools cannot map: unknown field "ipv4_address"`, nil, func(s map[string]map[string]any, _ map[string]any) {
 			s["api"]["networks"] = map[string]any{"default": map[string]any{"ipv4_address": "172.20.0.5"}}
+		}},
+		{"unused network", `"db": networks.back is used only by managed services, so Compose never creates it`, nil, func(s map[string]map[string]any, top map[string]any) {
+			top["networks"].(map[string]any)["back"] = map[string]any{"name": "shop_back"}
+			s["db"]["networks"] = map[string]any{"back": nil}
+		}},
+		{"restarted dependent", `"api": depends_on.db restart: true is not supported`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["depends_on"] = map[string]any{"db": map[string]any{"condition": "service_healthy", "required": true, "restart": true}}
+		}},
+		{"optional dependency", `"api": depends_on.db required: false is not supported`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["depends_on"] = map[string]any{"db": map[string]any{"condition": "service_healthy", "required": false}}
+		}},
+		{"healthcheck without a test", `"api": healthcheck has no test`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["healthcheck"] = map[string]any{"interval": "5s"}
 		}},
 		{"missing service", `"web": is selected by commands.web.compose but is not a service in Compose profile "managed"; add profiles: [managed] to it`, map[string]string{"api": "api", "db": "db", "web": "web"}, nil},
 	}

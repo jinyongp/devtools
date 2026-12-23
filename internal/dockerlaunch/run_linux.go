@@ -55,6 +55,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	if os.Getuid() == 0 && (account.UID != 0 || account.GID != 0) {
+		own(account.UID)
 		if err := syscall.Setgroups(account.Groups); err != nil {
 			return fail(fmt.Errorf("cannot set groups: %w", err))
 		}
@@ -67,6 +68,20 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	err = syscall.Exec(program, options.Argv, env)
 	return fail(fmt.Errorf("cannot start %s: %w", options.Argv[0], err))
+}
+
+// own gives the container's output pipes to the user the command runs as, as
+// the engine does for a container it starts as that user: a program that
+// opens /dev/stdout or /dev/stderr again could not otherwise. A stream that
+// cannot change its owner keeps it, and the command still starts.
+func own(uid int) {
+	for fd := 0; fd <= 2; fd++ {
+		var stat syscall.Stat_t
+		if syscall.Fstat(fd, &stat) != nil || stat.Mode&syscall.S_IFMT != syscall.S_IFIFO {
+			continue // such as /dev/null, which every process shares
+		}
+		_ = syscall.Fchown(fd, uid, -1)
+	}
 }
 
 // write creates one secret file with its owner and mode, and checks what

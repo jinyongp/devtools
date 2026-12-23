@@ -52,7 +52,7 @@ func TestDockerGateway(t *testing.T) {
 	}
 	root := privateTempDir(t)
 	f := newDockerFixture(t, root)
-	const config = "profile = \"app\"\n[commands.api]\ncompose = { service = \"api\" }\n[proxies.api]\nhost = \"api.${instance.alias}.${profile}.localhost\"\ncompose = { service = \"api\", port = 3000 }\n"
+	const config = "profile = \"app\"\n[commands.api]\ncompose = { service = \"api\" }\n[commands.host]\nexec = [\"true\"]\n[proxies.api]\nhost = \"api.${instance.alias}.${profile}.localhost\"\ncompose = { service = \"api\", port = 3000 }\n"
 	f.config(t, config)
 	cleanupDockerSockets(t, root)
 	engine := f.engine(t)
@@ -168,6 +168,24 @@ func TestDockerGateway(t *testing.T) {
 	}
 	if code, out := call("project", "status"); code != 0 || !strings.Contains(out, `"dashboard":"`+origin+`"`) {
 		t.Fatalf("project status: %d %s", code, out)
+	}
+
+	// The container runs no host command, whichever way it is asked, and a
+	// name is refused only when neither devtools.toml nor a record has it.
+	if code, out := call("process", "start", "host"); code != 3 || !strings.Contains(out, `"host_command_in_docker_mode"`) {
+		t.Fatalf("process start of a host command: %d %s", code, out)
+	}
+	start, _ := json.Marshal(map[string]any{"domain": "process", "profile": "app", "process": map[string]any{"action": "start", "directory": f.workspace, "command": "host", "request_id": "11111111-1111-4111-8111-111111111111"}})
+	if code, body := send("POST", "/api/actions", string(start), map[string]string{"Authorization": "Bearer " + session.Token, "Origin": origin, "Content-Type": "application/json"}); code == 200 || !strings.Contains(body, `"host_command_in_docker_mode"`) {
+		t.Fatalf("dashboard start of a host command: %d %s", code, body)
+	}
+	if code, out := call("project", "down"); code != 0 {
+		t.Fatalf("project down with nothing recorded: %d %s", code, out)
+	}
+	for _, words := range [][]string{{"project", "down"}, {"project", "status"}, {"project", "logs"}} {
+		if code, out := call(append(words, "typo")...); code == 0 || !strings.Contains(out, `"command_not_found"`) {
+			t.Fatalf("%v of an unknown command: %d %s", words, code, out)
+		}
 	}
 
 	// An alias that cannot be a host name is refused with one that can.

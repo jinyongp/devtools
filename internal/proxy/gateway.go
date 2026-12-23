@@ -74,6 +74,12 @@ func (g *Gateway) certificate(hello *tls.ClientHelloInfo) (*tls.Certificate, err
 	host := strings.ToLower(hello.ServerName)
 	view, e := g.View(hello.Context())
 	if e != nil {
+		// A host served before still answers with the page that explains it.
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if certificate, ok := g.certificates[host]; ok && certificate.Leaf != nil && time.Now().Before(certificate.Leaf.NotAfter) {
+			return &certificate, nil
+		}
 		return nil, e
 	}
 	if host == "" || host != view.DashboardHost && view.route(host) == nil {

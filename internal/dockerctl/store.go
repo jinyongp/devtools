@@ -84,6 +84,8 @@ type VolumeRecord struct {
 	Name      string    `json:"name"`
 	RequestID string    `json:"request_id"`
 	CreatedAt time.Time `json:"created_at"`
+	// Pending is set until the engine confirmed the create.
+	Pending bool `json:"pending,omitempty"`
 }
 
 // ProjectState points at the current execution of each service and the

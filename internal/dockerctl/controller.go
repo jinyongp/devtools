@@ -14,9 +14,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -37,7 +39,7 @@ type Engine interface {
 	StopContainer(ctx context.Context, id string, timeout time.Duration) error
 	WaitContainer(ctx context.Context, id string) (int, error)
 	RemoveContainer(ctx context.Context, id string) error
-	CopyTo(ctx context.Context, id, path string, archive io.Reader) error
+	CopyTo(ctx context.Context, id, path string, archive io.Reader, owned bool) error
 	PathExists(ctx context.Context, id, path string) (bool, error)
 	Logs(ctx context.Context, id string, tail int, stdout, stderr io.Writer) error
 	CreateVolume(ctx context.Context, name string, labels map[string]string) (dockerengine.Volume, error)
@@ -92,6 +94,10 @@ type Controller struct {
 	// Inputs keeps what this control service delivered; controllers of one
 	// service share it.
 	Inputs *Inputs
+	// Targets maps each Compose target of devtools.toml to its service as
+	// they are now, so a container started before its command was renamed is
+	// found under the new name.
+	Targets map[string]string
 
 	own sync.Mutex
 }
@@ -125,6 +131,41 @@ func (c *Controller) now() time.Time {
 
 func (c *Controller) guide(args ...string) []string {
 	return append(append([]string{}, c.Guide...), args...)
+}
+
+// again is the command that runs an execution's service or job anew, under
+// the name devtools.toml has for it now. A service devtools.toml no longer
+// names can only be stopped.
+func (c *Controller) again(e *Execution, options ...string) []string {
+	name := c.named(e)
+	if name == "" {
+		return c.guide("project", "down", e.Command)
+	}
+	if e.Kind == dockerspec.KindJob {
+		// run takes its options before the command.
+		return c.guide(append(append([]string{"run"}, options...), name)...)
+	}
+	return c.guide(append([]string{"project", "up", name}, options...)...)
+}
+
+// named is the command devtools.toml has for an execution's service now, or
+// empty when it has none. An unreadable file leaves the recorded one.
+func (c *Controller) named(e *Execution) string {
+	if c.Targets == nil || c.Targets[e.Command] == e.Service {
+		return e.Command
+	}
+	for _, command := range slices.Sorted(maps.Keys(c.Targets)) {
+		if c.Targets[command] == e.Service {
+			return command
+		}
+	}
+	return ""
+}
+
+// runs reports whether command names e: the command that started it, or the
+// one that targets its service since that command was renamed or removed.
+func (c *Controller) runs(command string, e Execution) bool {
+	return e.Command == command || c.Targets[command] == e.Service && c.Targets[e.Command] != e.Service
 }
 
 // profileLabel is the OwnerProfile value of this controller's resources;
@@ -262,7 +303,8 @@ func (c *Controller) Apply(ctx context.Context, r Request, prepare func(context.
 	default:
 		return result, &Failure{Code: "invalid_request", Message: "unknown operation " + r.Op}
 	}
-	if len(r.Commands) == 0 || r.Op == "run" && len(r.Commands) != 1 {
+	// down without commands stops everything that runs.
+	if len(r.Commands) == 0 && r.Op != "down" || r.Op == "run" && len(r.Commands) != 1 {
 		return result, &Failure{Code: "invalid_request", Message: "name the command(s) to " + r.Op}
 	}
 	print := fingerprint(r)
@@ -284,8 +326,30 @@ func (c *Controller) Apply(ctx context.Context, r Request, prepare func(context.
 	if err != nil {
 		return result, err
 	}
+	if r.Op != "down" {
+		// down reports the jobs it settles itself.
+		if err := c.settleJobs(ctx, &state, r.RequestID); err != nil {
+			return result, err
+		}
+	}
 	if r.Op == "down" {
-		result.Items, err = c.down(ctx, &state, r)
+		if !known {
+			receipt = Receipt{RequestID: r.RequestID, Fingerprint: print, Op: r.Op, CreatedAt: c.now()}
+		} else if len(receipt.Result) > 0 {
+			// Interrupted: what it stopped before stays in the result.
+			if err := json.Unmarshal(receipt.Result, &result); err != nil {
+				return result, err
+			}
+		}
+		known = true
+		err = c.down(ctx, &state, r, &result.Items, func() error {
+			data, err := json.Marshal(result)
+			if err != nil {
+				return err
+			}
+			receipt.Result = data
+			return c.Store.SaveReceipt(receipt)
+		})
 	} else {
 		if !known {
 			if receipt, err = c.plan(ctx, &state, r, print, prepare); err == nil {
@@ -347,10 +411,14 @@ func (c *Controller) plan(ctx context.Context, state *ProjectState, r Request, p
 		}
 		if !requested {
 			if current, ok := state.Services[service]; ok {
-				if e, found, err := c.Store.Execution(current); err != nil {
+				e, found, err := c.Store.Execution(current)
+				if err != nil {
 					return err
-				} else if found && c.alive(ctx, e) {
-					return nil
+				}
+				if found {
+					if alive, err := c.alive(ctx, e); err != nil || alive {
+						return err
+					}
 				}
 			}
 		}
@@ -373,10 +441,23 @@ func (c *Controller) plan(ctx context.Context, state *ProjectState, r Request, p
 	// Every service that receives values needs its input before anything is
 	// recorded.
 	for _, service := range order {
-		if input.Specs[service].NeedsInput() {
-			in, ok := r.Inputs[service]
+		spec := input.Specs[service]
+		in, ok := r.Inputs[service]
+		if in.Select.Inject {
+			// An explicit --env injects values whatever the command declares.
+			spec.Values.Inject = true
+			input.Specs[service] = spec
+		}
+		if spec.NeedsInput() {
+			next := c.guide("project", "up", input.Commands[service])
+			if r.Op == "run" && requested[service] {
+				next = c.guide("run", input.Commands[service])
+			}
 			if !ok {
-				return Receipt{}, &Failure{Code: "input_missing", Message: service + " receives profile values, and the request carries none; send it from the devtools service", Next: c.guide("project", r.Op, input.Commands[service])}
+				return Receipt{}, &Failure{Code: "input_missing", Message: service + " receives profile values, and the request carries none; send it from the devtools service", Next: next}
+			}
+			if missing := absent(spec, in); missing != "" {
+				return Receipt{}, &Failure{Code: "input_missing", Message: service + " now needs " + missing + ", which was added after this request read the project; run it again", Next: next}
 			}
 			if err := CheckInput(service, in); err != nil {
 				return Receipt{}, &Failure{Code: "input_too_large", Message: err.Error()}
@@ -414,6 +495,21 @@ func (c *Controller) plan(ctx context.Context, state *ProjectState, r Request, p
 		receipt.Executions = append(receipt.Executions, id)
 	}
 	return receipt, nil
+}
+
+// absent names a secret file or binding of a spec that its input lacks.
+func absent(spec dockerspec.Spec, in dockerlaunch.Input) string {
+	for _, secret := range spec.Secrets {
+		if !slices.ContainsFunc(in.Files, func(f dockerlaunch.File) bool { return f.Target == secret.Target }) {
+			return "secret file " + secret.Target
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(spec.Values.Bind)) {
+		if !slices.ContainsFunc(in.Env, func(pair string) bool { return strings.HasPrefix(pair, name+"=") }) {
+			return "binding " + name
+		}
+	}
+	return ""
 }
 
 // untouched reports whether an execution has had no engine effect yet: no
@@ -498,12 +594,15 @@ func containerName(project, service, request string, kind dockerspec.Kind) strin
 }
 
 // alive reports whether a recorded service container is running now.
-func (c *Controller) alive(ctx context.Context, e Execution) bool {
+func (c *Controller) alive(ctx context.Context, e Execution) (bool, error) {
 	if e.ContainerID == "" {
-		return false
+		return false, nil
 	}
 	ctr, err := c.Engine.InspectContainer(ctx, e.ContainerID)
-	return err == nil && ctr.State.Running
+	if err != nil && !dockerengine.IsNotFound(err) {
+		return false, c.engineFailure(err)
+	}
+	return err == nil && ctr.State.Running, nil
 }
 
 // run carries every execution of the receipt forward in dependency order.
@@ -530,6 +629,10 @@ func (c *Controller) run(ctx context.Context, state *ProjectState, r Request, re
 			if err := c.waitDependency(ctx, state, dep); err != nil {
 				if _, ok := err.(*Failure); ok {
 					return nil, err
+				}
+				if ctx.Err() != nil {
+					// Interrupted: the same request waits again.
+					return nil, ctx.Err()
 				}
 				blocked, culprit = fmt.Sprintf("held because %s is not %s: %s", dep.Service, strings.TrimPrefix(dep.Condition, "service_"), err.Error()), dep.Service
 				break
@@ -670,7 +773,7 @@ func (c *Controller) readyBudget(spec dockerspec.Spec) time.Duration {
 	if budget == 0 {
 		budget = 2 * time.Minute
 	}
-	if h := spec.Ready; h != nil {
+	if h := spec.Ready; spec.Healthy() {
 		interval := duration(h.Interval, 30*time.Second)
 		timeout := duration(h.Timeout, 30*time.Second)
 		retries := h.Retries
@@ -737,19 +840,25 @@ func (c *Controller) service(ctx context.Context, state *ProjectState, e *Execut
 	}
 	if e.Phase == PhaseFailed || e.Phase == PhaseRemovedOutside {
 		// Settled earlier in this request: report it as recorded.
-		return Item{Status: StatusFailed, ContainerID: e.ContainerID, Reason: e.Reason, Next: c.guide("project", "up", e.Command)}, nil
+		return Item{Status: StatusFailed, ContainerID: e.ContainerID, Reason: e.Reason, Next: c.again(e)}, nil
 	}
 	if e.Removed && state.Services[e.Service] != e.ID {
 		// A later request removed this one's container when it replaced or
 		// stopped the service; it no longer runs this request.
-		return Item{Status: StatusFailed, ContainerID: e.ContainerID, Reason: "a later request replaced or stopped " + e.Service + ", and Devtools removed this request's container " + short(e.ContainerID), Next: c.guide("project", "up", e.Command)}, nil
+		return Item{Status: StatusFailed, ContainerID: e.ContainerID, Reason: "a later request replaced or stopped " + e.Service + ", and Devtools removed this request's container " + short(e.ContainerID), Next: c.again(e)}, nil
 	}
 	if e.ContainerID == "" {
-		if err := c.sweep(ctx, state, e, previous); err != nil {
+		if err := c.sweep(ctx, e.Service, e.ID, e.PreviousID, state.Services[e.Service]); err != nil {
+			return item, err
+		}
+		if held, err := c.networks(ctx, e); err != nil || held != nil {
+			if held != nil {
+				return *held, err
+			}
 			return item, err
 		}
 		// Overlap comes first, so a held start leaves no empty volume behind.
-		if held, err := c.overlap(ctx, state, e, previous); err != nil || held != nil {
+		if held, err := c.overlap(ctx, e); err != nil || held != nil {
 			if held != nil {
 				return *held, err
 			}
@@ -775,13 +884,26 @@ func (c *Controller) service(ctx context.Context, state *ProjectState, e *Execut
 			}
 			return item, err
 		}
+		interrupts := false
 		if previous != nil {
-			if err := c.stop(ctx, state, previous, PhaseStopped); err != nil {
+			var err error
+			if interrupts, err = c.alive(ctx, *previous); err != nil {
+				return item, err
+			}
+			if err := c.stop(ctx, previous, PhaseStopped); err != nil {
 				return item, err
 			}
 		}
 		if held, err := c.start(ctx, state, e, r); err != nil || held != nil {
 			if held != nil {
+				if interrupts {
+					held.Changed = true
+					held.Reason += "; container " + short(previous.ContainerID) + " that ran before is stopped"
+					e.Reason = held.Reason
+					if saveErr := c.Store.SaveExecution(*e); err == nil {
+						err = saveErr
+					}
+				}
 				return *held, err
 			}
 			return item, err
@@ -790,7 +912,7 @@ func (c *Controller) service(ctx context.Context, state *ProjectState, e *Execut
 	// The new container runs now, ready or not; the stopped one it replaced
 	// goes, so no container of this service is left behind.
 	if previous != nil && previous.ContainerID != "" && !previous.Removed && previous.Phase != PhaseRemovedOutside {
-		if err := c.stop(ctx, state, previous, PhaseStopped); err != nil {
+		if err := c.stop(ctx, previous, PhaseStopped); err != nil {
 			return item, err
 		}
 		if previous.Phase != PhaseRemovedOutside {
@@ -806,7 +928,7 @@ func (c *Controller) service(ctx context.Context, state *ProjectState, e *Execut
 		status = StatusReplaced
 	}
 	condition := "service_started"
-	if e.Spec.Ready != nil {
+	if e.Spec.Healthy() {
 		condition = "service_healthy"
 	}
 	if err := c.ready(ctx, *e, condition); err != nil {
@@ -823,24 +945,58 @@ func (c *Controller) service(ctx context.Context, state *ProjectState, e *Execut
 	return Item{Status: status, Changed: true, ContainerID: e.ContainerID}, nil
 }
 
-// sweep stops and removes service containers of this service that earlier
+// unfinished reports an execution whose container exists, or may exist
+// because the answer to its create was lost.
+func unfinished(e Execution) bool {
+	return !e.Removed && e.Phase != PhaseRemovedOutside && (e.ContainerID != "" || e.Intent == "create")
+}
+
+// made reports whether the container is the one e asked the engine for.
+func (c *Controller) made(ctr dockerengine.Container, e *Execution) bool {
+	labels := ctr.Config.Labels
+	return labels[dockerspec.OwnerRequest] == e.RequestID && labels[dockerspec.OwnerService] == e.Service && c.ownLabel(labels[dockerspec.OwnerProfile])
+}
+
+// observeCreate settles a create whose answer was lost and reports whether
+// e has a container.
+func (c *Controller) observeCreate(ctx context.Context, e *Execution) (bool, error) {
+	if e.ContainerID != "" {
+		return true, nil
+	}
+	ctr, err := c.Engine.InspectContainer(ctx, e.Name)
+	if dockerengine.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, c.engineFailure(err)
+	}
+	if !c.made(ctr, e) {
+		return false, nil
+	}
+	e.ContainerID, e.Phase = ctr.ID, PhaseCreated
+	return true, c.save(e, "")
+}
+
+// sweep stops and removes the service containers of a service that earlier
 // requests recorded but did not finish removing, such as one replaced by a
 // start that was interrupted, so they neither linger nor hold the service.
-// The current service stays until this execution replaces it.
-func (c *Controller) sweep(ctx context.Context, state *ProjectState, e *Execution, previous *Execution) error {
+// Those in keep stay.
+func (c *Controller) sweep(ctx context.Context, service string, keep ...string) error {
 	executions, err := c.Store.Executions()
 	if err != nil {
 		return err
 	}
 	for i := range executions {
 		old := &executions[i]
-		if old.Service != e.Service || old.Kind != dockerspec.KindService || old.ID == e.ID || old.ID == state.Services[e.Service] || previous != nil && old.ID == previous.ID {
+		if old.Service != service || old.Kind != dockerspec.KindService || !unfinished(*old) || contains(keep, old.ID) {
 			continue
 		}
-		if old.ContainerID == "" || old.Removed || old.Phase == PhaseRemovedOutside {
+		if found, err := c.observeCreate(ctx, old); err != nil {
+			return err
+		} else if !found {
 			continue
 		}
-		if err := c.stop(ctx, nil, old, PhaseStopped); err != nil {
+		if err := c.stop(ctx, old, PhaseStopped); err != nil {
 			return err
 		}
 		if old.Phase == PhaseRemovedOutside {
@@ -861,7 +1017,8 @@ func (c *Controller) volumes(ctx context.Context, state *ProjectState, e *Execut
 		e.Volumes = map[string]string{}
 	}
 	for _, v := range e.Spec.Volumes {
-		if v.Type != "volume" || e.Volumes[v.Name] != "" {
+		// A volume without a name is the container's own and goes with it.
+		if v.Type != "volume" || v.Name == "" || e.Volumes[v.Name] != "" {
 			continue
 		}
 		if rec, ok := state.Volumes[v.Name]; ok {
@@ -869,12 +1026,19 @@ func (c *Controller) volumes(ctx context.Context, state *ProjectState, e *Execut
 			switch {
 			case err == nil && volume.Labels[dockerspec.OwnerRequest] == rec.RequestID:
 				e.Volumes[v.Name] = rec.Name
+				if rec.Pending {
+					rec.Pending = false
+					state.Volumes[v.Name] = rec
+					if err := c.Store.SaveProject(*state); err != nil {
+						return nil, err
+					}
+				}
 				continue
 			case err != nil && !dockerengine.IsNotFound(err):
 				return nil, c.engineFailure(err)
-			case rec.RequestID == e.RequestID:
-				// This request recorded it and its create was not answered:
-				// create it again under the same name below.
+			case rec.Pending || rec.RequestID == e.RequestID:
+				// Its create never succeeded, so no data is lost: create it
+				// below.
 			case !contains(r.NewVolumes, v.Name):
 				reason := fmt.Sprintf("volume %s (%s) recorded for %s is gone, with the data it held", v.Name, rec.Name, e.Service)
 				e.Phase, e.Reason = PhaseFailed, reason
@@ -888,7 +1052,8 @@ func (c *Controller) volumes(ctx context.Context, state *ProjectState, e *Execut
 		if err != nil {
 			return nil, err
 		}
-		state.Volumes[v.Name] = VolumeRecord{Key: v.Name, Name: name, RequestID: e.RequestID, CreatedAt: c.now()}
+		rec := VolumeRecord{Key: v.Name, Name: name, RequestID: e.RequestID, CreatedAt: c.now(), Pending: true}
+		state.Volumes[v.Name] = rec
 		if err := c.Store.SaveProject(*state); err != nil {
 			return nil, err
 		}
@@ -907,6 +1072,11 @@ func (c *Controller) volumes(ctx context.Context, state *ProjectState, e *Execut
 			if volume.Labels[key] != value {
 				return nil, fmt.Errorf("volume %s exists with labels Devtools did not set", name)
 			}
+		}
+		rec.Pending = false
+		state.Volumes[v.Name] = rec
+		if err := c.Store.SaveProject(*state); err != nil {
+			return nil, err
 		}
 		e.Volumes[v.Name] = name
 	}
@@ -934,10 +1104,35 @@ func (c *Controller) aliases(spec dockerspec.Spec) []string {
 	return out
 }
 
+// networks holds an execution whose network Compose has not created, or
+// that is another project's: its names would resolve there.
+func (c *Controller) networks(ctx context.Context, e *Execution) (*Item, error) {
+	for _, n := range e.Spec.Networks {
+		network, err := c.Engine.InspectNetwork(ctx, n.Name)
+		reason := ""
+		switch {
+		case dockerengine.IsNotFound(err):
+			reason = fmt.Sprintf("Compose network %s does not exist; Compose creates it when a service on it starts", n.Name)
+		case err != nil:
+			return nil, c.engineFailure(err)
+		case network.Labels[dockerspec.LabelProject] != c.Project:
+			owner := "was not created by Compose"
+			if other := network.Labels[dockerspec.LabelProject]; other != "" {
+				owner = "belongs to Compose project " + other
+			}
+			reason = fmt.Sprintf("network %s %s; give this project's network another name in the Compose file", n.Name, owner)
+		default:
+			continue
+		}
+		return &Item{Status: StatusHeld, Reason: reason, Next: []string{"docker", "compose", "-p", c.Project, "up", "-d", "--wait"}}, nil
+	}
+	return nil, nil
+}
+
 // overlap holds a service when a container Devtools has no record of uses
 // its name on one of its networks or carries its Compose service labels:
 // Docker DNS would split requests between the two.
-func (c *Controller) overlap(ctx context.Context, state *ProjectState, e *Execution, previous *Execution) (*Item, error) {
+func (c *Controller) overlap(ctx context.Context, e *Execution) (*Item, error) {
 	// Every container Devtools recorded is its own; only those count as
 	// unrecorded that no record names.
 	ours := map[string]bool{}
@@ -968,10 +1163,6 @@ func (c *Controller) overlap(ctx context.Context, state *ProjectState, e *Execut
 	}
 	for _, n := range e.Spec.Networks {
 		network, err := c.Engine.InspectNetwork(ctx, n.Name)
-		if dockerengine.IsNotFound(err) {
-			reason := fmt.Sprintf("Compose network %s does not exist; Compose creates it when a service on it starts", n.Name)
-			return &Item{Status: StatusHeld, Reason: reason, Next: []string{"docker", "compose", "-p", c.Project, "up", "-d", "--wait"}}, nil
-		}
 		if err != nil {
 			return nil, c.engineFailure(err)
 		}
@@ -1041,6 +1232,8 @@ func (c *Controller) config(e *Execution) dockerengine.ContainerConfig {
 	for k, v := range spec.Env {
 		env = append(env, k+"="+v)
 	}
+	// A name alone takes the variable out of the image's.
+	env = append(env, spec.UnsetEnv...)
 	sort.Strings(env)
 	config := dockerengine.ContainerConfig{
 		Image: spec.Image.ID, Entrypoint: spec.Entrypoint, Cmd: spec.Cmd, WorkingDir: spec.WorkingDir, User: spec.User,
@@ -1118,7 +1311,7 @@ func (c *Controller) create(ctx context.Context, e *Execution) (*Item, error) {
 		// The engine may have created it and lost the answer: look by name.
 		ctr, inspectErr := c.Engine.InspectContainer(ctx, e.Name)
 		switch {
-		case inspectErr == nil && ctr.Config.Labels[dockerspec.OwnerRequest] == e.RequestID && ctr.Config.Labels[dockerspec.OwnerService] == e.Service && c.ownLabel(ctr.Config.Labels[dockerspec.OwnerProfile]):
+		case inspectErr == nil && c.made(ctr, e):
 			id = ctr.ID
 		case inspectErr == nil:
 			return &Item{Status: StatusHeld, Reason: fmt.Sprintf("container %s already uses the name %s", short(ctr.ID), e.Name), Next: []string{"docker", "container", "rm", "-f", "-v", ctr.ID}}, nil
@@ -1149,7 +1342,7 @@ func (c *Controller) fill(ctx context.Context, e *Execution) (*Item, error) {
 		return nil, c.engineFailure(err)
 	}
 	for _, v := range e.Spec.Volumes {
-		if v.Type != "volume" {
+		if v.Type != "volume" || v.Name == "" {
 			continue
 		}
 		mounted := false
@@ -1179,6 +1372,10 @@ func (c *Controller) fill(ctx context.Context, e *Execution) (*Item, error) {
 	if !hasRM {
 		return c.discard(ctx, e, fmt.Sprintf("image %s has no rm, which Compose Watch needs to apply deleted files; add rm to the image or remove develop.watch", e.Spec.Image.Ref), nil)
 	}
+	uid, gid, owned, err := c.owner(ctx, e)
+	if err != nil {
+		return nil, err
+	}
 	for _, s := range e.Spec.Sync {
 		source := filepath.Join(c.Workspace, filepath.FromSlash(s.Path))
 		// Extracting a file from the root creates a missing parent directory,
@@ -1190,13 +1387,17 @@ func (c *Controller) fill(ctx context.Context, e *Execution) (*Item, error) {
 		reader, writer := io.Pipe()
 		read := make(chan error, 1)
 		go func() {
-			err := writeSource(writer, source, file, s.Ignore)
+			err := writeSource(writer, source, file, s, uid, gid)
 			read <- err
 			writer.CloseWithError(err)
 		}()
-		err := c.Engine.CopyTo(ctx, e.ContainerID, into, reader)
+		err := c.Engine.CopyTo(ctx, e.ContainerID, into, reader, owned)
 		reader.CloseWithError(err)
 		readErr := <-read
+		if err != nil && errors.Is(readErr, io.ErrClosedPipe) {
+			// The engine stopped reading, and err says why.
+			readErr = nil
+		}
 		if readErr != nil {
 			err = readErr
 		}
@@ -1204,7 +1405,7 @@ func (c *Controller) fill(ctx context.Context, e *Execution) (*Item, error) {
 			if readErr == nil && dockerengine.Unreachable(err) {
 				return nil, c.engineFailure(err)
 			}
-			return c.discard(ctx, e, fmt.Sprintf("copying %s to %s failed: %s", path.Join(".", s.Path), s.Target, oneLine(err.Error())), c.guide("project", "up", e.Command))
+			return c.discard(ctx, e, fmt.Sprintf("copying %s to %s failed: %s", path.Join(".", s.Path), s.Target, oneLine(err.Error())), c.again(e))
 		}
 	}
 	e.Filled = true
@@ -1229,7 +1430,7 @@ func (c *Controller) vanished(e *Execution) (*Item, error) {
 	reason := fmt.Sprintf("container %s was removed outside Devtools", short(e.ContainerID))
 	ended := c.now()
 	e.Phase, e.Reason, e.EndedAt = PhaseRemovedOutside, reason, &ended
-	return &Item{Status: StatusFailed, Reason: reason, Next: c.guide("project", "up", e.Command)}, c.save(e, "")
+	return &Item{Status: StatusFailed, Reason: reason, Next: c.again(e)}, c.save(e, "")
 }
 
 // start records the intent, starts, and settles a lost answer from the
@@ -1237,9 +1438,17 @@ func (c *Controller) vanished(e *Execution) (*Item, error) {
 func (c *Controller) start(ctx context.Context, state *ProjectState, e *Execution, r Request) (*Item, error) {
 	var att *dockerengine.Attachment
 	var in dockerlaunch.Input
-	// resumed is a start an interruption cut off after the launcher took its
-	// input and started the command.
+	// resumed is a start an interruption cut off after the container, and
+	// with values its command, had started.
 	resumed := false
+	if e.Input == nil && e.Intent == "start" {
+		// Starting a one-shot service that already ran would run it twice.
+		ctr, err := c.Engine.InspectContainer(ctx, e.ContainerID)
+		if err != nil && !dockerengine.IsNotFound(err) {
+			return nil, c.engineFailure(err)
+		}
+		resumed = err == nil && !ctr.Started().IsZero()
+	}
 	if e.Input != nil {
 		in = r.Inputs[e.Service]
 		// What a started launcher did is settled first: a command that ran
@@ -1265,7 +1474,7 @@ func (c *Controller) start(ctx context.Context, state *ProjectState, e *Executio
 				failed = launcherMessage(stderr.String()) != ""
 			}
 			if waiting || failed {
-				return c.discard(ctx, e, "the values for "+e.Service+" were not delivered before an interruption", c.guide("project", r.Op, e.Command))
+				return c.discard(ctx, e, "the values for "+e.Service+" were not delivered before an interruption", c.again(e))
 			}
 			// Any other state means the command ran with its values; a job
 			// that already finished is collected, not run again.
@@ -1273,7 +1482,7 @@ func (c *Controller) start(ctx context.Context, state *ProjectState, e *Executio
 		}
 		if !resumed {
 			if _, ok := r.Inputs[e.Service]; !ok {
-				return c.discard(ctx, e, e.Service+" receives profile values, and the request carries none", c.guide("project", r.Op, e.Command))
+				return c.discard(ctx, e, e.Service+" receives profile values, and the request carries none", c.again(e))
 			}
 			if err := CheckInput(e.Service, in); err != nil {
 				return c.discard(ctx, e, err.Error(), nil)
@@ -1329,7 +1538,7 @@ func (c *Controller) start(ctx context.Context, state *ProjectState, e *Executio
 		e.Input.Version, e.Input.Select, e.Input.DeliveredAt, e.Input.Secret, e.Input.Sources, e.Input.Proxies = in.Version, in.Select, &delivered, len(in.Patterns) > 0, in.Sources, in.Proxies
 		c.Inputs.put(e.ContainerID, in, started)
 	}
-	if resumed {
+	if resumed && e.Input != nil {
 		delivered := c.now()
 		e.Input.DeliveredAt = &delivered
 		// Only the values it received mask its output.
@@ -1347,20 +1556,23 @@ func (c *Controller) start(ctx context.Context, state *ProjectState, e *Executio
 	return nil, c.save(e, "")
 }
 
+func (c *Controller) stopTimeout() time.Duration {
+	if c.StopTimeout == 0 {
+		return 10 * time.Second
+	}
+	return c.StopTimeout
+}
+
 // stop stops a recorded container and keeps it until its replacement is
 // ready.
-func (c *Controller) stop(ctx context.Context, state *ProjectState, e *Execution, phase string) error {
+func (c *Controller) stop(ctx context.Context, e *Execution, phase string) error {
 	if e.ContainerID == "" || e.Phase == PhaseRemovedOutside || e.EndedAt != nil {
 		return nil
 	}
 	if err := c.save(e, "stop"); err != nil {
 		return err
 	}
-	timeout := c.StopTimeout
-	if timeout == 0 {
-		timeout = 10 * time.Second
-	}
-	err := c.Engine.StopContainer(ctx, e.ContainerID, timeout)
+	err := c.Engine.StopContainer(ctx, e.ContainerID, c.stopTimeout())
 	if dockerengine.IsNotFound(err) {
 		_, err := c.vanished(e)
 		return err
@@ -1396,38 +1608,57 @@ func (c *Controller) remove(ctx context.Context, e *Execution) error {
 	return c.save(e, "")
 }
 
-// logLimit bounds the job output kept in its record.
+// logLimit bounds each stream of the job output kept in its record.
 const logLimit = 1 << 20
 
+// capped keeps the end of a stream, where a failure is explained.
 type capped struct {
-	buf       bytes.Buffer
+	buf       []byte
 	truncated bool
 }
 
 func (w *capped) Write(p []byte) (int, error) {
-	if room := logLimit - w.buf.Len(); room < len(p) {
-		w.truncated = true
-		if room > 0 {
-			w.buf.Write(p[:room])
-		}
-		return len(p), nil
+	w.buf = append(w.buf, p...)
+	if len(w.buf) > 2*logLimit {
+		w.trim()
 	}
-	return w.buf.Write(p)
+	return len(p), nil
+}
+
+func (w *capped) trim() {
+	if len(w.buf) > logLimit {
+		w.buf = append([]byte(nil), w.buf[len(w.buf)-logLimit:]...)
+		w.truncated = true
+	}
+}
+
+// text returns what was kept, from the first whole line when the start was
+// dropped.
+func (w *capped) text() string {
+	w.trim()
+	if w.truncated {
+		if _, rest, ok := bytes.Cut(w.buf, []byte("\n")); ok && len(rest) > 0 {
+			return string(rest)
+		}
+	}
+	return string(w.buf)
 }
 
 // job runs a one-off container to its exit, records the exit code and
 // output, then removes the container and its anonymous volumes.
 func (c *Controller) job(ctx context.Context, state *ProjectState, e *Execution, r Request) (Item, error) {
-	if e.Phase == PhaseExited || e.Phase == PhaseFailed || e.Phase == PhaseRemovedOutside {
-		// A remove interrupted after the exit was recorded finishes now.
-		if e.Phase == PhaseExited && e.ContainerID != "" && !e.Removed {
-			if err := c.remove(ctx, e); err != nil {
-				return Item{}, err
-			}
-		}
+	if done, err := c.ended(ctx, e); err != nil {
+		return Item{}, err
+	} else if done {
 		return c.jobItem(e), nil
 	}
 	if e.ContainerID == "" {
+		if held, err := c.networks(ctx, e); err != nil || held != nil {
+			if held != nil {
+				return *held, err
+			}
+			return Item{}, err
+		}
 		if held, err := c.volumes(ctx, state, e, r); err != nil || held != nil {
 			if held != nil {
 				return *held, err
@@ -1455,6 +1686,125 @@ func (c *Controller) job(ctx context.Context, state *ProjectState, e *Execution,
 			return Item{}, err
 		}
 	}
+	if err := c.await(ctx, state, e); err != nil {
+		return Item{}, err
+	}
+	// `project down` or another request may have settled it meanwhile.
+	if done, err := c.ended(ctx, e); err != nil {
+		return Item{}, err
+	} else if done {
+		return c.jobItem(e), nil
+	}
+	return c.collect(ctx, e, r)
+}
+
+// ended reports a job whose outcome is recorded; a remove interrupted after
+// that finishes now.
+func (c *Controller) ended(ctx context.Context, e *Execution) (bool, error) {
+	if e.Phase == PhaseExited && e.ContainerID != "" && !e.Removed {
+		return true, c.remove(ctx, e)
+	}
+	return e.Phase == PhaseExited || e.Phase == PhaseFailed || e.Phase == PhaseRemovedOutside, nil
+}
+
+// await waits for a job to exit without holding the records, so other
+// requests go on while it runs, and reads what they changed.
+func (c *Controller) await(ctx context.Context, state *ProjectState, e *Execution) error {
+	c.mu().Unlock()
+	_, waitErr := c.Engine.WaitContainer(ctx, e.ContainerID)
+	c.mu().Lock()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err := c.resolve(true); err != nil {
+		return err
+	}
+	current, err := c.Store.Project(c.Project, c.EngineID)
+	if err != nil {
+		return err
+	}
+	*state = current
+	latest, found, err := c.Store.Execution(e.ID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("execution %s is missing from the controller state", e.ID)
+	}
+	*e = latest
+	if waitErr != nil && !dockerengine.IsNotFound(waitErr) {
+		return c.engineFailure(waitErr)
+	}
+	return nil
+}
+
+// settleJobs records the outcome of jobs a stopped control service left
+// behind. One that still runs goes on, and `project down` can stop it. One
+// whose output needs values this service does not hold waits for its own
+// request, which carries them, or for `project down`.
+func (c *Controller) settleJobs(ctx context.Context, state *ProjectState, request string) error {
+	executions, err := c.Store.Executions()
+	if err != nil {
+		return err
+	}
+	for i := range executions {
+		e := &executions[i]
+		if e.Kind != dockerspec.KindJob || e.RequestID == request || !unfinished(*e) {
+			continue
+		}
+		err := c.settleJob(ctx, state, e)
+		var refused *dockerengine.Error
+		if errors.As(err, &refused) {
+			// The engine refuses something about this job only: status still
+			// lists it, and this request has nothing to do with it.
+			continue
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// settleJob finishes the record of a job from what its container shows.
+func (c *Controller) settleJob(ctx context.Context, state *ProjectState, e *Execution) error {
+	if done, err := c.ended(ctx, e); err != nil || done {
+		return err
+	}
+	if found, err := c.observeCreate(ctx, e); err != nil || !found {
+		return err
+	}
+	ctr, err := c.Engine.InspectContainer(ctx, e.ContainerID)
+	if dockerengine.IsNotFound(err) {
+		_, err := c.vanished(e)
+		return err
+	}
+	if err != nil {
+		return c.engineFailure(err)
+	}
+	if e.Phase == PhaseCreated {
+		if ctr.Started().IsZero() {
+			_, err := c.discard(ctx, e, "interrupted before it started", nil)
+			return err
+		}
+		e.Intent = "start"
+		if held, err := c.start(ctx, state, e, Request{Op: "run"}); err != nil || held != nil {
+			return err
+		}
+	}
+	if ctr.State.Running {
+		return nil
+	}
+	if _, held := c.Inputs.get(e.ContainerID); !held && e.Input != nil && e.Input.Secret {
+		return nil
+	}
+	_, err = c.collect(ctx, e, Request{Op: "run"})
+	return err
+}
+
+// collect records the exit code and output of a job that exited, then
+// removes its container and anonymous volumes.
+func (c *Controller) collect(ctx context.Context, e *Execution, r Request) (Item, error) {
 	code, err := c.Engine.WaitContainer(ctx, e.ContainerID)
 	if dockerengine.IsNotFound(err) {
 		held, err := c.vanished(e)
@@ -1465,8 +1815,7 @@ func (c *Controller) job(ctx context.Context, state *ProjectState, e *Execution,
 	}
 	var stdout, stderr capped
 	// The recorded output never holds a secret value of the job's input.
-	var outW, errW io.Writer = &stdout, &stderr
-	var closers []io.Closer
+	var patterns [][]byte
 	if e.Input != nil {
 		in, ok := c.Inputs.get(e.ContainerID)
 		if given := r.Inputs[e.Service]; !ok && given.Version != "" && given.Version == e.Input.Version {
@@ -1487,28 +1836,21 @@ func (c *Controller) job(ctx context.Context, state *ProjectState, e *Execution,
 			}
 			return c.jobItem(e), nil
 		}
-		mo, err := masked(&stdout, in.Patterns)
-		if err != nil {
-			return Item{}, err
-		}
-		me, err := masked(&stderr, in.Patterns)
-		if err != nil {
-			_ = mo.Close()
-			return Item{}, err
-		}
-		filtered := withoutReady(mo)
-		outW, errW, closers = filtered, me, []io.Closer{filtered, mo, me}
+		patterns = in.Patterns
 	}
-	logsErr := c.Engine.Logs(ctx, e.ContainerID, 0, outW, errW)
-	for _, closer := range closers {
-		_ = closer.Close()
-	}
-	if err := logsErr; err != nil && !dockerengine.IsNotFound(err) {
-		return Item{}, c.engineFailure(err)
+	if err := c.logs(ctx, e, 0, patterns, &stdout, &stderr); err != nil && !dockerengine.IsNotFound(err) {
+		var refused *dockerengine.Error
+		if !errors.As(err, &refused) {
+			return Item{}, c.engineFailure(err)
+		}
+		// Such as a log driver that cannot be read: the job ended all the
+		// same, and its exit code is known.
+		e.Reason = "its output could not be read: " + oneLine(refused.Message)
 	}
 	ended := c.now()
 	e.Phase, e.ExitCode, e.EndedAt = PhaseExited, &code, &ended
-	e.Logs = &JobLogs{Stdout: stdout.buf.String(), Stderr: stderr.buf.String(), Truncated: stdout.truncated || stderr.truncated}
+	e.Logs = &JobLogs{Stdout: stdout.text(), Stderr: stderr.text()}
+	e.Logs.Truncated = stdout.truncated || stderr.truncated
 	if err := c.save(e, ""); err != nil {
 		return Item{}, err
 	}
@@ -1526,43 +1868,138 @@ func (c *Controller) jobItem(e *Execution) Item {
 	return item
 }
 
-// down stops and removes the current container of each command's service.
-// Named volumes stay for the next start.
-func (c *Controller) down(ctx context.Context, state *ProjectState, r Request) ([]Item, error) {
-	var items []Item
-	for _, command := range r.Commands {
-		service := ""
-		var current *Execution
-		for svc, id := range state.Services {
-			e, found, err := c.Store.Execution(id)
-			if err != nil {
-				return nil, err
-			}
-			if found && e.Command == command {
-				service, current = svc, &e
-			}
-		}
-		if current == nil {
-			items = append(items, Item{Command: command, Status: StatusAbsent})
-			continue
-		}
-		item := Item{Command: command, Service: service, ExecutionID: current.ID, ContainerID: current.ContainerID}
-		if err := c.stop(ctx, state, current, PhaseStopped); err != nil {
+// current returns the current execution of the service a command runs: the
+// one the command started, or else the one it targets now.
+func (c *Controller) current(state ProjectState, command string) (*Execution, error) {
+	var target *Execution
+	for _, id := range state.Services {
+		e, found, err := c.Store.Execution(id)
+		if err != nil {
 			return nil, err
 		}
-		if current.Phase == PhaseRemovedOutside {
-			item.Status, item.Reason = StatusAbsent, current.Reason
-		} else {
-			if err := c.remove(ctx, current); err != nil {
-				return nil, err
+		if !found || !c.runs(command, e) {
+			continue
+		}
+		if e.Command == command {
+			return &e, nil
+		}
+		target = &e
+	}
+	return target, nil
+}
+
+// down stops and removes every container of each command: its service's
+// current one, one an interrupted start left, and a running job. Without
+// commands it does so for everything recorded. Named volumes stay for the
+// next start. save keeps each outcome before the next command.
+func (c *Controller) down(ctx context.Context, state *ProjectState, r Request, items *[]Item, save func() error) error {
+	executions, err := c.Store.Executions()
+	if err != nil {
+		return err
+	}
+	live := slices.DeleteFunc(executions, func(e Execution) bool {
+		return state.Services[e.Service] != e.ID && !unfinished(e)
+	})
+	commands := r.Commands
+	if len(commands) == 0 {
+		names := map[string]bool{}
+		for _, e := range live {
+			names[e.Command] = true
+		}
+		commands = slices.Sorted(maps.Keys(names))
+	}
+	for _, command := range commands {
+		item := Item{Command: command, Status: StatusAbsent}
+		for i := range live {
+			e := &live[i]
+			if !c.runs(command, *e) {
+				continue
+			}
+			current := state.Services[e.Service] == e.ID
+			if !current && !unfinished(*e) {
+				continue // an earlier name of this request covered it
+			}
+			if found, err := c.observeCreate(ctx, e); err != nil {
+				return err
+			} else if !found && !current {
+				continue
+			}
+			if e.Kind == dockerspec.KindJob {
+				err = c.stopJob(ctx, e)
+			} else {
+				err = c.stop(ctx, e, PhaseStopped)
+			}
+			if err != nil {
+				return err
+			}
+			gone := e.Phase == PhaseRemovedOutside
+			if !gone && !e.Removed && e.ContainerID != "" {
+				if err := c.remove(ctx, e); err != nil {
+					return err
+				}
+			}
+			// The current container names the item; others it left behind
+			// only mark it changed.
+			if item.ExecutionID == "" || current {
+				item.Service, item.ExecutionID, item.ContainerID = e.Service, e.ID, e.ContainerID
+			}
+			if !gone {
+				item.Reason = ""
+			} else if !item.Changed {
+				// Nothing was left to stop, and its record is cleared.
+				item.Reason = e.Reason
 			}
 			item.Status, item.Changed = StatusStopped, true
 		}
-		delete(state.Services, service)
-		if err := c.Store.SaveProject(*state); err != nil {
-			return nil, err
+		// A resumed request keeps what it reported before the interruption.
+		if i := slices.IndexFunc(*items, func(done Item) bool { return done.Command == command }); i < 0 {
+			*items = append(*items, item)
+		} else if item.Changed {
+			(*items)[i] = item
 		}
-		items = append(items, item)
+		if err := save(); err != nil {
+			return err
+		}
+		changed := false
+		for _, e := range live {
+			if c.runs(command, e) && state.Services[e.Service] == e.ID {
+				delete(state.Services, e.Service)
+				changed = true
+			}
+		}
+		if changed {
+			if err := c.Store.SaveProject(*state); err != nil {
+				return err
+			}
+		}
 	}
-	return items, nil
+	return nil
+}
+
+// stopJob stops a job that still runs and records its outcome, which the
+// request that started it then reports.
+func (c *Controller) stopJob(ctx context.Context, e *Execution) error {
+	ctr, err := c.Engine.InspectContainer(ctx, e.ContainerID)
+	if dockerengine.IsNotFound(err) {
+		_, err := c.vanished(e)
+		return err
+	}
+	if err != nil {
+		return c.engineFailure(err)
+	}
+	if ctr.Started().IsZero() {
+		_, err := c.discard(ctx, e, "stopped before it started", nil)
+		return err
+	}
+	if ctr.State.Running {
+		e.Reason = "stopped by `project down`"
+		if err := c.save(e, "stop"); err != nil {
+			return err
+		}
+		if err := c.Engine.StopContainer(ctx, e.ContainerID, c.stopTimeout()); err != nil && !dockerengine.IsNotFound(err) {
+			return c.engineFailure(err)
+		}
+	}
+	_, err = c.collect(ctx, e, Request{Op: "run"})
+	return err
 }

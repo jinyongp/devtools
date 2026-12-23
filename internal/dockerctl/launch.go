@@ -5,7 +5,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -15,6 +14,7 @@ import (
 	"os"
 	"path"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -260,7 +260,7 @@ func (c *Controller) launch(ctx context.Context, e *Execution, config *dockereng
 		if dockerengine.IsNotFound(err) {
 			reason := fmt.Sprintf("image %s for %s is no longer on the engine", e.Spec.Image.Ref, e.Service)
 			e.Phase, e.Reason = PhaseFailed, reason
-			return &Item{Status: StatusFailed, Reason: reason, Next: c.guide("project", "up", e.Command)}, c.save(e, "")
+			return &Item{Status: StatusFailed, Reason: reason, Next: c.again(e)}, c.save(e, "")
 		}
 		return nil, c.engineFailure(err)
 	}
@@ -275,10 +275,11 @@ func (c *Controller) launch(ctx context.Context, e *Execution, config *dockereng
 	// image's command too.
 	argv := append([]string{}, image.Config.Entrypoint...)
 	cmd := e.Spec.Cmd
-	if len(e.Spec.Entrypoint) > 0 {
-		argv = append([]string{}, e.Spec.Entrypoint...)
-	} else if len(cmd) == 0 {
+	if len(cmd) == 0 && len(e.Spec.Entrypoint) == 0 {
 		cmd = image.Config.Cmd
+	}
+	if e.Spec.Entrypoint != nil {
+		argv = append([]string{}, e.Spec.Entrypoint...)
 	}
 	argv = append(argv, cmd...)
 	if len(argv) == 0 {
@@ -364,15 +365,12 @@ func (c *Controller) launcherVolume(ctx context.Context, e *Execution) (string, 
 			return name, nil, nil
 		}
 	}
-	suffix := make([]byte, 6)
-	_, _ = rand.Read(suffix)
-	helper := name + "-fill-" + hex.EncodeToString(suffix)
-	id, err := c.Engine.CreateContainer(ctx, helper, dockerengine.ContainerConfig{
+	id, err := c.fillContainer(ctx, name+"-fill", dockerengine.ContainerConfig{
 		Image: e.Spec.Image.ID, Entrypoint: []string{"/" + launcherFile}, Labels: map[string]string{LabelLauncher: digest},
 		HostConfig: dockerengine.HostConfig{Mounts: []dockerengine.Mount{{Type: "volume", Source: name, Target: LauncherMount}}},
 	})
 	if err != nil {
-		return "", nil, c.engineFailure(err)
+		return "", nil, err
 	}
 	defer func() { _ = c.Engine.RemoveContainer(context.WithoutCancel(ctx), id) }()
 	present, err := c.launcherDigest(ctx, id)
@@ -391,7 +389,7 @@ func (c *Controller) launcherVolume(ctx context.Context, e *Execution) (string, 
 		if err := w.Close(); err != nil {
 			return "", nil, err
 		}
-		if err := c.Engine.CopyTo(ctx, id, LauncherMount, &archive); err != nil {
+		if err := c.Engine.CopyTo(ctx, id, LauncherMount, &archive, false); err != nil {
 			return "", nil, c.engineFailure(err)
 		}
 		if present, err = c.launcherDigest(ctx, id); err != nil {
@@ -421,6 +419,48 @@ func (c *Controller) launcherVolume(ctx context.Context, e *Execution) (string, 
 	return name, nil, nil
 }
 
+// abandonedFill is how long another control service may hold the fill
+// container before it counts as left by one that stopped.
+var abandonedFill = 30 * time.Second
+
+// fillContainer creates the container a launcher volume is checked and
+// filled through. Every project on the engine shares the volume, so the name
+// is a lock: while another control service writes the launcher, this one
+// waits instead of reading half of it or writing over it.
+func (c *Controller) fillContainer(ctx context.Context, name string, config dockerengine.ContainerConfig) (string, error) {
+	holder, since := "", time.Now()
+	for {
+		id, err := c.Engine.CreateContainer(ctx, name, config)
+		if err == nil {
+			return id, nil
+		}
+		if !dockerengine.IsConflict(err) {
+			return "", c.engineFailure(err)
+		}
+		held, err := c.Engine.InspectContainer(ctx, name)
+		switch {
+		case dockerengine.IsNotFound(err):
+			continue
+		case err != nil:
+			return "", c.engineFailure(err)
+		case held.ID != holder:
+			holder, since = held.ID, time.Now()
+		case time.Since(since) > abandonedFill && held.Config.Labels[LabelLauncher] != "":
+			if err := c.Engine.RemoveContainer(ctx, held.ID); err != nil && !dockerengine.IsNotFound(err) {
+				return "", c.engineFailure(err)
+			}
+			continue
+		case time.Since(since) > 2*abandonedFill:
+			return "", &Failure{Code: "launcher_busy", Message: "container " + short(held.ID) + " uses the name " + name + ", which Devtools needs to fill its launcher volume", Next: []string{"docker", "container", "rm", "-f", held.ID}}
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 // launcherDigest hashes the launcher binary a container sees, or returns ""
 // when it is missing.
 func (c *Controller) launcherDigest(ctx context.Context, container string) (string, error) {
@@ -447,6 +487,55 @@ func (c *Controller) launcherDigest(ctx context.Context, container string) (stri
 	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
+// owner is who the sources copied into a container belong to. The engine
+// gives them to the container's user; one that receives values starts as
+// root for its launcher, so owned names the user its command runs as.
+func (c *Controller) owner(ctx context.Context, e *Execution) (uid, gid int, owned bool, err error) {
+	if e.Input == nil {
+		return 0, 0, false, nil
+	}
+	user := e.Spec.User
+	if user == "" {
+		image, err := c.Engine.InspectImage(ctx, e.Spec.Image.ID)
+		if err != nil {
+			return 0, 0, false, c.engineFailure(err)
+		}
+		user = image.Config.User
+	}
+	var files [2][]byte
+	for i, name := range []string{"/etc/passwd", "/etc/group"} {
+		if files[i], err = c.file(ctx, e.ContainerID, name); err != nil {
+			return 0, 0, false, err
+		}
+	}
+	account, err := dockerlaunch.Resolve(user, files[0], files[1])
+	if err != nil {
+		// The launcher finds the same and says so.
+		return 0, 0, false, nil
+	}
+	return account.UID, account.GID, true, nil
+}
+
+// file reads a small regular file of a container; one it does not have is
+// empty.
+func (c *Controller) file(ctx context.Context, container, name string) ([]byte, error) {
+	archive, err := c.Engine.CopyFrom(ctx, container, name)
+	if dockerengine.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, c.engineFailure(err)
+	}
+	defer archive.Close()
+	r := tar.NewReader(archive)
+	if header, err := r.Next(); err != nil {
+		return nil, fmt.Errorf("cannot read %s from container %s: %w", name, short(container), err)
+	} else if header.Typeflag != tar.TypeReg {
+		return nil, nil
+	}
+	return io.ReadAll(io.LimitReader(r, 1<<20))
+}
+
 // verifyLauncher checks the launcher a created container will run.
 func (c *Controller) verifyLauncher(ctx context.Context, e *Execution) (*Item, error) {
 	_, digest, err := c.launcherBinary()
@@ -465,11 +554,7 @@ func (c *Controller) verifyLauncher(ctx context.Context, e *Execution) (*Item, e
 			c.Inputs.mu.Unlock()
 		}
 		// The next start fills the volume again once this container is gone.
-		again := c.guide("project", "up", e.Command)
-		if e.Kind == dockerspec.KindJob {
-			again = c.guide("run", e.Command)
-		}
-		return c.discard(ctx, e, "the launcher in volume "+name+" is not this Devtools build", again)
+		return c.discard(ctx, e, "the launcher in volume "+name+" is not this Devtools build", c.again(e))
 	}
 	return nil, nil
 }
@@ -558,7 +643,97 @@ func (l *limited) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// masked writes to w with the secret values of an input replaced.
+// cutStart masks the rest of a secret value of several lines at the start
+// of the last lines of a log: the cut went through the value, so it is not
+// whole there and its pattern does not match.
+type cutStart struct {
+	w io.Writer
+	// rests are the values without their first lines, longest first.
+	rests [][]byte
+	head  []byte
+	done  bool
+}
+
+func newCutStart(w io.Writer, patterns [][]byte) *cutStart {
+	c := &cutStart{w: w}
+	for _, p := range patterns {
+		for {
+			_, rest, more := bytes.Cut(p, []byte("\n"))
+			if !more {
+				break
+			}
+			if len(bytes.TrimSpace(rest)) > 0 {
+				c.rests = append(c.rests, rest)
+			}
+			p = rest
+		}
+	}
+	slices.SortFunc(c.rests, func(a, b []byte) int { return len(b) - len(a) })
+	return c
+}
+
+func (c *cutStart) Write(p []byte) (int, error) {
+	if c.done {
+		return c.w.Write(p)
+	}
+	c.head = append(c.head, p...)
+	if len(c.rests) > 0 && len(c.head) < len(c.rests[0]) {
+		return len(p), nil
+	}
+	return len(p), c.Close()
+}
+
+// Close passes on what was held to compare.
+func (c *cutStart) Close() error {
+	if c.done {
+		return nil
+	}
+	c.done = true
+	head := c.head
+	c.head = nil
+	for _, rest := range c.rests {
+		if after, ok := bytes.CutPrefix(head, rest); ok {
+			if _, err := io.WriteString(c.w, redact.Replacement); err != nil {
+				return err
+			}
+			head = after
+			break
+		}
+	}
+	_, err := c.w.Write(head)
+	return err
+}
+
+// logs writes the output of an execution's container, or its last tail lines
+// when tail is not 0, with patterns masked and without its launcher's lines.
+func (c *Controller) logs(ctx context.Context, e *Execution, tail int, patterns [][]byte, stdout, stderr io.Writer) error {
+	if e.Input == nil {
+		return c.Engine.Logs(ctx, e.ContainerID, tail, stdout, stderr)
+	}
+	mo, err := masked(stdout, patterns)
+	if err != nil {
+		return err
+	}
+	me, err := masked(stderr, patterns)
+	if err != nil {
+		_ = mo.Close()
+		return err
+	}
+	var cut [][]byte
+	if tail > 0 {
+		cut = patterns
+	}
+	so, se := newCutStart(mo, cut), newCutStart(me, cut)
+	filtered := withoutReady(so)
+	err = c.Engine.Logs(ctx, e.ContainerID, tail, filtered, se)
+	for _, w := range []io.Closer{filtered, so, se, mo, me} {
+		if closeErr := w.Close(); err == nil {
+			err = closeErr
+		}
+	}
+	return err
+}
+
 // withoutReady passes a service's standard output on without the lines its
 // launcher printed to confirm an input, once at each start.
 func withoutReady(w io.Writer) io.WriteCloser {
@@ -596,6 +771,7 @@ func (f *readyFilter) Close() error {
 	return err
 }
 
+// masked writes to w with the secret values of an input replaced.
 func masked(w io.Writer, patterns [][]byte) (io.WriteCloser, error) {
 	matcher, err := redact.New(patterns)
 	if err != nil {

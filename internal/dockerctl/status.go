@@ -14,8 +14,10 @@ import (
 
 // ServiceStatus is one recorded service as the engine shows it now.
 type ServiceStatus struct {
-	Command     string     `json:"command"`
-	Service     string     `json:"service"`
+	Command string `json:"command"`
+	Service string `json:"service"`
+	// Kind is "job" for a one-off run and empty for a service.
+	Kind        string     `json:"kind,omitempty"`
 	ExecutionID string     `json:"execution_id"`
 	ContainerID string     `json:"container_id,omitempty"`
 	RequestID   string     `json:"request_id"`
@@ -102,8 +104,52 @@ func (c *Controller) Status(ctx context.Context, managed []string) (Status, erro
 		}
 		status.Services = append(status.Services, s)
 	}
+	left, err := c.left(ctx, state, persist)
+	if err != nil {
+		return status, err
+	}
+	status.Services = append(status.Services, left...)
 	status.Unrecorded, err = c.unrecorded(ctx, state, managed)
 	return status, err
+}
+
+// left lists the recorded containers that are no service's current one:
+// jobs, and a service container that an interrupted start left running.
+// idle says no request is changing the records, so nothing carries them on.
+func (c *Controller) left(ctx context.Context, state ProjectState, idle bool) ([]ServiceStatus, error) {
+	executions, err := c.Store.Executions()
+	if err != nil {
+		return nil, err
+	}
+	var out []ServiceStatus
+	for i := range executions {
+		e := &executions[i]
+		if e.ContainerID == "" || !unfinished(*e) || state.Services[e.Service] == e.ID {
+			continue
+		}
+		s, _, err := c.observe(ctx, e)
+		if err != nil {
+			return nil, err
+		}
+		job := e.Kind == dockerspec.KindJob
+		switch {
+		case s.State == PhaseRemovedOutside || s.State == "created" || !job && s.State != "running":
+			continue
+		case job:
+			s.Kind = string(e.Kind)
+			if s.State != "running" && idle {
+				s.Reason, s.Next = "ended while the control service was not running, and its container is still there", c.guide("project", "down", e.Command)
+			}
+		case idle:
+			var args []string
+			if e.Input != nil {
+				args = e.Input.Select.Args
+			}
+			s.Reason, s.Next = "was started by a request that did not finish", c.again(e, args...)
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }
 
 func (c *Controller) observe(ctx context.Context, e *Execution) (ServiceStatus, bool, error) {
@@ -131,7 +177,7 @@ func (c *Controller) observe(ctx context.Context, e *Execution) (ServiceStatus, 
 			e.Phase, e.EndedAt = PhaseRemovedOutside, &ended
 			e.Reason = fmt.Sprintf("container %s was removed outside Devtools", short(e.ContainerID))
 		}
-		s.State, s.Reason, s.Next = PhaseRemovedOutside, e.Reason, c.guide("project", "up", e.Command)
+		s.State, s.Reason, s.Next = PhaseRemovedOutside, e.Reason, c.again(e)
 		return s, changed, nil
 	}
 	if err != nil {
@@ -157,7 +203,7 @@ func (c *Controller) observe(ctx context.Context, e *Execution) (ServiceStatus, 
 		}
 		if waiting {
 			s.Reason = "started again and waits for its values, which the control service does not hold since it restarted"
-			s.Next = append(c.guide("project", "up", e.Command), e.Input.Select.Args...)
+			s.Next = c.again(e, e.Input.Select.Args...)
 		}
 	}
 	if !ctr.State.Running && ctr.State.Status == "exited" {
@@ -174,6 +220,8 @@ func (c *Controller) observe(ctx context.Context, e *Execution) (ServiceStatus, 
 func (c *Controller) unrecorded(ctx context.Context, state ProjectState, managed []string) ([]Unrecorded, error) {
 	out := []Unrecorded{}
 	recorded := map[string]bool{}
+	// A create whose answer was lost is known by its name.
+	pending := map[string]bool{}
 	executions, err := c.Store.Executions()
 	if err != nil {
 		return out, err
@@ -185,6 +233,8 @@ func (c *Controller) unrecorded(ctx context.Context, state ProjectState, managed
 	for _, e := range executions {
 		if e.ContainerID != "" {
 			recorded[e.ContainerID] = true
+		} else if unfinished(e) {
+			pending[e.RequestID+"\n"+e.Service] = true
 		}
 		known[e.Service] = true
 	}
@@ -200,6 +250,9 @@ func (c *Controller) unrecorded(ctx context.Context, state ProjectState, managed
 		}
 		for _, ctr := range list {
 			if recorded[ctr.ID] || seen[ctr.ID] {
+				continue
+			}
+			if pending[ctr.Labels[dockerspec.OwnerRequest]+"\n"+ctr.Labels[dockerspec.OwnerService]] && c.ownLabel(ctr.Labels[dockerspec.OwnerProfile]) {
 				continue
 			}
 			service := ctr.Labels[dockerspec.OwnerService]
@@ -295,15 +348,9 @@ func (c *Controller) Logs(ctx context.Context, command string, tail int, inputs 
 	if err != nil {
 		return err
 	}
-	var target *Execution
-	for _, id := range state.Services {
-		e, found, err := c.Store.Execution(id)
-		if err != nil {
-			return err
-		}
-		if found && e.Command == command {
-			target = &e
-		}
+	target, err := c.current(state, command)
+	if err != nil {
+		return err
 	}
 	if target == nil {
 		executions, err := c.Store.Executions()
@@ -311,7 +358,7 @@ func (c *Controller) Logs(ctx context.Context, command string, tail int, inputs 
 			return err
 		}
 		for i := range executions {
-			if executions[i].Command == command && executions[i].Reason != "dependency" {
+			if c.runs(command, executions[i]) && executions[i].Reason != "dependency" {
 				target = &executions[i]
 				break
 			}
@@ -322,6 +369,7 @@ func (c *Controller) Logs(ctx context.Context, command string, tail int, inputs 
 	}
 	// A removed container left only its recorded output, masked already.
 	if target.ContainerID != "" && !target.Removed {
+		var patterns [][]byte
 		if target.Input != nil && target.Input.Secret {
 			in, ok := c.Inputs.get(target.ContainerID)
 			given := inputs[target.Service]
@@ -335,27 +383,14 @@ func (c *Controller) Logs(ctx context.Context, command string, tail int, inputs 
 				if given.Version != "" {
 					return &Failure{Code: "redaction_unavailable", Message: "the values of " + command + " changed after it started, so Devtools cannot mask its logs; replace it to apply them", Next: append(c.guide("project", "up", command), target.Input.Select.Args...)}
 				}
+				if c.named(target) == "" {
+					return &Failure{Code: "redaction_unavailable", Message: "the logs of " + command + " are masked with its secret values, and devtools.toml no longer has a command that reads them; add it again to see the logs, or stop the service", Next: c.again(target)}
+				}
 				return &Failure{Code: "redaction_unavailable", Message: "the logs of " + command + " are masked with its secret values; unlock the vault and ask again", Next: c.guide("vault", "unlock")}
 			}
-			mo, err := masked(stdout, in.Patterns)
-			if err != nil {
-				return err
-			}
-			me, err := masked(stderr, in.Patterns)
-			if err != nil {
-				_ = mo.Close()
-				return err
-			}
-			defer me.Close()
-			defer mo.Close()
-			stdout, stderr = mo, me
+			patterns = in.Patterns
 		}
-		if target.Input != nil {
-			filtered := withoutReady(stdout)
-			defer filtered.Close()
-			stdout = filtered
-		}
-		err := c.Engine.Logs(ctx, target.ContainerID, tail, stdout, stderr)
+		err := c.logs(ctx, target, tail, patterns, stdout, stderr)
 		if err == nil || !dockerengine.IsNotFound(err) {
 			if err != nil {
 				return c.engineFailure(err)

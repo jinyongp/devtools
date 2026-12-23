@@ -65,9 +65,10 @@ exec = ` + fixtureExec(t, "true") + `
 	}
 	prefix := []string{"docker", "compose", "exec", "devtools", "dvt"}
 
-	// Options precede the name because run hands later words to the program.
-	if _, r := refused("run", "--env", "local", "test", "--watch"); !slices.Equal(r.Argv, append(prefix, "run", "--env=local", "test", "--", "--watch")) || r.Effect != "system_write" {
-		t.Fatalf("run guidance: %+v", r)
+	// Options precede the name because run hands later words to the program,
+	// which the devtools service refuses: the guidance leaves them out.
+	if message, r := refused("run", "--env", "local", "test", "--watch"); !slices.Equal(r.Argv, append(prefix, "run", "--env=local", "test")) || r.Effect != "system_write" || !strings.Contains(message, "does not take arguments after the name") {
+		t.Fatalf("run guidance: %s %+v", message, r)
 	}
 	// A mixed batch names only the Compose targets and leaves the host one.
 	message, r := refused("project", "up", "web", "api")
@@ -86,14 +87,14 @@ exec = ` + fixtureExec(t, "true") + `
 	// --dir selects a checkout Compose cannot find from here; name it.
 	t.Chdir(privateTempDir(t))
 	directory := []string{"docker", "compose", "--project-directory", root, "exec", "devtools", "dvt"}
-	if _, r := refused("process", "start", "api", "--dir", root); !slices.Equal(r.Argv, append(directory, "process", "start", "api")) {
+	if _, r := refused("process", "start", "api", "--dir", root); !slices.Equal(r.Argv, append(directory, "project", "up", "api")) {
 		t.Fatalf("--dir guidance: %+v", r)
 	}
 	// The refusal had no effect, so no start attempt joins the host history.
 	if data := outputData(t, app, []string{"process", "list", "--view", "history", "--dir", root}); len(data["items"].([]any)) != 0 {
 		t.Fatalf("refused start left a record: %v", data["items"])
 	}
-	if _, r := refused("doctor", "test", "--dir", root); !slices.Equal(r.Argv, append(directory, "doctor", "test")) || r.Effect != "read" {
+	if _, r := refused("doctor", "test", "--dir", root); !slices.Equal(r.Argv, append(directory, "docker", "serve", "check")) || r.Effect != "read" {
 		t.Fatalf("doctor guidance: %+v", r)
 	}
 
@@ -111,7 +112,7 @@ exec = ` + fixtureExec(t, "true") + `
 		}
 		remedies := check["remedies"].([]any)
 		argv := anyStrings(remedies[0].(map[string]any)["argv"])
-		if found || check["required"] != false || len(remedies) != 1 || !slices.Equal(argv, append(directory, "doctor", "api", "test")) {
+		if found || check["required"] != false || len(remedies) != 1 || !slices.Equal(argv, append(directory, "docker", "serve", "check")) {
 			t.Fatalf("doctor Compose check: %v", check)
 		}
 		found = true

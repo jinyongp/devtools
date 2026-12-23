@@ -306,7 +306,7 @@ func (m *Model) Check(p project.Context) []dockerspec.Rejection {
 		out = append(out, rejections...)
 	}
 	out = append(out, m.checkGraph(targets)...)
-	return out
+	return append(out, m.checkNetworks(targets)...)
 }
 
 // Reserved lists volumes mounted by services outside profile `managed`, such
@@ -353,7 +353,12 @@ func (m *Model) Spec(p project.Context, commandName string, kind dockerspec.Kind
 		}
 		spec.Cmd = expanded
 	}
-	spec.Values = dockerspec.Values{Env: command.Env, Bundle: command.Bundle, Inject: command.Inject, ValuesUpdate: command.ValuesUpdate}
+	// The host's order: the command's bundle, then the project's.
+	bundle := command.Bundle
+	if bundle == "" {
+		bundle = p.Bundle
+	}
+	spec.Values = dockerspec.Values{Env: command.Env, Bundle: bundle, Inject: command.Inject, ValuesUpdate: command.ValuesUpdate}
 	for name, b := range command.Bind {
 		if spec.Values.Bind == nil {
 			spec.Values.Bind = map[string]dockerspec.Binding{}
@@ -421,20 +426,36 @@ func (m *Model) decode(name string, targets map[string]string, p project.Context
 		spec.Image.Ref = m.Name + "-" + name
 	}
 	for _, key := range sortedKeys(svc.Env) {
-		if value := svc.Env[key]; value != nil {
-			if spec.Env == nil {
-				spec.Env = map[string]string{}
-			}
-			spec.Env[key] = unescape(*value)
+		value := svc.Env[key]
+		if value == nil {
+			// Compose takes a variable without a value out of the image's.
+			spec.UnsetEnv = append(spec.UnsetEnv, key)
+			continue
 		}
+		if spec.Env == nil {
+			spec.Env = map[string]string{}
+		}
+		spec.Env[key] = unescape(*value)
 	}
-	if h := svc.Health; h != nil && !h.Disable && len(h.Test) > 0 && h.Test[0] != "NONE" {
-		spec.Ready = &dockerspec.Healthcheck{Test: unescapeAll(h.Test), Interval: h.Interval, Timeout: h.Timeout, StartPeriod: h.StartPeriod, StartInterval: h.StartInterval}
-		if h.Retries != nil {
-			spec.Ready.Retries = *h.Retries
+	if h := svc.Health; h != nil {
+		switch {
+		case h.Disable || len(h.Test) > 0 && h.Test[0] == "NONE":
+			spec.Ready = &dockerspec.Healthcheck{Test: []string{"NONE"}}
+		case len(h.Test) == 0:
+			reject("healthcheck", "has no test; repeat the image's own test here so Devtools can wait for it")
+		default:
+			spec.Ready = &dockerspec.Healthcheck{Test: unescapeAll(h.Test), Interval: h.Interval, Timeout: h.Timeout, StartPeriod: h.StartPeriod, StartInterval: h.StartInterval}
+			if h.Retries != nil {
+				spec.Ready.Retries = *h.Retries
+			}
 		}
 	}
 	for _, dep := range sortedKeys(svc.DependsOn) {
+		if d := svc.DependsOn[dep]; d.Restart {
+			reject("depends_on."+dep, "restart: true is not supported; replace both with `project up`")
+		} else if d.Required != nil && !*d.Required {
+			reject("depends_on."+dep, "required: false is not supported; remove the dependency or require it")
+		}
 		condition := svc.DependsOn[dep].Condition
 		if condition == "" {
 			condition = "service_started" // the Compose default
@@ -514,6 +535,10 @@ func (m *Model) decode(name string, targets map[string]string, p project.Context
 		}
 	}
 	if svc.Develop != nil {
+		ignored, err := m.buildIgnore(svc.Build)
+		if err != nil {
+			reject("build", "has a .dockerignore Devtools cannot read: %s", err.Error())
+		}
 		for i, rule := range svc.Develop.Watch {
 			field := fmt.Sprintf("develop.watch[%d]", i)
 			if rule.Action == "rebuild" {
@@ -522,19 +547,12 @@ func (m *Model) decode(name string, targets map[string]string, p project.Context
 			}
 			// Compose prints the path without resolving links inside the project,
 			// so a link pointing elsewhere is checked by where it resolves.
-			path := absolute(rule.Path)
-			relative, inside := within(m.Directory, path)
-			if !inside {
-				relative, inside = within(m.lexical, path)
-			}
-			if resolved := realPath(path); inside && resolved != path {
-				_, inside = within(m.Directory, resolved)
-			}
+			relative, inside := m.inside(unescape(rule.Path))
 			if !inside {
 				reject(field, "path %s is outside the project directory", rule.Path)
 				continue
 			}
-			sync := dockerspec.Sync{Path: filepath.ToSlash(relative), Target: unescape(rule.Target), Action: rule.Action, Ignore: unescapeAll(rule.Ignore)}
+			sync := dockerspec.Sync{Path: filepath.ToSlash(relative), Target: unescape(rule.Target), Action: rule.Action, Ignore: unescapeAll(rule.Ignore), Build: ignored}
 			if rule.Exec != nil {
 				sync.Exec = unescapeAll(rule.Exec.Command)
 			}
@@ -542,6 +560,107 @@ func (m *Model) decode(name string, targets map[string]string, p project.Context
 		}
 	}
 	return spec, out
+}
+
+// inside returns path relative to the project when neither the path nor what
+// it links to leaves it.
+func (m *Model) inside(path string) (string, bool) {
+	path = absolute(path)
+	relative, inside := within(m.Directory, path)
+	if !inside {
+		relative, inside = within(m.lexical, path)
+	}
+	if resolved := realPath(path); inside && resolved != path {
+		_, inside = within(m.Directory, resolved)
+	}
+	return relative, inside
+}
+
+// buildIgnore reads the .dockerignore Compose Watch applies to the watched
+// paths of a built service: the Dockerfile's own, or the build context's. A
+// context outside the project has none Devtools can see, and no watched path
+// is below it.
+func (m *Model) buildIgnore(raw json.RawMessage) (*dockerspec.BuildIgnore, error) {
+	if len(raw) == 0 || isNull(raw) {
+		return nil, nil
+	}
+	var build struct {
+		Context    string `json:"context"`
+		Dockerfile string `json:"dockerfile"`
+	}
+	if err := json.Unmarshal(raw, &build); err != nil {
+		return nil, err
+	}
+	if !filepath.IsAbs(build.Context) {
+		return nil, nil // a remote context
+	}
+	relative, inside := m.inside(unescape(build.Context))
+	if !inside {
+		return nil, nil
+	}
+	names := []string{".dockerignore"}
+	if build.Dockerfile != "" {
+		names = []string{unescape(build.Dockerfile) + ".dockerignore", ".dockerignore"}
+	}
+	for _, name := range names {
+		file := name
+		if !filepath.IsAbs(file) {
+			file = filepath.Join(relative, name)
+		} else if file, inside = m.inside(file); !inside {
+			continue
+		}
+		if _, inside := m.inside(filepath.Join(m.Directory, file)); !inside {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(m.Directory, file))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		var patterns []string
+		for _, line := range strings.Split(strings.TrimPrefix(string(data), "\ufeff"), "\n") {
+			if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+				patterns = append(patterns, line)
+			}
+		}
+		if len(patterns) == 0 {
+			return nil, nil
+		}
+		return &dockerspec.BuildIgnore{Path: filepath.ToSlash(relative), Ignore: patterns}, nil
+	}
+	return nil, nil
+}
+
+// checkNetworks rejects a network that only managed services use: Compose
+// creates a network when it starts a service on it, and it starts none of
+// these.
+func (m *Model) checkNetworks(targets map[string]string) []dockerspec.Rejection {
+	created := map[string]bool{}
+	members := func(fields map[string]json.RawMessage) []string {
+		var networks map[string]json.RawMessage
+		_ = json.Unmarshal(fields["networks"], &networks)
+		return sortedKeys(networks)
+	}
+	for _, fields := range m.services {
+		var profiles []string
+		if raw, ok := fields["profiles"]; ok && json.Unmarshal(raw, &profiles) == nil && contains(profiles, ManagedProfile) {
+			continue
+		}
+		for _, name := range members(fields) {
+			created[name] = true
+		}
+	}
+	var out []dockerspec.Rejection
+	for _, service := range sortedKeys(targets) {
+		for _, name := range members(m.services[service]) {
+			if !created[name] {
+				out = append(out, dockerspec.Rejection{Service: service, Field: "networks." + name, Reason: "is used only by managed services, so Compose never creates it; add it to the networks of the devtools service"})
+			}
+		}
+	}
+	return out
 }
 
 // checkGraph requires every dependency of a managed service to be managed

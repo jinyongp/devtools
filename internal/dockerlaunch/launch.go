@@ -71,6 +71,9 @@ type Selection struct {
 	Env    string   `json:"env,omitempty"`
 	Bundle string   `json:"bundle,omitempty"`
 	Args   []string `json:"args,omitempty"`
+	// Inject is set when an explicit --env asked for the values of a
+	// command that does not inject them by itself.
+	Inject bool `json:"inject,omitempty"`
 }
 
 // Encoded is how many bytes this input takes in a request, with the

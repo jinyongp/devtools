@@ -100,7 +100,7 @@ func TestEngineLifecycle(t *testing.T) {
 	if _, err := client.CreateContainer(ctx, name, config); !IsConflict(err) {
 		t.Fatalf("duplicate name: %v", err)
 	}
-	if err := client.CopyTo(ctx, id, "/app", tarOf(t, map[string]string{"a.txt": "from archive\n"})); err != nil {
+	if err := client.CopyTo(ctx, id, "/app", tarOf(t, map[string]string{"a.txt": "from archive\n"}), false); err != nil {
 		t.Fatal(err)
 	}
 	for path, want := range map[string]bool{"/bin/rm": true, "/no/such": false} {

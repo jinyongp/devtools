@@ -99,7 +99,11 @@ func ReadProject(ctx context.Context, run composeadapter.Runner, root, name stri
 	var watched []string
 	for _, commandName := range names {
 		command := config.Commands[commandName]
-		managed := ManagedCommand{Name: commandName, Service: command.Compose.Service, Env: command.Env, Bundle: command.Bundle, Vars: append([]string{}, command.Vars...), Secrets: append([]string{}, command.Secs...)}
+		bundle := command.Bundle
+		if bundle == "" {
+			bundle = config.Bundle
+		}
+		managed := ManagedCommand{Name: commandName, Service: command.Compose.Service, Env: command.Env, Bundle: bundle, Vars: append([]string{}, command.Vars...), Secrets: append([]string{}, command.Secs...)}
 		spec, rejections := model.Spec(config, commandName, dockerspec.KindService)
 		if len(rejections) == 0 {
 			for _, secret := range spec.Secrets {

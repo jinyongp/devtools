@@ -129,7 +129,7 @@ func (a *App) diagnose(parent context.Context, streams IO, r Request) (any, *pro
 		// The host binary cannot observe the Compose project, so Compose targets
 		// stay out of the host verdict and its summary. One report-level check
 		// names them with the command that checks them in the devtools service.
-		if g, ok := execution.DockerModeGuidance(p, names, dockerDirectory(r, p.Root), "read", dockerArgv([]string{"doctor"}, r)); ok {
+		if g, ok := execution.DockerModeGuidance(p, names, dockerDirectory(r, p.Root), "read", dockerCheckArgv); ok {
 			check := doctor.NewCheck("compose_targets", "not_applicable", "docker_mode", strings.Replace(g.Message, "; run ", "; check ", 1))
 			check.Target = map[string]any{"kind": "command", "name": g.Docker[0]}
 			check.Remedies = []protocol.Remedy{g.Remedy}
@@ -137,7 +137,7 @@ func (a *App) diagnose(parent context.Context, streams IO, r Request) (any, *pro
 			names = g.Host
 		}
 		report.Selection = append(report.Selection, names...)
-	} else if e := execution.DockerModeError(p, report.Selection, dockerDirectory(r, p.Root), "read", dockerArgv([]string{"doctor"}, r)); e != nil {
+	} else if e := execution.DockerModeError(p, report.Selection, dockerDirectory(r, p.Root), "read", dockerCheckArgv); e != nil {
 		return nil, e
 	}
 	directory, pathErr := a.dataDirectory()

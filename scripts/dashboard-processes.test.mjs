@@ -42,6 +42,17 @@ test("Docker mode shows its services and addresses without host controls",async(
   assert.ok(f.nodes.every(n=>n.value!=="Last attempt / reason"));
   assert.equal(network,0);
 });
+test("Docker mode never offers to start a host command",async()=>{
+  const f=fixture();
+  f.context.api=async path=>path.startsWith("/api/project?")?{ports:[],commands:[{name:"host"}]}:
+    {instances:[{directory:"/workspace",instance_id:"instance",alias:"p1"}],docker:{services:[]},items:[
+      {id:"idle",kind:"service",command:"host",directory:"/workspace",current_state:"stopped"},
+      {id:"old",kind:"service",command:"other",directory:"/workspace",current_state:"exited",execution_id:"old-id",control:{state:"available",restart:true}}]};
+  await f.context.loadProcesses(1);
+  await f.buttons.find(b=>b.label==="Show commands & ports").click();
+  assert.ok(f.nodes.some(n=>n.value==="host runs on the host, outside the devtools service."));
+  assert.ok(f.buttons.every(b=>!/^(Start|Restart)/.test(b.label)));
+});
 test("current services use actual execution IDs and load execution detail on demand",async()=>{
   const f=fixture();await f.context.loadProcesses(1);
   const query=new URL(f.reads[0],"http://test").searchParams;

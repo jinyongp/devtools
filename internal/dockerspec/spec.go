@@ -30,21 +30,24 @@ type Spec struct {
 	Project string `json:"project"`
 	Service string `json:"service"`
 	// Command is the devtools.toml command that selected this service.
-	Command    string            `json:"command"`
-	Kind       Kind              `json:"kind"`
-	Image      Image             `json:"image"`
-	Entrypoint []string          `json:"entrypoint,omitempty"`
+	Command string `json:"command"`
+	Kind    Kind   `json:"kind"`
+	Image   Image  `json:"image"`
+	// Entrypoint is nil to keep the image's own and empty to clear it.
+	Entrypoint []string          `json:"entrypoint,omitzero"`
 	Cmd        []string          `json:"cmd,omitempty"`
 	WorkingDir string            `json:"working_dir,omitempty"`
 	User       string            `json:"user,omitempty"`
 	Env        map[string]string `json:"env,omitempty"`
-	Values     Values            `json:"values"`
-	Networks   []Network         `json:"networks,omitempty"`
-	Volumes    []Volume          `json:"volumes,omitempty"`
-	Secrets    []Secret          `json:"secrets,omitempty"`
-	Ready      *Healthcheck      `json:"ready,omitempty"`
-	Sync       []Sync            `json:"sync,omitempty"`
-	DependsOn  []Dependency      `json:"depends_on,omitempty"`
+	// UnsetEnv names image variables the container does not get.
+	UnsetEnv  []string     `json:"unset_env,omitempty"`
+	Values    Values       `json:"values"`
+	Networks  []Network    `json:"networks,omitempty"`
+	Volumes   []Volume     `json:"volumes,omitempty"`
+	Secrets   []Secret     `json:"secrets,omitempty"`
+	Ready     *Healthcheck `json:"ready,omitempty"`
+	Sync      []Sync       `json:"sync,omitempty"`
+	DependsOn []Dependency `json:"depends_on,omitempty"`
 	// Labels are the Compose labels that let Compose Watch find the container.
 	Labels     map[string]string `json:"labels"`
 	Provenance Provenance        `json:"provenance"`
@@ -109,6 +112,14 @@ type Healthcheck struct {
 	Retries       int      `json:"retries,omitempty"`
 }
 
+// Disabled reports a service that turns off its image's healthcheck.
+func (h *Healthcheck) Disabled() bool {
+	return h != nil && len(h.Test) > 0 && h.Test[0] == "NONE"
+}
+
+// Healthy reports a service whose readiness its healthcheck decides.
+func (s Spec) Healthy() bool { return s.Ready != nil && !s.Ready.Disabled() }
+
 // Sync copies a source path from the read-only checkout into a fresh volume
 // on every start; Compose Watch keeps it current while it runs.
 type Sync struct {
@@ -117,6 +128,15 @@ type Sync struct {
 	Action string   `json:"action"`
 	Ignore []string `json:"ignore,omitempty"`
 	Exec   []string `json:"exec,omitempty"`
+	// Build is the build context whose .dockerignore also applies.
+	Build *BuildIgnore `json:"build,omitempty"`
+}
+
+// BuildIgnore is the .dockerignore of a build context: its patterns are
+// relative to Path, a directory of the checkout.
+type BuildIgnore struct {
+	Path   string   `json:"path"`
+	Ignore []string `json:"ignore"`
 }
 
 type Dependency struct {

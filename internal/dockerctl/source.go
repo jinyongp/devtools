@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/jinyongp/devtools/internal/dockerspec"
 )
 
 // ephemeral are the editor temporary files Compose Watch never syncs
@@ -108,6 +110,47 @@ func (m matcher) ignored(rel string) bool {
 	return result
 }
 
+// filter leaves a path out when the watch rule or the .dockerignore of the
+// build context does, as Compose Watch does.
+type filter struct {
+	rule, build matcher
+	// prefix is the watched path relative to the build context; empty when
+	// the context's rules do not apply to it.
+	prefix string
+}
+
+func newFilter(s dockerspec.Sync) (filter, error) {
+	rule, err := newMatcher(s.Ignore)
+	f := filter{rule: rule}
+	if err != nil || s.Build == nil {
+		return f, err
+	}
+	switch base := path.Clean(s.Build.Path); {
+	case base == ".":
+		f.prefix = path.Clean(s.Path)
+	case s.Path == base:
+		f.prefix = "."
+	case strings.HasPrefix(s.Path, base+"/"):
+		f.prefix = strings.TrimPrefix(s.Path, base+"/")
+	default:
+		return f, nil
+	}
+	f.build, err = newMatcher(s.Build.Ignore)
+	return f, err
+}
+
+// ignored reports whether rel is left out, and whether everything below it
+// is too: a `!` pattern may re-include something below an ignored directory.
+func (f filter) ignored(rel string) (out, below bool) {
+	if f.rule.ignored(rel) {
+		out, below = true, !f.rule.reincludes()
+	}
+	if f.prefix != "" && f.build.ignored(path.Join(f.prefix, rel)) {
+		out, below = true, below || !f.build.reincludes()
+	}
+	return out, below
+}
+
 func (m matcher) reincludes() bool {
 	for _, p := range m {
 		if p.exclude {
@@ -119,9 +162,10 @@ func (m matcher) reincludes() bool {
 
 // writeSource streams root as a tar archive with paths relative to root,
 // leaving out ignored files; a root that is a single file is archived as
-// name. Links are archived as links; sockets and devices are skipped.
-func writeSource(w io.Writer, root, name string, ignore []string) error {
-	m, err := newMatcher(ignore)
+// name. Links are archived as links; sockets and devices are skipped. The
+// entries belong to uid and gid, not to their owner on the host.
+func writeSource(w io.Writer, root, name string, sync dockerspec.Sync, uid, gid int) error {
+	f, err := newFilter(sync)
 	if err != nil {
 		return err
 	}
@@ -134,7 +178,7 @@ func writeSource(w io.Writer, root, name string, ignore []string) error {
 		return fmt.Errorf("%s changed between a file and a directory while it was copied", filepath.Base(root))
 	}
 	if !info.IsDir() {
-		if err := addFile(tw, root, name, info); err != nil {
+		if err := addFile(tw, root, name, info, uid, gid); err != nil {
 			return err
 		}
 		return tw.Close()
@@ -148,11 +192,9 @@ func writeSource(w io.Writer, root, name string, ignore []string) error {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		if m.ignored(rel) {
-			// A `!` pattern may re-include something below an ignored
-			// directory; only without one is the whole directory skipped.
+		if ignored, below := f.ignored(rel); ignored {
 			// Extraction creates the parents of re-included files.
-			if d.IsDir() && !m.reincludes() {
+			if d.IsDir() && below {
 				return filepath.SkipDir
 			}
 			return nil
@@ -161,7 +203,7 @@ func writeSource(w io.Writer, root, name string, ignore []string) error {
 		if err != nil {
 			return err
 		}
-		return addFile(tw, file, rel, info)
+		return addFile(tw, file, rel, info, uid, gid)
 	})
 	if err != nil {
 		return err
@@ -169,7 +211,7 @@ func writeSource(w io.Writer, root, name string, ignore []string) error {
 	return tw.Close()
 }
 
-func addFile(tw *tar.Writer, file, name string, info fs.FileInfo) error {
+func addFile(tw *tar.Writer, file, name string, info fs.FileInfo, uid, gid int) error {
 	mode := info.Mode()
 	if !mode.IsRegular() && !mode.IsDir() && mode&fs.ModeSymlink == 0 {
 		return nil
@@ -190,9 +232,7 @@ func addFile(tw *tar.Writer, file, name string, info fs.FileInfo) error {
 	if mode.IsDir() {
 		header.Name += "/"
 	}
-	// The engine maps ownership to the container user (copyUIDGID), as
-	// Compose Watch does, so the host owner is not carried over.
-	header.Uid, header.Gid, header.Uname, header.Gname = 0, 0, "", ""
+	header.Uid, header.Gid, header.Uname, header.Gname = uid, gid, "", ""
 	if err := tw.WriteHeader(header); err != nil {
 		return err
 	}

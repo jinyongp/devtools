@@ -177,6 +177,14 @@ class Fixture:
             expect(item["status"] == "ready", f"{item['command']}: {item}")
         return self.items(data)
 
+    def held(self, name):
+        """Start a service that must be held; return its reason and command."""
+        body = self.api("project", "up", name, check=False)
+        expect(not body["ok"] and body["error"]["code"] == "project_operation_failed", f"{name} was not held: {body}")
+        cause = body["error"]["details"]["causes"][0]
+        expect(cause["code"] == "docker_start_held" and cause["target"]["name"] == name, f"{name} was not held: {cause}")
+        return cause["message"], cause["remedies"][0]["argv"]
+
     def status(self):
         data = self.api("project", "status")["docker"]
         return {s["command"]: s for s in data["services"]}, data["unrecorded"]
@@ -299,23 +307,21 @@ def restored_profile_is_separate(f):
     containers, volumes = f.containers(), f.volumes()
 
     f.write("devtools.toml", CONFIG % "restored")
-    item = f.items(f.api("project", "up", "db"))["db"]
-    expect(item["status"] == "held" and "accept" in item["reason"], f"the overlapping service was not held: {item}")
-    expect(item["next"][:3] == ["docker", "container", "rm"] and item["next"][-1] == original["container_id"], f"guidance {item['next']}")
+    reason, command = f.held("db")
+    expect("accept" in reason, f"the hold does not name the other profile: {reason}")
+    expect(command[:3] == ["docker", "container", "rm"] and command[-1] == original["container_id"], f"guidance {command}")
     expect(f.containers() == containers, f"a held start changed containers: {f.containers() ^ containers}")
     expect(volumes <= f.volumes(), f"a held start removed volumes: {volumes - f.volumes()}")
     expect(f.volumes() == volumes, f"a held start left new volumes: {f.volumes() - volumes}")
     reported = {u["id"] for u in f.status()[1] if u["kind"] == "volume"}
     expect(set(original["volumes"]) <= reported, f"volumes {original['volumes']} not reported: {reported}")
-    f.follow(item["next"])
+    f.follow(command)
     f.up("db")
     expect(f.dvt("run", "query").stdout.strip() == "0", "the restored profile adopted the original data")
     expect(volumes <= f.volumes(), "a volume of the original profile was removed")
 
     f.write("devtools.toml", CONFIG % "accept")
-    item = f.items(f.api("project", "up", "db"))["db"]
-    expect(item["status"] == "held", f"the restored profile's container was not held: {item}")
-    f.follow(item["next"])
+    f.follow(f.held("db")[1])
     f.up("db")
     expect(f.dvt("run", "query").stdout.strip() == "1", "the original profile lost its records")
 

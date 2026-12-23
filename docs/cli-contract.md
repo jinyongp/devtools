@@ -704,8 +704,8 @@ var·sec 목록의 `items`와 var 조회의 `metadata`에는 `key`, `kind`, `sou
 | `docker_condition_failed` | 엔진 소켓 미마운트, 소켓 그룹 권한, Engine API 1.48 미만, 작업공간 파일 읽기, `devtools.toml`·Compose 모델 거절 중 깨진 조건 하나; `details.reason`이 조건, `facts.observed`가 감지 값, `facts.state`가 `live` 또는 응답하지 않는 제어 서비스의 마지막 기록(`recorded`)이며 remedies에 설정을 바꾼 뒤 실행할 명령 하나가 있음. Docker 모드의 `project`·`run` 요청이 같은 조건(엔진 미응답 `engine_unreachable` 포함)에서 멈출 때도 같은 형식 |
 | `docker_mode_unavailable` | Docker 모드에서 제공하지 않는 동작(`dashboard stop`); remedies의 `docker compose stop devtools`를 호스트에서 실행 |
 | `host_command_in_docker_mode` | Docker 모드 `devtools` 서비스 안에서 Compose 대상이 아닌 명령을 지정함; remedies의 호스트 `devtools ...` 명령을 호스트에서 실행 |
-| `docker_start_held` | Docker 모드 `run`에서 기록 없는 컨테이너의 이름·별칭 겹침, 사라진 기록 볼륨, 준비되지 않은 의존 서비스로 시작을 보류함; remedies의 `docker container rm -f -v ID`, `... project up SERVICE --new-volume VOLUME` 또는 의존 서비스 로그 명령 하나. `project up`·`restart`는 같은 내용을 항목 `condition`(`docker_start_held`, `details.next`)으로 반환 |
-| `docker_start_failed` | Docker 모드 `run`에서 이미지 없음, 엔진의 생성·시작 거절, 소스 복사 실패, 준비 실패로 서비스나 작업을 시작하지 못함; `project up`·`restart`는 항목 `condition`(`docker_start_failed`, `details.next`)으로 반환 |
+| `docker_start_held` | Docker 모드 `run`에서 기록 없는 컨테이너의 이름·별칭 겹침, 사라진 기록 볼륨, 준비되지 않은 의존 서비스로 시작을 보류함; remedies의 `docker container rm -f -v ID`, `... project up SERVICE --new-volume VOLUME` 또는 의존 서비스 로그 명령 하나. `project up`·`restart`는 `project_operation_failed`로 끝나며 `details.causes`의 항목이 같은 코드와 명령을 가짐 |
+| `docker_start_failed` | Docker 모드 `run`에서 이미지 없음, 엔진의 생성·시작 거절, 소스 복사 실패, 준비 실패로 서비스나 작업을 시작하지 못함; `project up`·`restart`는 `project_operation_failed`로 끝나며 `details.causes`의 항목이 같은 코드와 명령을 가짐 |
 | `docker_control_failed` | 제어 서비스가 요청을 처리하던 중 기록·내부 오류로 끝남; `project up`·`restart`·`down`은 같은 `--request-id`로 다시 보내면 기록한 단계부터 이어서 처리하고, `run`은 다시 실행 |
 | `execution_failed` | 자식 프로세스 시작 실패 |
 | `requirements_failed` | 선언한 명령 필수 조건이 충족되지 않음; details.checks로 원인 확인 |

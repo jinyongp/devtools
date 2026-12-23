@@ -11,11 +11,36 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jinyongp/devtools/internal/dockerctl"
+	"github.com/jinyongp/devtools/internal/lifecycle"
+	"github.com/jinyongp/devtools/internal/protocol"
 )
+
+func TestDockerPartialFailureIsAnError(t *testing.T) {
+	next := []string{"docker", "compose", "-p", "p1", "exec", "devtools", "dvt", "project", "logs", "api"}
+	docker := dockerctl.Result{Items: []dockerctl.Item{{Command: "db", Status: dockerctl.StatusStarted, Changed: true}, {Command: "api", Status: dockerctl.StatusFailed, Reason: "not ready", Next: next}}}
+	out := dockerLifecycleOutput{Docker: docker, Result: lifecycle.Result{Action: "up", Items: []lifecycle.Item{
+		{Command: "db", Status: "ready", Changed: true},
+		{Command: "api", Status: "failed", Condition: &lifecycle.Condition{Code: "docker_start_failed", Message: "not ready", Details: map[string]any{}}},
+	}}}
+	e := dockerBatchFailure(out)
+	if e == nil || e.Code != "project_operation_failed" || e.ExitCode != 3 || e.Details["effects"] != "partial" {
+		t.Fatalf("%+v", e)
+	}
+	if r := e.Details["remedies"].([]protocol.Remedy); len(r) != 1 || !slices.Equal(r[0].Argv, next) || r[0].Effect != "read" {
+		t.Fatalf("%+v", r)
+	}
+	out.Items = out.Items[:1]
+	if e := dockerBatchFailure(out); e != nil {
+		t.Fatal(e)
+	}
+}
 
 // TestDockerGateway follows a first-time user from boot to the dashboard:
 // the instance gets its name, a missing publication is explained with its

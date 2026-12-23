@@ -223,6 +223,10 @@ func (a *App) dockerLifecycle(ctx context.Context, request Request, action strin
 		case dockerctl.StatusStopped:
 			converted.Status = "stopped"
 		case dockerctl.StatusAbsent:
+			if action == lifecycle.ActionDown && len(request.Args) == 0 {
+				// Without names, down stops what runs.
+				continue
+			}
 			converted.Status = "failed"
 			converted.Condition = &lifecycle.Condition{Code: "process_not_found", Message: "No Docker mode container is running for this command.", Details: map[string]any{"command": item.Command}}
 			if item.Reason != "" {
@@ -236,12 +240,15 @@ func (a *App) dockerLifecycle(ctx context.Context, request Request, action strin
 			}
 			details := map[string]any{"service": item.Service}
 			if len(item.Next) > 0 {
-				details["next"] = item.Next
+				details["remedies"] = []protocol.Remedy{dockerNext(item)}
 			}
 			converted.Condition = &lifecycle.Condition{Code: code, Message: item.Reason, Details: details}
 		}
 		out.Changed = out.Changed || item.Changed
 		out.Items = append(out.Items, converted)
+	}
+	if e := dockerBatchFailure(out); e != nil {
+		return nil, e
 	}
 	if len(ready) > 0 && len(p.DockerProxies) > 0 {
 		// The services run either way; `project status` explains a gateway
@@ -418,14 +425,47 @@ func (a *App) dockerRun(ctx context.Context, streams IO, request Request) (any, 
 	return nil, protocol.NewError("docker_control_failed", "The control service answered without the job result.", 1, nil)
 }
 
+// dockerBatchFailure reports a request some services did not complete, as the
+// host does: every outcome, and for each failure its reason and next command.
+func dockerBatchFailure(out dockerLifecycleOutput) *protocol.Error {
+	var failed []string
+	effects := "none"
+	for _, item := range out.Items {
+		if item.Condition != nil {
+			failed = append(failed, item.Command)
+		}
+		if item.Changed {
+			effects = "partial"
+		}
+	}
+	if len(failed) == 0 {
+		return nil
+	}
+	details := map[string]any{"phase": "observe", "retry": "inspect_first", "effects": effects, "action": out.Action, "items": out.Items}
+	var remedies []protocol.Remedy
+	for _, item := range out.Docker.Items {
+		if len(item.Next) > 0 {
+			remedies = append(remedies, dockerNext(item))
+		}
+	}
+	if len(remedies) > 0 {
+		details["remedies"] = remedies
+	}
+	return protocol.NewError("project_operation_failed", "Not completed: "+strings.Join(failed, ", ")+".", 3, details)
+}
+
+func dockerNext(item dockerctl.Item) protocol.Remedy {
+	effect := "system_write"
+	if contains(item.Next, "logs") || contains(item.Next, "check") {
+		effect = "read"
+	}
+	return protocol.Action{Argv: item.Next, Message: "Resolve the condition above, then run the command again.", Effect: effect, Relation: protocol.ManualAction}.Remedy(protocol.InvocationContext{})
+}
+
 func dockerItemError(item dockerctl.Item) *protocol.Error {
 	details := map[string]any{"reason": item.Status, "target": map[string]any{"kind": "service", "name": item.Service}}
 	if len(item.Next) > 0 {
-		effect := "system_write"
-		if contains(item.Next, "logs") || contains(item.Next, "check") {
-			effect = "read"
-		}
-		details["remedies"] = []protocol.Remedy{protocol.Action{Argv: item.Next, Message: "Resolve the condition above, then run the command again.", Effect: effect, Relation: protocol.ManualAction}.Remedy(protocol.InvocationContext{})}
+		details["remedies"] = []protocol.Remedy{dockerNext(item)}
 	}
 	code := "docker_start_failed"
 	if item.Status == dockerctl.StatusHeld {

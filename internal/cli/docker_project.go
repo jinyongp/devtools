@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -444,7 +445,8 @@ func dockerBatchFailure(out dockerLifecycleOutput) *protocol.Error {
 	details := map[string]any{"phase": "observe", "retry": "inspect_first", "effects": effects, "action": out.Action, "items": out.Items}
 	var remedies []protocol.Remedy
 	for _, item := range out.Docker.Items {
-		if len(item.Next) > 0 {
+		// Services held by one dependency share its command.
+		if len(item.Next) > 0 && !slices.ContainsFunc(remedies, func(r protocol.Remedy) bool { return slices.Equal(r.Argv, item.Next) }) {
 			remedies = append(remedies, dockerNext(item))
 		}
 	}

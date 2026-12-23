@@ -24,7 +24,7 @@ import (
 
 func TestDockerPartialFailureIsAnError(t *testing.T) {
 	next := []string{"docker", "compose", "-p", "p1", "exec", "devtools", "dvt", "project", "logs", "api"}
-	docker := dockerctl.Result{Items: []dockerctl.Item{{Command: "db", Status: dockerctl.StatusStarted, Changed: true}, {Command: "api", Status: dockerctl.StatusFailed, Reason: "not ready", Next: next}}}
+	docker := dockerctl.Result{Items: []dockerctl.Item{{Command: "db", Status: dockerctl.StatusStarted, Changed: true}, {Command: "api", Status: dockerctl.StatusFailed, Reason: "not ready", Next: next}, {Command: "worker", Status: dockerctl.StatusHeld, Reason: "api is not ready", Next: next}}}
 	out := dockerLifecycleOutput{Docker: docker, Result: lifecycle.Result{Action: "up", Items: []lifecycle.Item{
 		{Command: "db", Status: "ready", Changed: true},
 		{Command: "api", Status: "failed", Condition: &lifecycle.Condition{Code: "docker_start_failed", Message: "not ready", Details: map[string]any{}}},

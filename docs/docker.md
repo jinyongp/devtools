@@ -75,10 +75,12 @@ docker compose --profile managed watch --no-up
 ## API와 데이터베이스
 
 `api-db` 예제에서 같은 방법으로 `.env`를 만들고 부팅한다. DB 암호는 vault에 저장하고, Devtools가
-시작할 때 `/run/secrets` 파일로만 전달한다. 첫 명령은 vault를 여는 암호를 정하게 한다.
+시작할 때 `/run/secrets` 파일로만 전달한다. `vault init`은 vault를 여는 암호를 정하게 한다. Devtools는
+이미지를 빌드하거나 받지 않으므로, 앱 이미지를 빌드하고 DB 이미지를 받는 것부터 한다.
 
 ```sh
 docker compose --profile managed build
+docker compose pull db
 docker compose up -d --wait
 docker compose exec devtools dvt vault init --backend passphrase
 docker compose exec devtools dvt vault unlock
@@ -97,6 +99,7 @@ docker compose exec devtools dvt run test
 
 ```sh
 docker compose --profile managed build
+docker compose pull redis
 docker compose up -d --wait
 docker compose exec devtools dvt var set GREETING --value hello
 docker compose exec devtools dvt project up api worker

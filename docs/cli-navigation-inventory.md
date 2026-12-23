@@ -2,7 +2,7 @@
 
 Baseline: `46dfba1417e00b793fc2a5d2c3c4864d8ba1b28f`, 198 canonical commands.
 Protocol 23 adds `cleanup maintain`, bringing the current catalog to 199.
-Protocol 27 adds the Docker mode service commands `docker serve`,
+Protocol 29 adds the Docker mode service commands `docker serve`,
 `docker serve check`, `docker controller` and `docker controller check`.
 Aliases resolve through the same registry entry. This inventory classifies every
 entry; `TestNavigationInventoryCoversRegistry` rejects missing and duplicate names.

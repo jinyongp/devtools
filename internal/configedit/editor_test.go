@@ -86,6 +86,19 @@ func edit(t *testing.T, path, rev string, dry bool, ops ...Operation) Result {
 	}
 	return out.(Result)
 }
+func TestClearingComposeSettingsKeepsTheFileValid(t *testing.T) {
+	for _, text := range []string{
+		"profile = \"app\"\n\n[compose]\nsecret_env = { TOKEN = \"API_TOKEN\" }\n",
+		"profile = \"app\"\n\n[compose.secret_env]\nTOKEN = \"API_TOKEN\"\n",
+	} {
+		path, rev := fixture(t, text)
+		edit(t, path, rev, false, Operation{Op: "project.update", Value: map[string]any{"compose": map[string]any{"secret_env": nil}}})
+		data, err := os.ReadFile(path)
+		if err != nil || strings.Contains(string(data), "compose") {
+			t.Fatalf("after clearing: %v\n%s", err, data)
+		}
+	}
+}
 func TestAtomicForwardReferencesAndRevision(t *testing.T) {
 	path, rev := fixture(t, "# heading\r\nprofile = 'sample'\r\n")
 	ops := []Operation{{Op: "command.add", Name: "dev.web", Value: map[string]any{"exec": []any{"node", "scripts/dev.mjs"}, "requires": []any{"web"}}}, {Op: "preset.add", Name: "web", Value: map[string]any{"tools": []any{"node"}}}, {Op: "tool.add", Name: "node", Value: map[string]any{}}}

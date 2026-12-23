@@ -395,6 +395,11 @@ func merge(dst, patch map[string]any, path []string) {
 				next = clone(next)
 			}
 			merge(next, obj, append(append([]string{}, path...), k))
+			if len(path) == 0 && k == "compose" && len(next) == 0 {
+				// An empty [compose] means the same as none.
+				delete(dst, k)
+				continue
+			}
 			dst[k] = next
 		} else {
 			dst[k] = v

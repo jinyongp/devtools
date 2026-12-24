@@ -8,6 +8,8 @@ CI·로컬 검사 선택과 수동 진단의 구분은 [검증 구성](../docs/v
 stop·restart·readiness·로그 후보, 프로젝트 위치 범위, env 슬롯과 task run 전이를 검사한다.
 Tab이 준비 검사를 실행하지 않는 음성 대조와 공통 옵션 제약도 포함한다.
 종료 이력 1만 건이 있는 설치본에서 실제 zsh Tab 응답의 p95를 기록합니다.
+Tab 20개를 한 묶음으로 재고, 모두 완성되면서 p95가 150ms 이내인 묶음이 다섯 번 안에 나와야 통과합니다.
+150ms 안에 응답하고도 실행을 놓친 Tab이 있으면 다시 재지 않고 실패합니다.
 각 샘플에 Tab 전체 시간과 `__complete` 호출 시간을 함께 남깁니다.
 `gh workflow run unix-platform.yml -f completion_only=true`는 macOS Intel에서
 이력 추가 전후를 비교하고, 이력 1만 건에서 Tab 샘플 20개를 다섯 번 측정합니다.

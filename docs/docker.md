@@ -16,7 +16,7 @@ Compose 파일에 서비스를 두고 `devtools.toml`이 관리할 서비스와 
 
 - Docker Engine API 1.48 이상(Docker Engine 28)과 Docker Compose 2.32.0 이상
 - 컨테이너에 마운트할 수 있는 엔진의 Unix 소켓과 그 소켓 그룹의 ID
-- Docker 모드를 지원하는 Devtools 이미지(`protocol_version` 29 이상)
+- Devtools 0.57.0 이상의 이미지
 
 특정 Docker 제품에 의존하지 않는다. 엔진이 조건을 만족하는지는 부팅할 때 확인하고, 만족하지
 않으면 깨진 조건과 다음 명령을 보여 준다. 조직 정책이 소켓 마운트를 막는 환경(예: Docker Desktop의

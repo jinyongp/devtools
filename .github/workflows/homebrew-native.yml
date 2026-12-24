@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: releaseway/homebrew-actions
-          ref: 26364d2e652b6cebd651339316efaffb5e0ed24d # v0.6.0
+          ref: 4ae725a5d94aa0eab7dc8a913011c4231fd38349 # v0.6.1
           path: automation
           persist-credentials: false
       - id: invocation
@@ -60,7 +60,7 @@ jobs:
       FORMULA_CONTEXT: ${{ needs.generate.outputs.context }}
       INVOCATION_ID: ${{ needs.generate.outputs.invocation }}
       AUTOMATION_REPOSITORY: releaseway/homebrew-actions
-      AUTOMATION_SHA: 26364d2e652b6cebd651339316efaffb5e0ed24d
+      AUTOMATION_SHA: 4ae725a5d94aa0eab7dc8a913011c4231fd38349
       PLATFORM: ${{ matrix.target.platform }}
       REQUESTED_RUNNER: ${{ matrix.target.runner }}
       FORMULA_PATH: tap/${{ needs.generate.outputs.formula-path }}
@@ -70,7 +70,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: releaseway/homebrew-actions
-          ref: 26364d2e652b6cebd651339316efaffb5e0ed24d # v0.6.0
+          ref: 4ae725a5d94aa0eab7dc8a913011c4231fd38349 # v0.6.1
           path: automation
           persist-credentials: false
       - name: Verify native job host

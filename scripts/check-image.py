@@ -14,8 +14,8 @@ import sys
 import time
 import uuid
 
-DOCKER_CLI_VERSION = "29.4.1"
-COMPOSE_VERSION = "5.1.3"
+DOCKER_CLI_VERSION = "29.10.2"
+COMPOSE_VERSION = "5.8.1"
 SOURCE = "https://github.com/jinyongp/devtools"
 
 

@@ -72,7 +72,9 @@ jobs:
         runner: [windows-2025, windows-11-arm]
         # Installer compatibility uses the same synthetic versions as the full
         # main push. Reuse that evidence; product builds and installs VERSION again.
-        lane: ${{ fromJSON(inputs.reuse-source && '["product"]' || (inputs.focus == 'config' && '["suite-rest"]') || (inputs.focus == 'suite' && '["suite-cli","suite-values","suite-tasks","suite-handoff","suite-runtime","suite-rest"]') || (inputs.focus == 'race' && '["race"]') || (inputs.focus == 'powershell' && '["installer-ps7","installer-x64"]') || (inputs.focus == 'installer' && '["installer-ps5","installer-ps7","installer-x64"]') || ((inputs.focus == 'completion' || inputs.focus == 'product') && '["product"]') || ((inputs.focus == 'network' || inputs.focus == 'providers' || inputs.focus == 'lifecycle' || inputs.focus == 'api') && '["boundaries"]') || '["suite-cli","suite-values","suite-tasks","suite-handoff","suite-runtime","suite-rest","boundaries","product","race","installer-ps5","installer-ps7","installer-x64"]') }}
+        # A full run has more jobs than the account runs at once, and they start
+        # in this order: the longest lanes come first, and short work shares one.
+        lane: ${{ fromJSON(inputs.reuse-source && '["product","dashboard"]' || (inputs.focus == 'config' && '["suite-rest"]') || (inputs.focus == 'suite' && '["suite-cli","suite-runtime","suite-rest","suite-tasks","suite-values"]') || (inputs.focus == 'race' && '["race","race-data"]') || (inputs.focus == 'powershell' && '["installer-ps7","installer-x64"]') || (inputs.focus == 'installer' && '["installer-ps5","installer-ps7","installer-x64"]') || (inputs.focus == 'product' && '["product","dashboard"]') || (inputs.focus == 'completion' && '["product"]') || ((inputs.focus == 'network' || inputs.focus == 'providers' || inputs.focus == 'lifecycle' || inputs.focus == 'api') && '["boundaries"]') || '["installer-ps5","product","race","race-data","suite-cli","suite-runtime","installer-x64","dashboard","suite-rest","suite-tasks","suite-values","installer-ps7","boundaries"]') }}
         include:
           - runner: windows-2025
             arch: amd64
@@ -81,6 +83,8 @@ jobs:
         exclude:
           - runner: windows-11-arm
             lane: race
+          - runner: windows-11-arm
+            lane: race-data
           - runner: windows-2025
             lane: installer-x64
     runs-on: ${{ matrix.runner }}
@@ -111,11 +115,11 @@ jobs:
             go.sum
             bin/.devtools-ci-cache-scope
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: ${{ matrix.lane == 'product' || matrix.lane == 'suite-cli' || matrix.lane == 'suite-runtime' || matrix.lane == 'suite-rest' }}
+        if: ${{ contains(fromJSON('["product","dashboard","suite-cli","suite-runtime","suite-rest","suite-values"]'), matrix.lane) }}
         with:
           node-version: '24'
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        if: matrix.lane == 'product'
+        if: matrix.lane == 'suite-values'
         with:
           enable-cache: false
       - name: Prepare local NTFS checkout and temporary storage
@@ -271,7 +275,7 @@ jobs:
 
       - name: Test portable project and release tooling with native packages
         working-directory: ${{ steps.ntfs.outputs.workspace }}
-        if: ${{ matrix.lane == 'product' && !inputs.reuse-source && (github.event_name != 'workflow_dispatch' || inputs.focus == 'full') }}
+        if: ${{ matrix.lane == 'suite-values' && (github.event_name != 'workflow_dispatch' || inputs.focus == 'full') }}
         run: |
           & python -B --version
           if ($LASTEXITCODE -ne 0) { throw 'Native Python is unavailable' }
@@ -386,8 +390,9 @@ jobs:
 
       - name: Native amd64 race detector
         working-directory: ${{ steps.ntfs.outputs.workspace }}
-        if: ${{ matrix.lane == 'race' && (matrix.arch == 'amd64' && (github.event_name != 'workflow_dispatch' || inputs.focus == 'full' || inputs.focus == 'race')) }}
+        if: ${{ startsWith(matrix.lane, 'race') && (matrix.arch == 'amd64' && (github.event_name != 'workflow_dispatch' || inputs.focus == 'full' || inputs.focus == 'race')) }}
         run: |
+          $packages = if ('${{ matrix.lane }}' -eq 'race-data') { @('./internal/tasks', './internal/values') } else { @('./internal/valuehandoff', './internal/runnerengine', './internal/services', './internal/lifecycle', './internal/profiles', './internal/diagnostics') }
           $compiler = (Get-Command gcc.exe -ErrorAction Stop).Source
           $library = (& $compiler --print-file-name libsynchronization.a).Trim()
           if ($LASTEXITCODE -ne 0 -or $library -eq 'libsynchronization.a' -or -not (Test-Path -LiteralPath $library)) { throw 'A compatible mingw-w64 race toolchain is required' }
@@ -396,17 +401,17 @@ jobs:
           @{ architecture = 'amd64'; compiler = $compiler; target = $target; synchronization_library = $library; arm64_race = 'not_supported'; gorace = 'halt_on_error=1 atexit_sleep_ms=0' } | ConvertTo-Json | Set-Content -Encoding utf8 windows-race-toolchain.json
           $env:CC = $compiler; $env:CGO_ENABLED = '1'; $env:GORACE = 'halt_on_error=1 atexit_sleep_ms=0'
           try {
-            & go test -p 1 -race -json -count=1 -timeout 8m ./internal/tasks ./internal/values ./internal/valuehandoff ./internal/runnerengine ./internal/services ./internal/lifecycle ./internal/profiles ./internal/diagnostics | Tee-Object -FilePath windows-race-results.jsonl
+            & go test -p 1 -race -json -count=1 -timeout 8m @packages | Tee-Object -FilePath windows-race-results.jsonl
             if ($LASTEXITCODE -ne 0) { throw 'Native amd64 race contract failed' }
           } finally { Remove-Item Env:CC; Remove-Item Env:CGO_ENABLED; Remove-Item Env:GORACE }
 
-      - name: Verify installed candidate and actual Chromium dashboard
+      - name: Package the product candidate
+        id: candidate
         working-directory: ${{ steps.ntfs.outputs.workspace }}
-        if: ${{ matrix.lane == 'product' && (github.event_name != 'workflow_dispatch' || inputs.focus == 'full' || inputs.focus == 'product') }}
+        if: ${{ (matrix.lane == 'product' || matrix.lane == 'dashboard') && (github.event_name != 'workflow_dispatch' || inputs.focus == 'full' || inputs.focus == 'product') }}
         env:
-          DEVTOOLS_DISPOSABLE_HOST: '1'
+          VERSION: ${{ inputs.version || '0.0.0-windows-candidate' }}
         run: |
-          $env:VERSION = '${{ inputs.version || '0.0.0-windows-candidate' }}'
           $env:COMMIT = $env:DEVTOOLS_SOURCE_COMMIT
           $env:TARGET_OS = 'windows'; $env:TARGET_ARCH = '${{ matrix.arch }}'; $env:OUTPUT_DIR = 'dist-product'
           & python -B scripts/package.py
@@ -414,11 +419,22 @@ jobs:
           $archive = Get-ChildItem dist-product -Filter '*.zip' | Select-Object -First 1
           $expanded = Join-Path $env:TEMP ('devtools-product-' + [guid]::NewGuid().ToString('N'))
           Expand-Archive -LiteralPath $archive.FullName -DestinationPath $expanded
-          $env:DEVTOOLS_TEST_CLI_BINARY = Join-Path $expanded 'devtools.exe'
-          $env:DEVTOOLS_TEST_CLI_COMMIT = $env:DEVTOOLS_SOURCE_COMMIT
-          $identity = (& $env:DEVTOOLS_TEST_CLI_BINARY version | ConvertFrom-Json).data
+          $binary = Join-Path $expanded 'devtools.exe'
+          "binary=$binary" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          $identity = (& $binary version | ConvertFrom-Json).data
           if ($LASTEXITCODE -ne 0 -or $identity.commit -cne $env:DEVTOOLS_SOURCE_COMMIT -or $identity.version -cne $env:VERSION) { throw 'Packaged runtime identity mismatch' }
-          @{ commit = $identity.commit; version = $identity.version; architecture = '${{ matrix.arch }}'; zip = $archive.Name; zip_sha256 = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); exe_sha256 = (Get-FileHash -LiteralPath $env:DEVTOOLS_TEST_CLI_BINARY -Algorithm SHA256).Hash.ToLowerInvariant() } | ConvertTo-Json | Set-Content -Encoding utf8 windows-product-identity.json
+          @{ commit = $identity.commit; version = $identity.version; architecture = '${{ matrix.arch }}'; zip = $archive.Name; zip_sha256 = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); exe_sha256 = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLowerInvariant() } | ConvertTo-Json | Set-Content -Encoding utf8 windows-product-identity.json
+
+      - name: Verify installed candidate
+        working-directory: ${{ steps.ntfs.outputs.workspace }}
+        if: ${{ matrix.lane == 'product' && steps.candidate.outcome == 'success' }}
+        env:
+          DEVTOOLS_DISPOSABLE_HOST: '1'
+          DEVTOOLS_TEST_CLI_BINARY: ${{ steps.candidate.outputs.binary }}
+          DEVTOOLS_TEST_CLI_COMMIT: ${{ env.DEVTOOLS_SOURCE_COMMIT }}
+          VERSION: ${{ inputs.version || '0.0.0-windows-candidate' }}
+        run: |
+          $expanded = Split-Path -Parent $env:DEVTOOLS_TEST_CLI_BINARY
           $renameBaseline = 'feaaf36882ddc214481b29f77d3bfadcefec09b6'
           & git fetch --no-tags --depth=1 origin $renameBaseline
           if ($LASTEXITCODE -ne 0) { throw 'Profile rename compatibility baseline is unavailable' }
@@ -446,6 +462,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Pinned compatibility baseline is unavailable' }
           & python -B scripts/check-legacy-vault.py --current $env:DEVTOOLS_TEST_CLI_BINARY --evidence windows-legacy-vault.json
           if ($LASTEXITCODE -ne 0) { throw 'Actual legacy CLI protection barrier failed' }
+
+      - name: Verify packaged dashboard in actual Chromium
+        working-directory: ${{ steps.ntfs.outputs.workspace }}
+        if: ${{ matrix.lane == 'dashboard' && steps.candidate.outcome == 'success' }}
+        env:
+          DEVTOOLS_DISPOSABLE_HOST: '1'
+          DEVTOOLS_TEST_CLI_BINARY: ${{ steps.candidate.outputs.binary }}
+          DEVTOOLS_TEST_CLI_COMMIT: ${{ env.DEVTOOLS_SOURCE_COMMIT }}
+          VERSION: ${{ inputs.version || '0.0.0-windows-candidate' }}
+        run: |
           & corepack pnpm install --frozen-lockfile
           if ($LASTEXITCODE -ne 0) { throw 'Browser dependencies failed' }
           & corepack pnpm exec playwright install chromium
@@ -529,6 +555,7 @@ jobs:
             ${{ steps.ntfs.outputs.workspace }}/windows-update-contract-results.jsonl
             ${{ steps.ntfs.outputs.workspace }}/windows-install-transaction-results.jsonl
             ${{ steps.ntfs.outputs.workspace }}/windows-install-results.json
+            ${{ steps.ntfs.outputs.workspace }}/windows-install-timings.txt
             ${{ steps.ntfs.outputs.workspace }}/windows-install-diagnostic.txt
             ${{ steps.ntfs.outputs.workspace }}/windows-install-context.json
             ${{ steps.ntfs.outputs.workspace }}/windows-install-stdout.txt

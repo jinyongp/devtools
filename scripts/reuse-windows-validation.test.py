@@ -21,7 +21,7 @@ def fixture():
     jobs = [dict(name=f'Windows {arch} / {lane}', status='completed', conclusion='success',
                  steps=[dict(name=name, status='completed', conclusion='success') for name in required])
             for arch in ('amd64', 'arm64') for lane, required in reuse.REQUIRED_STEPS.items()
-            if not ((arch == 'arm64' and lane == 'race') or (arch == 'amd64' and lane == 'installer-x64'))]
+            if not ((arch == 'arm64' and lane.startswith('race')) or (arch == 'amd64' and lane == 'installer-x64'))]
     return run, jobs
 
 
@@ -63,14 +63,14 @@ class TrustTests(unittest.TestCase):
                 changed[0]['steps'][0]['conclusion'] = state
                 self.assertIsNone(self.find(jobs=changed))
 
-    def test_every_windows_suite_shard_is_required_on_both_architectures(self):
+    def test_every_native_lane_is_required(self):
         _, jobs = fixture()
-        for arch in ('amd64', 'arm64'):
-            for lane in ('cli', 'values', 'tasks', 'handoff', 'runtime', 'rest'):
-                name = f'Windows {arch} / suite-{lane}'
-                with self.subTest(job=name):
-                    self.assertIn(name, {job['name'] for job in jobs})
-                    self.assertIsNone(self.find(jobs=[job for job in jobs if job['name'] != name]))
+        both = ('suite-cli', 'suite-values', 'suite-tasks', 'suite-runtime', 'suite-rest', 'product', 'dashboard')
+        names = [f'Windows {arch} / {lane}' for arch in ('amd64', 'arm64') for lane in both]
+        for name in (*names, 'Windows amd64 / race', 'Windows amd64 / race-data'):
+            with self.subTest(job=name):
+                self.assertIn(name, {job['name'] for job in jobs})
+                self.assertIsNone(self.find(jobs=[job for job in jobs if job['name'] != name]))
 
     def test_all_five_installer_compatibility_jobs_must_have_actually_passed(self):
         step = 'Test selected native PowerShell installer and running-image updates'
@@ -103,7 +103,7 @@ class TrustTests(unittest.TestCase):
 
     def test_duplicate_component_steps_cannot_replace_complete_native_suites(self):
         for arch in ('amd64', 'arm64'):
-            for lane, legacy_step in (('suite-handoff', 'Native external value handoff component contracts'),
+            for lane, legacy_step in (('suite-tasks', 'Native external value handoff component contracts'),
                                       ('suite-rest', 'Native configuration publication')):
                 with self.subTest(arch=arch, lane=lane):
                     _, jobs = fixture()

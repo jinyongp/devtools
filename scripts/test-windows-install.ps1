@@ -77,10 +77,17 @@ function Save-InvocationFailure([string]$Executable, [string[]]$Arguments, [int]
         $_.Exception.Message | Set-Content -Encoding utf8 windows-install-cache-error.txt
     }
 }
+# Which processes the journey waited for, and how long.
+function Add-Timing([string]$Executable, [string[]]$Arguments, [datetime]$Started) {
+    $file = @($Arguments | Where-Object { $_ -like '*.ps1' } | ForEach-Object { [IO.Path]::GetFileName($_) }) -join ' '
+    $line = '{0,7:n1}s {1} {2} (line {3})' -f ((Get-Date) - $Started).TotalSeconds, [IO.Path]::GetFileName($Executable), $file, (Get-PSCallStack | Select-Object -Skip 2 -First 1).ScriptLineNumber
+    [IO.File]::AppendAllText((Join-Path $PWD 'windows-install-timings.txt'), $line + "`n")
+}
 function Invoke-Json([string]$Executable, [string[]]$Arguments) {
     $started = Get-Date
     $text = & $Executable @Arguments 2> (Join-Path $root 'diagnostic.txt')
     $exitCode = $LASTEXITCODE
+    Add-Timing $Executable $Arguments $started
     if ($exitCode -ne 0) { Save-InvocationFailure $Executable $Arguments $exitCode $started ($text -join "`n") }
     Require ($exitCode -eq 0) ('Command failed; see disposable diagnostic file: ' + $Executable)
     if ($Arguments -contains '-Json') {
@@ -92,6 +99,7 @@ function Invoke-Text([string]$Executable, [string[]]$Arguments) {
     $started = Get-Date
     $text = & $Executable @Arguments 2> (Join-Path $root 'diagnostic.txt')
     $exitCode = $LASTEXITCODE
+    Add-Timing $Executable $Arguments $started
     if ($exitCode -ne 0) { Save-InvocationFailure $Executable $Arguments $exitCode $started ($text -join "`n") }
     Require ($exitCode -eq 0) ('Human installer failed; see disposable diagnostic file: ' + $Executable)
     Require (-not (Get-Content -LiteralPath (Join-Path $root 'diagnostic.txt') -Raw)) 'Successful human installer wrote its guidance to stderr.'

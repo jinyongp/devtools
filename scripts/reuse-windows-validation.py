@@ -13,17 +13,18 @@ import urllib.request
 WORKFLOW = '.github/workflows/windows-platform.yml'
 REQUIRED_STEPS = {
     'suite-cli': {'Complete native Go product suite'},
-    'suite-values': {'Complete native Go product suite'},
+    'suite-values': {'Complete native Go product suite',
+                     'Test portable project and release tooling with native packages'},
     'suite-tasks': {'Complete native Go product suite'},
-    'suite-handoff': {'Complete native Go product suite'},
     'suite-runtime': {'Prepare actual package-manager shims', 'Complete native Go product suite'},
     'suite-rest': {'Complete native Go product suite'},
     'boundaries': {'Verify handle cleanup negative control', 'Test opt-in large storage recovery',
                    'Repeat native project lifecycle', 'Repeat native TLS-only startup'},
     'race': {'Native amd64 race detector'},
-    'product': {'Test portable project and release tooling with native packages',
-                'Verify installed candidate and actual Chromium dashboard',
+    'race-data': {'Native amd64 race detector'},
+    'product': {'Package the product candidate', 'Verify installed candidate',
                 'Test public native CLI and PowerShell completion'},
+    'dashboard': {'Package the product candidate', 'Verify packaged dashboard in actual Chromium'},
     'installer-ps5': {'Test selected native PowerShell installer and running-image updates'},
     'installer-ps7': {'Test native installer recovery', 'Test selected native PowerShell installer and running-image updates'},
     'installer-x64': {'Test selected native PowerShell installer and running-image updates'},
@@ -42,7 +43,7 @@ def complete_jobs(jobs):
     by_name = {job['name']: job for job in jobs}
     for arch in ('amd64', 'arm64'):
         for lane, required in REQUIRED_STEPS.items():
-            if (arch == 'arm64' and lane == 'race') or (arch == 'amd64' and lane == 'installer-x64'):
+            if (arch == 'arm64' and lane.startswith('race')) or (arch == 'amd64' and lane == 'installer-x64'):
                 continue
             job = by_name.get(f'Windows {arch} / {lane}', {})
             if job.get('status') != 'completed' or job.get('conclusion') != 'success':

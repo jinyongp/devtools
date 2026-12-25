@@ -50,27 +50,103 @@ permissions:
   contents: read
 
 jobs:
-  sandbox-query:
+  source:
     if: ${{ !inputs.completion_only }}
-    name: ${{ matrix.os }} / read-only query locks
+    name: ${{ matrix.os }} / ${{ matrix.lane || matrix.checks }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, ubuntu-24.04]
+        # Steps run when `checks` names them. GitHub often cannot assign an
+        # Apple silicon runner and then cancels the job, so all checks there
+        # except the long cli lane share one runner.
+        include:
+          - {os: macos-26, arch: arm64, checks: cli}
+          - {os: macos-26, arch: arm64, lane: combined, checks: static values vault rest locks handoff}
+          - {os: macos-15-intel, arch: amd64, checks: handoff}
+          - {os: ubuntu-24.04-arm, arch: arm64, checks: handoff}
+          - {os: ubuntu-24.04, arch: amd64, checks: handoff}
+          - {os: ubuntu-24.04, arch: amd64, checks: static}
+          - {os: ubuntu-24.04, arch: amd64, checks: cli}
+          - {os: ubuntu-24.04, arch: amd64, checks: values}
+          - {os: ubuntu-24.04, arch: amd64, checks: vault}
+          - {os: ubuntu-24.04, arch: amd64, checks: rest}
+          - {os: ubuntu-24.04, arch: amd64, checks: locks}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.lane == 'combined' && 40 || 20 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit || github.sha }}
-          fetch-depth: 0
+          # The lock checks build an earlier commit.
+          fetch-depth: ${{ contains(matrix.checks, 'locks') && '0' || '1' }}
+      # Each lane must save its own compiled race/static cache. Otherwise parallel
+      # cold runs compete for the same immutable setup-go cache entry.
+      - name: Separate Go caches by validation lane
+        run: |
+          mkdir -p bin
+          printf '%s\n' '${{ matrix.lane || matrix.checks }}' > bin/.devtools-ci-cache-scope
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            bin/.devtools-ci-cache-scope
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: contains(matrix.checks, 'static')
+        with:
+          node-version: '24'
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: contains(matrix.checks, 'static') || contains(matrix.checks, 'handoff')
+        with:
+          enable-cache: false
+      - name: Verify actual native architecture
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: test "$(go env GOHOSTARCH)" = "$EXPECTED_ARCH"
+      - name: Bootstrap project CLI
+        if: contains(matrix.checks, 'static')
+        run: go build -o bin/devtools ./cmd/devtools
+      - name: Install completion shells
+        if: contains(matrix.checks, 'cli') || contains(matrix.checks, 'handoff')
+        run: sh scripts/setup-completion-shells.sh
+      # A failed check does not stop the others: a second runner may take long to get.
+      - name: Static and tooling checks
+        if: ${{ !cancelled() && contains(matrix.checks, 'static') }}
+        run: ./bin/devtools run check:static
+      - name: Native Go race tests
+        id: race
+        if: ${{ !cancelled() && !contains(fromJSON('["static","locks","handoff"]'), matrix.checks) }}
+        shell: bash
+        env:
+          CHECKS: ${{ matrix.checks }}
+          # The macOS CLI package takes about nine minutes on a warm runner.
+          GOFLAGS: ${{ matrix.os == 'macos-26' && matrix.checks == 'cli' && '-timeout=14m' || '' }}
+        run: |
+          mkdir -p bin/ci-evidence
+          date -u '+%Y-%m-%dT%H:%M:%SZ' > bin/ci-evidence/started-at.txt
+          git rev-parse HEAD > bin/ci-evidence/source-commit.txt
+          go version > bin/ci-evidence/go-version.txt
+          go env -json GOOS GOARCH GOVERSION CGO_ENABLED > bin/ci-evidence/go-environment.json
+          uname -a > bin/ci-evidence/kernel.txt
+          df -h . "$RUNNER_TEMP" > bin/ci-evidence/disk.txt
+          printf 'run_id=%s\nattempt=%s\nrunner_os=%s\nrunner_arch=%s\nimage_os=%s\nimage_version=%s\n' \
+            "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$RUNNER_OS" "$RUNNER_ARCH" \
+            "${ImageOS:-unknown}" "${ImageVersion:-unknown}" \
+            > bin/ci-evidence/run.txt
+          failed=0
+          for lane in $CHECKS; do
+            case "$lane" in static|locks|handoff) continue ;; esac
+            python3 -B scripts/project.py test-go-lane "$lane" 2>&1 | tee -a bin/ci-evidence/go-tests.log || failed=1
+          done
+          exit "$failed"
       - name: Install Linux sandbox launcher
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && contains(matrix.checks, 'locks')
         run: sudo apt-get update && sudo apt-get install -y bubblewrap strace
       - name: Validate native read-only locks and policy negative controls
+        id: locks
+        if: ${{ !cancelled() && contains(matrix.checks, 'locks') }}
         shell: bash
         run: |
           mkdir -p bin/sandbox-query-evidence
@@ -95,149 +171,46 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then trace_args=(--trace /usr/bin/strace); fi
           python3 -B verify/task_sandbox_fixture.py --binary bin/task-query-candidate --baseline bin/task-query-baseline --probe bin/sandbox-query-lock "${trace_args[@]}" --artifacts bin/sandbox-query-evidence
       - name: Validate installed CLI under native write denial
+        if: ${{ !cancelled() && steps.locks.outcome == 'success' }}
         shell: bash
         run: |
           export DEVTOOLS_TEST_TASK_BASELINE="$GITHUB_WORKSPACE/bin/task-query-baseline"
           python3 -B verify/run.py sandbox_queries 2>&1 | tee bin/sandbox-query-evidence/installed-queries.log
       - name: Preserve native sandbox evidence
-        if: always()
+        if: ${{ always() && contains(fromJSON('["success","failure"]'), steps.locks.outcome) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sandbox-query-${{ matrix.os }}-${{ github.run_attempt }}
           path: bin/sandbox-query-evidence/
           if-no-files-found: error
           retention-days: 30
-
-  source:
-    if: ${{ !inputs.completion_only }}
-    name: ${{ matrix.os }} / ${{ matrix.lane }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-26, ubuntu-24.04]
-        lane: [static, cli, values, vault, rest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.commit || github.sha }}
-      # Each lane must save its own compiled race/static cache. Otherwise parallel
-      # cold runs compete for the same immutable setup-go cache entry.
-      - name: Separate Go caches by validation lane
-        run: |
-          mkdir -p bin
-          printf '%s\n' '${{ matrix.lane }}' > bin/.devtools-ci-cache-scope
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: |
-            go.mod
-            go.sum
-            bin/.devtools-ci-cache-scope
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: matrix.lane == 'static'
-        with:
-          node-version: '24'
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        if: matrix.lane == 'static'
-        with:
-          enable-cache: false
-      - name: Bootstrap project CLI
-        if: matrix.lane == 'static'
-        run: go build -o bin/devtools ./cmd/devtools
-      - name: Install completion shells
-        if: matrix.lane == 'cli'
-        run: sh scripts/setup-completion-shells.sh
-      - name: Static and tooling checks
-        if: matrix.lane == 'static'
-        run: ./bin/devtools run check:static
-      - name: Native Go race tests
-        if: matrix.lane != 'static'
-        shell: bash
-        env:
-          # The macOS CLI package takes about nine minutes on a warm runner.
-          GOFLAGS: ${{ matrix.os == 'macos-26' && matrix.lane == 'cli' && '-timeout=14m' || '' }}
-        run: |
-          mkdir -p bin/ci-evidence
-          date -u '+%Y-%m-%dT%H:%M:%SZ' > bin/ci-evidence/started-at.txt
-          git rev-parse HEAD > bin/ci-evidence/source-commit.txt
-          go version > bin/ci-evidence/go-version.txt
-          go env -json GOOS GOARCH GOVERSION CGO_ENABLED > bin/ci-evidence/go-environment.json
-          uname -a > bin/ci-evidence/kernel.txt
-          df -h . "$RUNNER_TEMP" > bin/ci-evidence/disk.txt
-          printf 'run_id=%s\nattempt=%s\nrunner_os=%s\nrunner_arch=%s\nimage_os=%s\nimage_version=%s\n' \
-            "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$RUNNER_OS" "$RUNNER_ARCH" \
-            "${ImageOS:-unknown}" "${ImageVersion:-unknown}" \
-            > bin/ci-evidence/run.txt
-          python3 -B scripts/project.py test-go-lane '${{ matrix.lane }}' 2>&1 | tee bin/ci-evidence/go-tests.log
       - name: Preserve native test evidence
-        if: ${{ always() && matrix.lane != 'static' }}
+        if: ${{ always() && contains(fromJSON('["success","failure"]'), steps.race.outcome) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: unix-tests-${{ matrix.os }}-${{ matrix.lane }}-attempt-${{ github.run_attempt }}
+          name: unix-tests-${{ matrix.os }}-${{ matrix.lane || matrix.checks }}-attempt-${{ github.run_attempt }}
           path: bin/ci-evidence/
           if-no-files-found: warn
           retention-days: 30
-
-  handoff:
-    if: ${{ !inputs.completion_only }}
-    name: ${{ matrix.os }} / installed local handoff
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            arch: amd64
-          - os: ubuntu-24.04-arm
-            arch: arm64
-          - os: macos-26
-            arch: arm64
-          - os: macos-15-intel
-            arch: amd64
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.commit || github.sha }}
-      - name: Separate native handoff cache
-        run: |
-          mkdir -p bin
-          printf '%s\n' handoff > bin/.devtools-ci-cache-scope
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: |
-            go.mod
-            go.sum
-            bin/.devtools-ci-cache-scope
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: false
-      - name: Verify actual native architecture
-        env:
-          EXPECTED_ARCH: ${{ matrix.arch }}
-        run: test "$(go env GOHOSTARCH)" = "$EXPECTED_ARCH"
-      - name: Install completion shells
-        run: sh scripts/setup-completion-shells.sh
       - name: Native handoff and engine race contracts
+        if: ${{ !cancelled() && contains(matrix.checks, 'handoff') }}
         run: python3 -B scripts/project.py test-go-lane handoff
       - name: Actual different-UID peer boundary
+        if: ${{ !cancelled() && contains(matrix.checks, 'handoff') }}
         run: |
           go test -c -o bin/vault-native.test ./internal/vault
           sudo env DEVTOOLS_TEST_NATIVE_PEERS=1 DEVTOOLS_DISPOSABLE_HOST=1 ./bin/vault-native.test -test.run '^TestNativeUnixPeersRejectOtherUID$' -test.v | tee native-unix-peer.log
           python3 -c 'from pathlib import Path; text=Path("native-unix-peer.log").read_text(); assert "--- SKIP" not in text; assert "--- PASS: TestNativeUnixPeersRejectOtherUID " in text; assert "--- PASS: TestNativeUnixPeersRejectOtherUID/runner_transport_rejects_other-user_client " in text'
       - name: Low-port setup replaces a running daemon
-        if: ${{ runner.os == 'Linux' }}
+        if: ${{ !cancelled() && runner.os == 'Linux' && contains(matrix.checks, 'handoff') }}
         env:
           DEVTOOLS_DISPOSABLE_HOST: '1'
         run: python3 -B scripts/check-linux-proxy-setup.py
       - name: Installed guarded mutations, operation recovery, cooperative runner and automatic proxies
+        if: ${{ !cancelled() && contains(matrix.checks, 'handoff') }}
         run: python3 -B verify/run.py secret_mutations value_handoff proxy_auto cli_presentation cli_reliability processes project_lifecycle readiness tty cli_guidance discovery completion_context update cloudflared_faults tailscale_simulated
       - name: Rename with an installed previous-version service and proxy
+        if: ${{ !cancelled() && contains(matrix.checks, 'handoff') }}
         shell: bash
         run: |
           baseline=feaaf36882ddc214481b29f77d3bfadcefec09b6
@@ -334,22 +307,18 @@ jobs:
   validation:
     name: Unix validation
     if: always() && !inputs.completion_only
-    needs: [sandbox-query, source, handoff, automation-performance, proxy-compat]
+    needs: [source, automation-performance, proxy-compat]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require every native lane
         env:
-          SANDBOX_QUERY_RESULT: ${{ needs.sandbox-query.result }}
           RESULT: ${{ needs.source.result }}
-          HANDOFF_RESULT: ${{ needs.handoff.result }}
           PERFORMANCE_RESULT: ${{ needs.automation-performance.result }}
           PERFORMANCE_REQUIRED: ${{ inputs.measure_automation && 'true' || 'false' }}
           PROXY_RESULT: ${{ needs.proxy-compat.result }}
         run: |
-          test "$SANDBOX_QUERY_RESULT" = success
           test "$RESULT" = success
-          test "$HANDOFF_RESULT" = success
           test "$PROXY_RESULT" = success
           if [ "$PERFORMANCE_REQUIRED" = true ]; then
             test "$PERFORMANCE_RESULT" = success

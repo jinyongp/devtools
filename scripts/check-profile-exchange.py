@@ -37,7 +37,7 @@ def cli(binary, root, *args, input=None, error=None):
     return envelope['data']
 
 
-def export_fixture(binary, root, output, origin, commit, reject_output_under):
+def export_fixture(binary, consumer, root, output, origin, commit, reject_output_under):
     output.mkdir(parents=True, exist_ok=False)
     def api(*args, **kwargs):
         return cli(binary, root, *args, '--profile', 'portable', **kwargs)
@@ -84,13 +84,13 @@ def export_fixture(binary, root, output, origin, commit, reject_output_under):
     api('profile', 'export', '--passphrase-stdin', '--output', str(archive), input=PASSPHRASE)
     encrypted = archive.read_bytes()
     assert SECRET.strip().encode() not in encrypted and PASSPHRASE.strip().encode() not in encrypted
-    shutil.copyfile(binary, output / 'cli.bin')
+    shutil.copyfile(consumer, output / 'cli.bin')
     manifest = dict(commit=commit, origin=origin, task=task, workstream=workstream,
                     validation=validation, expected_workstream=expected,
                     source_vault_id=source_vault, source_inputs=source_inputs,
                     source_bundles=source_bundles,
                     archive_sha256=hashlib.sha256(encrypted).hexdigest(),
-                    binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest())
+                    binary_sha256=hashlib.sha256(consumer.read_bytes()).hexdigest())
     (output / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False), encoding='utf-8')
 
 
@@ -184,6 +184,8 @@ def main():
     parser.add_argument('--origin', required=True, choices=sorted(ORIGINS))
     parser.add_argument('--commit', required=True)
     parser.add_argument('--binary', type=Path)
+    parser.add_argument('--consumer-binary', type=Path,
+                        help='Build of the same commit for the importing CPU (default: --binary)')
     parser.add_argument('--directory', required=True, type=Path)
     parser.add_argument('--reject-output-under', type=Path)
     parser.add_argument('--evidence', type=Path)
@@ -192,8 +194,8 @@ def main():
         root = Path(temporary)
         try:
             if args.mode == 'export':
-                export_fixture(args.binary.resolve(), root, args.directory.resolve(), args.origin, args.commit,
-                               args.reject_output_under)
+                export_fixture(args.binary.resolve(), (args.consumer_binary or args.binary).resolve(), root,
+                               args.directory.resolve(), args.origin, args.commit, args.reject_output_under)
             else:
                 result = import_fixtures(root, args.directory.resolve(), args.origin, args.commit)
                 args.evidence.write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')

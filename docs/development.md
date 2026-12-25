@@ -49,8 +49,11 @@ devtools run check:all
 | Windows ARM64 | 일반 Go 테스트 | 필수 Actions의 native 프로세스·잠금 경쟁 검사; Go race detector 없음 |
 | WSL | Linux 빌드와 검사 | 실제 WSL2/Windows 네트워크는 별도 미검증 범위 |
 
-macOS·Linux CI는 OS마다 정적 검사와 네 개의 Go race 작업(`cli`, `values`, `vault`,
-`rest`)을 병렬로 실행한다. `valuehandoff`·`runnerengine`은 별도 `handoff` 작업이
+macOS·Linux CI는 OS마다 정적 검사, 네 묶음의 Go race 검사(`cli`, `values`, `vault`,
+`rest`)와 읽기 전용 조회 잠금 검사(`locks`)를 실행한다. Linux는 모두 별도 작업으로 병렬 실행한다.
+Apple Silicon runner는 GitHub가 배정하지 못해 작업을 취소하는 일이 잦으므로, 오래 걸리는 `cli`만
+따로 두고 나머지와 `handoff`를 `combined` 작업 하나에서 차례로 실행한다. 한 검사가 실패해도 나머지는
+계속 실행한다. `valuehandoff`·`runnerengine`은 `handoff` 검사가
 네 개의 Unix OS·아키텍처에서 실행하며 `rest`에는 중복 포함하지 않는다.
 새 패키지는 자동으로 `rest`에 포함한다. 각 작업은 `devtools run check:static` 또는
 `devtools run test:go-lane cli`·`handoff`처럼 로컬에서도 실행할 수 있다.
@@ -59,7 +62,7 @@ Release에서는 설치 시나리오·프로필 교환용 export도 Go 검사와
 Linux의 Chromium·Skill discovery 검사는 별도 작업이다. 모든 작업이 성공해야
 패키징·게시로 진행한다. Go 캐시는 검사 작업별로 분리한다.
 
-Unix의 네 Go race 작업은 성공·실패 모두 `unix-tests-<OS>-<lane>-attempt-<번호>`
+Unix의 Go race 작업은 성공·실패 모두 `unix-tests-<OS>-<lane>-attempt-<번호>`
 아티팩트에 테스트 로그, 실제 소스 SHA, 시작 시각, Go·OS 이미지·CPU 아키텍처·디스크 정보를
 30일간 보존한다.
 재실행은 새 attempt 이름으로 저장하므로 첫 실패의 근거를 덮어쓰지 않는다.
@@ -69,10 +72,10 @@ Unix의 네 Go race 작업은 성공·실패 모두 `unix-tests-<OS>-<lane>-atte
 게시 후 관찰 실패는 `causes`에 원래 읽기 오류를 남긴다.
 
 Windows의 전체 Go suite는 x64·ARM64 각각 `suite-cli`, `suite-values`, `suite-tasks`,
-`suite-handoff`, `suite-runtime`, `suite-rest` 여섯 작업으로 병렬 실행한다.
-긴 CLI·값 처리·작업 관리 패키지를 따로 실행하고, 값 전달과 프로세스·서버 검사도 분리한다.
+`suite-runtime`, `suite-rest` 다섯 작업으로 병렬 실행한다.
+긴 CLI·값 처리·프로세스와 서버 패키지를 따로 실행하고, 값 전달은 작업 관리와 함께 실행한다.
 새 패키지는 자동으로 `suite-rest`에 포함한다. 분할한 전체 패키지의 테스트와 vet가
-모두 성공해야 Windows 필수 검사가 통과하며, Release의 소스 검증 재사용도 같은 여섯 작업을
+모두 성공해야 Windows 필수 검사가 통과하며, Release의 소스 검증 재사용도 같은 다섯 작업을
 양쪽 아키텍처에서 확인한다. 실제 사용자·ACL 검사는 `suite-rest`, 패키지 관리자 shim과
 ARM64의 x64 provider fixture는 `suite-runtime`에서 준비한다.
 
@@ -354,7 +357,7 @@ full 제품 검사를 필수 dependency로 실행한다. Windows 소스 검증�
 Actions 요약에 재사용한 run/attempt를 남긴다. `reuse_validation=false`로 전체 재실행을 강제할 수 있다.
 재사용 시 PS5.1·native PS7·ARM64 위 x64 PS7의 합성 버전 설치/update 검사 5개도 해당 main 실행의
 성공 근거로 대체한다. 이 검사는 릴리스 버전 대신 `0.0.0-test.1/2`를 사용하므로 중복 실행하지 않는다.
-최종 버전 ZIP을 새로 빌드·설치하는 product lane은 x64·ARM64에서 다시 실행하며,
+최종 버전 ZIP을 새로 빌드하는 product·dashboard lane은 x64·ARM64에서 다시 실행하며,
 completion·실제품·Chromium·profile export 검사와 검증한 ZIP의 checksum 보존을 유지한다.
 재사용하지 않는 전체 실행에서는 PowerShell 엔진별 설치 검사를 PATH·기본 설치 경로 격리를 위해
 각각 별도 runner에서 병렬 실행한다. Unix 검사는 현재 재사용 대상에 포함하지 않는다.
@@ -368,8 +371,16 @@ PowerShell completion·전체 Go suite와 실제 candidate ZIP의 설치·Chromi
 x64 race와 ARM64 native contention은 구분하며 browser/Node의 실제 CPU도 따로 기록한다.
 Windows의 실행 근거는 Actions이며 실제 PC·WSL2 연계 한계는 [Windows 안내](windows.md)를 따른다.
 
+Release가 쓰는 Apple Silicon runner는 `ci-macos`, `cli`, `combined` 세 개다(Homebrew 게시 검증 제외).
+Apple Silicon의 Keychain·다른 UID 검사는 `ci-macos`가, Intel의 같은 검사는 `vault-macos`가 실행한다.
+Release나 Unix validation이 실패로 끝나면 `.github/workflows/rerun-unassigned.yml`이 GitHub가 runner를
+배정하지 못한 작업만 최대 8번째 시도까지 다시 실행한다. 실제로 실행돼 실패한 검사가 하나라도 있거나
+사용자가 취소했으면 재실행하지 않는다. `publish=true`인 실행은 재실행이 통과하면 그대로 게시한다.
+자동으로 시작되지 않은 실행은 `gh workflow run rerun-unassigned.yml --ref main -f run_id=RUN_ID`로 맡긴다.
+
 프로필 전송은 같은 실행에서 빌드한 CLI와 합성 암호화 archive를 공유한다. 네 native consumer
-(Linux·macOS·Windows x64·ARM64)가 각각 나머지 세 producer를 import한다. OS 조합마다 전체 suite를
+(Linux·macOS·Windows x64·ARM64)가 각각 나머지 세 producer를 import한다. macOS는 Apple Silicon에서
+export하고 Intel에서 import한다. OS 조합마다 전체 suite를
 다시 빌드하지 않는다. 이 12방향 검사는 packaging과 병렬 실행하며 게시의 필수 dependency다.
 
 모든 필수 job이 통과하면 macOS/Linux의 네 archive를 만들고 Windows native job이 실제 검증한
@@ -459,7 +470,7 @@ Pull Request와 관련 파일의 main push에서는 `.github/workflows/homebrew.
 
 배포에는 devtools 저장소의 `HOMEBREW_TAP_DEPLOY_KEY` Actions secret을 사용한다.
 러너 미배정 또는 Formula SHA-256 불일치 후 같은 설정으로 재시도하려면 실패한 Homebrew
-실행의 `generate` job부터 다시 실행한다. 현재 tap을 기준으로 Formula를 생성하고 네 native
+실행의 `generate` job부터 다시 실행한다. Release 안의 러너 미배정은 자동으로 이렇게 재실행한다. 현재 tap을 기준으로 Formula를 생성하고 네 native
 검증과 게시를 같은 시도에서 실행한다.
 
 러너 라벨을 바꾸려면 게시된 immutable 안정 릴리스의 태그로 `main`에서 Homebrew를 새로 실행한다.

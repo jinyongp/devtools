@@ -1,0 +1,42 @@
+name: Rerun unassigned jobs
+
+# GitHub cancels a job when it finds no runner for it, which happens often on
+# Apple silicon. Rerun only those jobs; a check that ran and failed stays failed.
+on:
+  workflow_run:
+    workflows: [Release, Unix validation]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Release or Unix validation run to follow
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rerun-unassigned-${{ github.event.workflow_run.id || inputs.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-24.04
+    # The run is followed through all its attempts.
+    timeout-minutes: 350
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    steps:
+      # workflow_run checks out the default branch, never the code of a pull request.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rerun jobs that never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+        run: python3 -B scripts/rerun-unassigned.py "$RUN_ID"

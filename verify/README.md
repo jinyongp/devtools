@@ -375,7 +375,8 @@ Release의 `profile-exchange`는 이미 빌드한 Linux·macOS·Windows x64/ARM6
 방향을 확인한다. 값·secret·env override·공유 bundle ID와 membership·논리 값/슬롯 버전,
 task·workstream·validation, preview/apply/retry를 검사한다. 대상의 profile ID·저장 세대·keyset은 새로 만든다.
 artifact 전송이 mode/ACL을 보존하지 않으므로 hash 확인 후 테스트 소유 복사본에 원래 private 권한을
-복원한다. importer의 권한 검사는 유지한다. 경로 문자열은 그대로 보존하며 자동 변환은 약속하지 않는다. 별도 빌드는 하지 않고
+복원한다. importer의 권한 검사는 유지한다. 경로 문자열은 그대로 보존하며 자동 변환은 약속하지 않는다. macOS는 Apple Silicon에서
+export하고, 같은 job이 함께 빌드한 Intel CLI로 Intel runner에서 import한다. 그 밖의 별도 빌드는 하지 않고
 package 작업과 병렬 실행하되 게시 전에 성공을 요구한다. 실제 사용자 데이터는 사용하지 않는다.
 
 실제 PC의 UAC·CurrentUser trust/browser 통합·터미널 닫기·설치/update 관찰과 최종 WSL2/Windows

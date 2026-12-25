@@ -5,9 +5,6 @@ import (
 	"fmt"
 	"net/netip"
 	"strconv"
-
-	"github.com/jinyongp/devtools/internal/dockerengine"
-	"github.com/jinyongp/devtools/internal/dockerspec"
 )
 
 // Published is where the host reaches the gateway.
@@ -17,27 +14,23 @@ type Published struct {
 	Loopback bool `json:"loopback"`
 }
 
+func (c *Controller) startGateway(service string) []string {
+	return []string{"docker", "compose", "-p", c.Project, "up", "-d", "--wait", service}
+}
+
+func (c *Controller) gatewayStopped(service string) *Failure {
+	return &Failure{Code: "gateway_not_running", Message: "The Compose service " + service + " that [ingress] names is not running.", Next: c.startGateway(service)}
+}
+
 // Published finds the host port Compose gave the gateway's container port.
 // Compose creates that container, so it is found by its labels; it is only
 // read, never managed.
 func (c *Controller) Published(ctx context.Context, service string, port int) (Published, error) {
-	list, err := c.Engine.ListContainers(ctx, map[string]string{dockerspec.LabelProject: c.Project, dockerspec.LabelService: service})
+	gateways, err := c.running(ctx, service)
 	if err != nil {
-		return Published{}, c.engineFailure(err)
+		return Published{}, err
 	}
-	running := false
-	for _, summary := range list {
-		if summary.State != "running" || summary.Labels[dockerspec.LabelOneoff] == "True" {
-			continue
-		}
-		container, err := c.Engine.InspectContainer(ctx, summary.ID)
-		if dockerengine.IsNotFound(err) {
-			continue
-		}
-		if err != nil {
-			return Published{}, c.engineFailure(err)
-		}
-		running = true
+	for _, container := range gateways {
 		found := Published{Loopback: true}
 		for _, binding := range container.NetworkSettings.Ports[strconv.Itoa(port)+"/tcp"] {
 			number, err := strconv.Atoi(binding.HostPort)
@@ -56,9 +49,9 @@ func (c *Controller) Published(ctx context.Context, service string, port int) (P
 			return found, nil
 		}
 	}
-	next := []string{"docker", "compose", "-p", c.Project, "up", "-d", "--wait", service}
-	if !running {
-		return Published{}, &Failure{Code: "gateway_not_running", Message: "The Compose service " + service + " that [ingress] names is not running.", Next: next}
+	if len(gateways) == 0 {
+		return Published{}, c.gatewayStopped(service)
 	}
+	next := c.startGateway(service)
 	return Published{}, &Failure{Code: "gateway_unpublished", Message: fmt.Sprintf(`The Compose service %s does not publish the gateway; add ports: ["127.0.0.1::%d"] to it, then recreate it.`, service, port), Next: next}
 }

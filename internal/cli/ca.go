@@ -48,7 +48,7 @@ func (a *App) registerCA() {
 			c.Options = []Option{requestIDOption(uuidPattern)}
 		}
 		if action == "export" {
-			c.Options = []Option{{Name: "output", MinLength: 1, Description: "New public CA certificate file; omission returns PEM in JSON."}}
+			c.Options = []Option{{Name: "output", MinLength: 1, Description: "New public CA certificate file; omission returns PEM in JSON."}, {Name: "host", MinLength: 1, Description: "In Docker mode, export the CA that signs this host; omission means the dashboard's host."}}
 		}
 		c.Run = func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 			store, e := a.caStore()
@@ -71,7 +71,13 @@ func (a *App) registerCA() {
 				return map[string]any{"item": status, "trusted": trusted}, nil
 			}
 			if action == "export" {
-				authority, e := store.Read()
+				var authority *ca.Authority
+				if dockerMode() {
+					authority, e = a.sharedAuthority(ctx, r.Options["host"])
+				}
+				if e == nil && authority == nil {
+					authority, e = store.Read()
+				}
 				if e != nil {
 					return nil, e
 				}

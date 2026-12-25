@@ -179,7 +179,7 @@ func (a *App) runController(ctx context.Context, streams IO, base dockermode.Sta
 	guide := dockerGuide(base.Project)
 	recreate := []string{"docker", "compose", "-p", base.Project, "up", "-d", "--wait", controlService.compose}
 	last := ""
-	handle, report, watch := a.controlHandler(base, client, state, recreate, func(line string) {
+	handle, report, watch, leave := a.controlHandler(base, client, state, recreate, func(line string) {
 		_, _ = fmt.Fprintf(streams.Err, "devtools docker controller: %s\n", line)
 	})
 	go watch(ctx)
@@ -267,7 +267,14 @@ func (a *App) runController(ctx context.Context, streams IO, base dockermode.Sta
 		write(dockermode.Record{Project: base.Project, PID: base.PID, CheckedAt: time.Now().UTC()})
 		go observe(ctx)
 	}
-	return a.runDockerService(ctx, streams, controlService, base, observe, handle, started)
+	result, failure := a.runDockerService(ctx, streams, controlService, base, observe, handle, started)
+	if ctx.Err() != nil {
+		// Within the time Compose waits before it kills the container.
+		stopping, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		leave(stopping)
+	}
+	return result, failure
 }
 
 type observation struct {
@@ -320,9 +327,7 @@ func (a *App) dockerServeCheck(ctx context.Context) (any, *protocol.Error) {
 	if condition != nil {
 		return nil, dockerConditionError(*condition, "")
 	}
-	var gateway struct {
-		Condition *dockermode.Condition `json:"condition"`
-	}
+	var gateway dockermode.GatewayState
 	if err := dockermode.Call(ctx, servePath, dockermode.Request{Op: "gateway"}, &gateway); err != nil {
 		return nil, dockerUnavailable(serveService, nil)
 	}

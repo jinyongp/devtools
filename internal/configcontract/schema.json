@@ -853,6 +853,10 @@
           "minimum": 1,
           "maximum": 65535,
           "default": 8443
+        },
+        "shared": {
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [],
@@ -889,6 +893,16 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 65535
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shared": {
+          "anyOf": [
+            {
+              "type": "boolean"
             },
             {
               "type": "null"

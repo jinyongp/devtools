@@ -26,6 +26,7 @@ secret_env = { DVT_DB_PASSWORD = "DB_PASSWORD" }
 
 [ingress]
 port = 9443
+shared = true
 
 [commands.api]
 compose = { service = "api" }
@@ -52,7 +53,7 @@ bind = { URL = { proxy = "web" } }
 	if _, ok := got.Proxies["api"]; ok || got.Proxies["web"].Port != "web" || got.DockerProxies["api"].Compose.Port != 3000 {
 		t.Fatalf("proxies host=%+v docker=%+v", got.Proxies, got.DockerProxies)
 	}
-	if ingress := got.Ingress.WithDefaults(); ingress.Port != 9443 || ingress.Service != DefaultIngressService || ingress.DashboardHost != DefaultDashboardHost {
+	if ingress := got.Ingress.WithDefaults(); ingress.Port != 9443 || !ingress.Shared || ingress.Service != DefaultIngressService || ingress.DashboardHost != DefaultDashboardHost {
 		t.Fatalf("ingress defaults: %+v", ingress)
 	}
 	if got.Compose.SecretEnv["DVT_DB_PASSWORD"] != "DB_PASSWORD" {

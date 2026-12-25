@@ -18,7 +18,35 @@ type Ingress struct {
 	DashboardHost string         `json:"-"`
 	// Local is set when the host publishes the gateway only on loopback.
 	Local bool `json:"-"`
-	// Condition explains missing addresses.
+	// Shared is set when the addresses go through the shared entrance.
+	Shared bool `json:"shared,omitempty"`
+	// Condition explains missing addresses, or why addresses that should go
+	// through the shared entrance use the project's own port.
+	Condition *Condition `json:"condition,omitempty"`
+}
+
+// Served are all hosts the gateway answers for.
+func (i Ingress) Served() []string {
+	hosts := []string{i.DashboardHost}
+	for _, proxy := range i.Proxies {
+		hosts = append(hosts, proxy.Host)
+	}
+	return hosts
+}
+
+// GatewayState is what the devtools service says about its gateway.
+type GatewayState struct {
+	// Condition keeps the service from being ready.
+	Condition *Condition `json:"condition"`
+	// Entrance is set for a project that shares the entrance.
+	Entrance *EntranceState `json:"entrance,omitempty"`
+}
+
+// EntranceState is the last answer about the shared entrance: the authority
+// that signs .localhost hosts, in DER, or the condition that keeps the
+// project on its own port.
+type EntranceState struct {
+	Authority []byte     `json:"authority,omitempty"`
 	Condition *Condition `json:"condition,omitempty"`
 }
 

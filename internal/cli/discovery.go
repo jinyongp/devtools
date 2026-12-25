@@ -193,6 +193,7 @@ func (a *App) commandSummary(name string) string {
 		"docker":                  "Run Docker mode services inside the official image.",
 		"docker serve":            "Run the devtools service of a Docker mode project.",
 		"docker controller":       "Run the docker-control service of a Docker mode project.",
+		"docker entrance":         "Run the HTTPS entrance that Docker mode projects share.",
 		"doctor":                  "Check project tools, settings, and required values.",
 		"import":                  "Import variables and secrets from a dotenv file.",
 		"init":                    "Create devtools.toml for a project.",

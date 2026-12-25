@@ -2,6 +2,11 @@ package cli
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +25,7 @@ import (
 	"github.com/jinyongp/devtools/internal/dashboard"
 	"github.com/jinyongp/devtools/internal/dockerctl"
 	"github.com/jinyongp/devtools/internal/dockermode"
+	"github.com/jinyongp/devtools/internal/entrance"
 	"github.com/jinyongp/devtools/internal/ports"
 	"github.com/jinyongp/devtools/internal/project"
 	"github.com/jinyongp/devtools/internal/protocol"
@@ -72,8 +78,7 @@ func ingressSettings(p project.Context) project.Ingress {
 func (a *App) dockerAddresses(ctx context.Context, p project.Context) (dockermode.Ingress, *protocol.Error) {
 	out := dockermode.Ingress{Proxies: []dockermode.IngressProxy{}}
 	settings := ingressSettings(p)
-	var published dockerctl.Published
-	e := a.callControl(ctx, p.Profile, dockermode.Request{Op: "published", Service: settings.Service, Port: settings.Port}, &published, func(compose string, _ *dockermode.Request) *protocol.Error {
+	hosts := func(compose string, _ *dockermode.Request) *protocol.Error {
 		alias, _, e := a.dockerAlias(ctx, p, compose)
 		if e != nil {
 			return e
@@ -83,12 +88,60 @@ func (a *App) dockerAddresses(ctx context.Context, p project.Context) (dockermod
 			return dockerConditionError(*condition, "")
 		}
 		return nil
-	})
-	if e != nil {
+	}
+	var own *dockermode.Condition
+	if settings.Shared {
+		compose, state, e := a.dockerEntrance(ctx)
+		if e != nil {
+			return out, e
+		}
+		if state.Condition == nil {
+			if e := hosts(compose, nil); e != nil {
+				return out, e
+			}
+			out.Publish(entrance.HostPort, true)
+			out.Shared = true
+			return out, nil
+		}
+		own = state.Condition
+	}
+	var published dockerctl.Published
+	if e := a.callControl(ctx, p.Profile, dockermode.Request{Op: "published", Service: settings.Service, Port: settings.Port}, &published, hosts); e != nil {
+		if own != nil {
+			e.Message = own.Message + " " + e.Message
+		}
 		return out, e
 	}
 	out.Publish(published.Port, published.Loopback)
+	out.Condition = own
 	return out, nil
+}
+
+// dockerEntrance asks the gateway of this container, which alone knows
+// whether it is reached through the shared entrance.
+func (a *App) dockerEntrance(ctx context.Context) (string, dockermode.EntranceState, *protocol.Error) {
+	path, e := a.dockerSocket(serveService, false)
+	if e != nil {
+		return "", dockermode.EntranceState{}, e
+	}
+	serve, err := dockermode.Probe(ctx, path, "")
+	if err == nil {
+		var state dockermode.GatewayState
+		if err = dockermode.Call(ctx, path, dockermode.Request{Op: "gateway", Wait: true}, &state); err == nil {
+			if state.Entrance != nil {
+				return serve.Project, *state.Entrance, nil
+			}
+			condition := state.Condition
+			if condition == nil {
+				condition = &dockermode.Condition{Code: "entrance_starting", Message: "The devtools service has not heard yet whether the shared HTTPS entrance serves this project.", Next: append(dockerGuide(serve.Project), "docker", "serve", "check")}
+			}
+			return "", dockermode.EntranceState{}, dockerConditionError(*condition, "")
+		}
+	}
+	if refused := dockerRefused(serveService, err); refused != nil {
+		return "", dockermode.EntranceState{}, refused
+	}
+	return "", dockermode.EntranceState{}, dockerUnavailable(serveService, nil)
 }
 
 // dockerCondition keeps the reason and the one command of an error.
@@ -166,6 +219,33 @@ type dockerGateway struct {
 	// lookup is the ingress service and port published was found for.
 	lookup  project.Ingress
 	current *gatewayRead
+	// entered is the last answer about the shared entrance; nil before the
+	// first and for a project that does not share.
+	entered *gatewayEntrance
+}
+
+// gatewayEntrance is one answer about the shared entrance.
+type gatewayEntrance struct {
+	// key is the registration it answers.
+	key          string
+	at           time.Time
+	state        dockermode.EntranceState
+	certificates map[string]tls.Certificate
+}
+
+// entranceKey names what a project registers with the entrance. The port is
+// the one the gateway listens on, which only a new container changes.
+func entranceKey(r *gatewayRead) string {
+	return strings.Join(append(r.ingress.Served(), ingressSettings(r.project).Service), "\n")
+}
+
+// entrance is the answer that holds for what the project registers now. The
+// caller holds mu.
+func (g *dockerGateway) entrance(r *gatewayRead) *gatewayEntrance {
+	if r.failure != nil || !ingressSettings(r.project).Shared || g.entered == nil || g.entered.key != entranceKey(r) {
+		return nil
+	}
+	return g.entered
 }
 
 type gatewayRead struct {
@@ -205,8 +285,16 @@ func (g *dockerGateway) read(ctx context.Context) *gatewayRead {
 		// A visitor who left says nothing about the project.
 		return r
 	}
-	if settings := ingressSettings(r.project); r.failure == nil && g.published != nil && settings.Service == g.lookup.Service && settings.Port == g.lookup.Port {
-		r.ingress.Publish(g.published.Port, g.published.Loopback)
+	if settings := ingressSettings(r.project); r.failure == nil {
+		known := g.published != nil && settings.Service == g.lookup.Service && settings.Port == g.lookup.Port
+		if known {
+			r.ingress.Publish(g.published.Port, g.published.Loopback)
+		}
+		if entered := g.entrance(r); entered != nil && entered.state.Condition == nil {
+			// The entrance is on loopback; the project's own port may not be.
+			r.ingress.Publish(entrance.HostPort, !known || g.published.Loopback)
+			r.ingress.Shared = true
+		}
 	}
 	r.starts = composeadapter.Targets(r.project)
 	r.at = time.Now()
@@ -252,6 +340,8 @@ func (g *dockerGateway) state(ctx context.Context) *dockermode.Condition {
 		return &dockermode.Condition{Code: "gateway_starting", Message: "The HTTPS gateway is starting.", Next: check}
 	case g.port != wanted:
 		return &dockermode.Condition{Code: "gateway_port_changed", Message: fmt.Sprintf("[ingress] port is now %d, but the gateway listens on %d; publish %d in the devtools service's ports, then recreate it.", wanted, g.port, wanted), Detected: strconv.Itoa(g.port), Next: g.recreate()}
+	case ingressSettings(r.project).Shared && g.entrance(r) == nil:
+		return &dockermode.Condition{Code: "gateway_starting", Message: "The HTTPS gateway is joining the shared entrance.", Next: check}
 	}
 	return nil
 }
@@ -260,7 +350,25 @@ func (g *dockerGateway) handle(ctx context.Context, r dockermode.Request) (any, 
 	if r.Op != "gateway" {
 		return nil, &dockermode.Failure{Code: "invalid_request", Message: "the devtools service answers only the gateway operation"}
 	}
-	return map[string]any{"condition": g.state(ctx)}, nil
+	if r.Wait {
+		// The caller read the configuration as it is now, and names hosts
+		// that must be registered by the time it does.
+		g.mu.Lock()
+		g.current = nil
+		g.mu.Unlock()
+	}
+	for deadline := time.Now().Add(dockermode.StatusTimeout); ; pause(ctx, 100*time.Millisecond) {
+		state := dockermode.GatewayState{Condition: g.state(ctx)}
+		current := g.read(ctx)
+		g.mu.Lock()
+		if entered := g.entrance(current); entered != nil {
+			state.Entrance = &entered.state
+		}
+		g.mu.Unlock()
+		if !r.Wait || state.Entrance != nil || current.failure != nil || ctx.Err() != nil || time.Now().After(deadline) {
+			return state, nil
+		}
+	}
 }
 
 // run serves the gateway until ctx ends. A condition that stops it from
@@ -323,7 +431,12 @@ func (g *dockerGateway) serve(ctx context.Context) error {
 		cancel()
 		using.Wait()
 	}()
-	gateway := &proxy.Gateway{View: g.view, Authority: authority, Guide: dockerGuide(g.base.Project)}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		_ = listener.Close()
+		return err
+	}
+	gateway := &proxy.Gateway{View: g.view, Authority: authority, Shared: g.sharedCertificate, Guide: dockerGuide(g.base.Project)}
 	server := gateway.Server()
 	// Browsers that do not trust the CA yet fail the handshake; that is not
 	// a failure of the service.
@@ -365,9 +478,10 @@ func (g *dockerGateway) serve(ctx context.Context) error {
 	}
 	go func() { ended <- server.ServeTLS(listener, "", "") }()
 	g.mu.Lock()
-	g.port, g.failure = port, nil
+	g.port, g.failure, g.entered = port, nil, nil
 	g.mu.Unlock()
 	using.Go(func() { g.follow(ctx) })
+	using.Go(func() { g.join(ctx, port, key) })
 	select {
 	case <-ctx.Done():
 		return nil
@@ -411,13 +525,115 @@ func (g *dockerGateway) follow(ctx context.Context) {
 			g.mu.Lock()
 			g.published, g.lookup, g.current = &published, settings, nil
 			g.mu.Unlock()
-			line = "dashboard at " + g.read(ctx).ingress.Dashboard + "; for a login link: " + strings.Join(dockerGuide(g.base.Project), " ") + " dashboard"
+			line = g.dashboardLine(ctx)
+		}
+		// A shared project needs no port of its own; join says where it is.
+		if line != last && !settings.Shared {
+			last = line
+			g.log(line)
+		}
+	}
+}
+
+func (g *dockerGateway) dashboardLine(ctx context.Context) string {
+	address := g.read(ctx).ingress.Dashboard
+	if address == "" {
+		return "the dashboard has no address yet"
+	}
+	return "dashboard at " + address + "; for a login link: " + strings.Join(dockerGuide(g.base.Project), " ") + " dashboard"
+}
+
+const (
+	// entranceFollow is how often a project makes sure that the entrance
+	// still runs and serves it, entranceRetry how often it tries again when
+	// the entrance cannot start.
+	entranceFollow = 5 * time.Second
+	entranceRetry  = 30 * time.Second
+)
+
+// join keeps a project that shares the entrance registered with it, and
+// takes a project that no longer does off it. The gateway's key stays here.
+func (g *dockerGateway) join(ctx context.Context, port int, key *ecdsa.PrivateKey) {
+	public, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		g.log("cannot join the shared entrance: " + err.Error())
+		return
+	}
+	last, left := "", false
+	for ; ctx.Err() == nil; pause(ctx, time.Second) {
+		r := g.read(ctx)
+		if r.failure != nil {
+			continue
+		}
+		settings := ingressSettings(r.project)
+		request := dockermode.Request{Op: "enter", Service: settings.Service, Port: port}
+		if !settings.Shared {
+			if !left {
+				left = g.app.callControl(ctx, r.project.Profile, request, &dockerctl.Entrance{}) == nil
+				last = ""
+			}
+			continue
+		}
+		left = false
+		g.mu.Lock()
+		held := g.entrance(r)
+		g.mu.Unlock()
+		if held != nil {
+			wait := entranceFollow
+			if held.state.Condition != nil {
+				wait = entranceRetry
+			}
+			if time.Since(held.at) < wait {
+				continue
+			}
+		}
+		request.Hosts, request.PublicKey = r.ingress.Served(), public
+		answer := &gatewayEntrance{key: entranceKey(r)}
+		var entered dockerctl.Entrance
+		if e := g.app.callControl(ctx, r.project.Profile, request, &entered); e != nil {
+			answer.state.Condition = dockerCondition(e)
+			code := answer.state.Condition.Code
+			if about := strings.HasPrefix(code, "entrance_") || strings.HasPrefix(code, "gateway_"); !about && (held != nil || code == "not_serving" || ctx.Err() != nil) {
+				// The control service or the engine does not answer, which
+				// says nothing about an entrance that served until now.
+				continue
+			}
+		} else {
+			answer.state.Authority = entered.Authority
+			answer.certificates = map[string]tls.Certificate{}
+			for host, der := range entered.Certificates {
+				if leaf, err := x509.ParseCertificate(der); err == nil {
+					answer.certificates[host] = tls.Certificate{Certificate: [][]byte{der, entered.Authority}, PrivateKey: key, Leaf: leaf}
+				}
+			}
+		}
+		answer.at = time.Now()
+		g.mu.Lock()
+		g.entered, g.current = answer, nil
+		g.mu.Unlock()
+		line := g.dashboardLine(ctx)
+		if c := answer.state.Condition; c != nil {
+			line = c.Message + " " + strings.ToUpper(line[:1]) + line[1:]
 		}
 		if line != last {
 			last = line
 			g.log(line)
 		}
 	}
+}
+
+// sharedCertificate is the certificate the shared authority signed for a
+// host, or nil when the project's own authority signs it.
+func (g *dockerGateway) sharedCertificate(ctx context.Context, host string) *tls.Certificate {
+	r := g.read(ctx)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if entered := g.entrance(r); entered != nil {
+		if certificate, ok := entered.certificates[host]; ok && time.Now().Before(certificate.Leaf.NotAfter) {
+			return &certificate
+		}
+	}
+	return nil
 }
 
 // dockerDashboard answers `dashboard` in Docker mode, where the devtools

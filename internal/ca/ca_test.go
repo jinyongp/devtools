@@ -2,9 +2,11 @@ package ca
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"github.com/jinyongp/devtools/internal/platformfs"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -129,6 +131,47 @@ func TestLeafChainAndTLSDoNotRequireOSTrust(t *testing.T) {
 	data, err := os.ReadFile(path)
 	if err != nil || string(data) != string(a.PEM()) {
 		t.Fatal(err)
+	}
+}
+
+func TestLocalhostRootVouchesForNothingElse(t *testing.T) {
+	a, _, e := (Store{Data: t.TempDir(), Localhost: true}).Init(context.Background())
+	if e != nil {
+		t.Fatal(e)
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(a.Certificate)
+	verify := func(name string) error {
+		leaf, e := a.Leaf("web.shop.localhost", time.Now())
+		if e != nil {
+			t.Fatal(e)
+		}
+		// A holder of the key signs whatever it likes.
+		template := *leaf.Leaf
+		template.DNSNames, template.IPAddresses = []string{name}, nil
+		if ip := net.ParseIP(name); ip != nil {
+			template.DNSNames, template.IPAddresses = nil, []net.IP{ip}
+		}
+		der, err := x509.CreateCertificate(rand.Reader, &template, a.Certificate, leaf.Leaf.PublicKey, a.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		forged, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = forged.Verify(x509.VerifyOptions{DNSName: name, Roots: pool})
+		return err
+	}
+	for _, name := range []string{"web.shop.localhost", "devtools.shop.app.localhost"} {
+		if err := verify(name); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, name := range []string{"example.com", "localhost.example.com", "notlocalhost", "127.0.0.1", "192.0.2.1", "2001:db8::1"} {
+		if verify(name) == nil {
+			t.Errorf("the root vouches for %s", name)
+		}
 	}
 }
 

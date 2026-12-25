@@ -31,6 +31,8 @@ on:
       - internal/dockerspec/**
       - internal/composeadapter/**
       - internal/cli/docker_*.go
+      - internal/ca/**
+      - internal/entrance/**
       - internal/dashboard/**
       - internal/proxy/**
       - examples/docker/**
@@ -153,6 +155,11 @@ jobs:
           python3 -B verify/docker_mode_gateway.py --image "devtools-image-check:${{ matrix.arch }}" \
             --screenshot "$RUNNER_TEMP/dashboard-${{ matrix.arch }}.png" \
             | tee "$RUNNER_TEMP/gateway-${{ matrix.arch }}.json"
+      - name: Accept two projects behind one shared HTTPS entrance
+        timeout-minutes: 10
+        run: |
+          python3 -B verify/docker_mode_entrance.py --image "devtools-image-check:${{ matrix.arch }}" \
+            | tee "$RUNNER_TEMP/entrance-${{ matrix.arch }}.json"
       - name: Accept every documented command on the examples
         timeout-minutes: 10
         run: |
@@ -181,6 +188,7 @@ jobs:
             ${{ runner.temp }}/values-${{ matrix.arch }}.json
             ${{ runner.temp }}/gateway-${{ matrix.arch }}.json
             ${{ runner.temp }}/dashboard-${{ matrix.arch }}.png
+            ${{ runner.temp }}/entrance-${{ matrix.arch }}.json
             ${{ runner.temp }}/examples-${{ matrix.arch }}.json
             ${{ runner.temp }}/recovery-${{ matrix.arch }}.json
           if-no-files-found: ignore

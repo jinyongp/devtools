@@ -48,6 +48,8 @@ type Engine interface {
 	ListVolumes(ctx context.Context, labels map[string]string) ([]dockerengine.Volume, error)
 	RemoveVolume(ctx context.Context, name string) error
 	InspectNetwork(ctx context.Context, name string) (dockerengine.Network, error)
+	ConnectNetwork(ctx context.Context, network, container string) error
+	DisconnectNetwork(ctx context.Context, network, container string) error
 	Attach(ctx context.Context, id string) (*dockerengine.Attachment, error)
 	CopyFrom(ctx context.Context, id, path string) (io.ReadCloser, error)
 	Processes(ctx context.Context, id string) ([]string, error)

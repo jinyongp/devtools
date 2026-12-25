@@ -176,6 +176,7 @@ func New(version, commit string) *App {
 	a.registerTasks()
 	a.registerDashboard()
 	a.registerDocker(version, commit)
+	a.registerEntrance()
 	a.registerDoctor()
 	a.registerDiagnostics()
 	a.registerPorts()

@@ -128,3 +128,22 @@ docker compose down
 체크아웃마다 `.env`의 `COMPOSE_PROJECT_NAME`을 다르게 정한다. 컨테이너, 볼륨, 주소와 Devtools
 상태가 모두 나뉜다. `docker compose -p`는 그 명령에만 적용되어, 문서와 Devtools가 안내하는 명령이
 다른 프로젝트를 가리키게 되므로 쓰지 않는다.
+
+여러 프로젝트를 포트 번호 없는 주소로 열고 인증서를 한 번만 등록하려면 각 `devtools.toml`에 다음을 추가한다.
+Devtools 0.59.0 이상이 필요하고, 실행 중이면 몇 초 안에 적용된다.
+
+```toml
+[ingress]
+shared = true
+```
+
+이어서 `project status`에서 새 주소를 확인하고, 공유 인증서를 새 파일로 내보내 등록한다.
+
+```bash
+docker compose exec devtools dvt proxy ca export --output /tmp/shared-ca.pem
+docker compose cp devtools:/tmp/shared-ca.pem ./shared-ca.pem
+```
+
+Compose 파일에서 네트워크 정의를 바꿀 때는 먼저 `docker compose down`을 실행한다. 공유 입구가 연결된
+네트워크는 `docker compose up`만으로 다시 만들 수 없다. 443 포트를 쓸 수 없을 때의 동작과 도메인별 인증서는
+[설정 규칙](configuration.md#docker-모드-compose-대상)에 있다.

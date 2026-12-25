@@ -61,6 +61,13 @@ type Request struct {
 	// Service and Port name the gateway's Compose service and container port.
 	Service string `json:"service,omitempty"`
 	Port    int    `json:"port,omitempty"`
+	// Hosts and PublicKey register that gateway with the shared entrance;
+	// without hosts the project leaves it.
+	Hosts     []string `json:"hosts,omitempty"`
+	PublicKey []byte   `json:"public_key,omitempty"`
+	// Wait asks the gateway to answer once it knows about the shared
+	// entrance for the configuration as it is now.
+	Wait bool `json:"wait,omitempty"`
 	// Profile, ProfileID and StorageGeneration name the Devtools profile the
 	// request comes from; the control service keeps records per profile.
 	// Profile is the storage name and ProfileName the name the user sees;
@@ -105,8 +112,9 @@ type Handler func(ctx context.Context, request Request) (any, error)
 
 // Operations is what a Handler may be asked for besides status.
 // The devtools service answers "gateway" with the state of its HTTPS gateway;
-// the control service answers "published" with the gateway's host port.
-var Operations = []string{"up", "restart", "down", "run", "services", "logs", "password", "published", "gateway"}
+// the control service answers "published" with the gateway's host port and
+// "enter" with what the gateway needs to serve through the shared entrance.
+var Operations = []string{"up", "restart", "down", "run", "services", "logs", "password", "published", "enter", "gateway"}
 
 // Refusal is returned before any effect when a connection may not use the
 // channel.

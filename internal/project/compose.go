@@ -27,6 +27,9 @@ type Ingress struct {
 	DashboardHost string `toml:"dashboard_host,omitempty"`
 	Service       string `toml:"service,omitempty"`
 	Port          int    `toml:"port,omitempty"`
+	// Shared serves the project through the one HTTPS port that the
+	// projects of an engine share.
+	Shared bool `toml:"shared,omitempty"`
 }
 
 // ComposeService selects the Compose service that a command manages.

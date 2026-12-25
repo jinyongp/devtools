@@ -28,21 +28,11 @@ func (c *Controller) hostCheckout(ctx context.Context) (string, error) {
 	if c.Checkout != "" {
 		return c.Checkout, nil
 	}
-	list, err := c.Engine.ListContainers(ctx, map[string]string{dockerspec.LabelProject: c.Project, dockerspec.LabelService: ControlService})
+	control, err := c.running(ctx, ControlService)
 	if err != nil {
-		return "", c.engineFailure(err)
+		return "", err
 	}
-	for _, summary := range list {
-		if summary.State != "running" || summary.Labels[dockerspec.LabelOneoff] == "True" {
-			continue
-		}
-		ctr, err := c.Engine.InspectContainer(ctx, summary.ID)
-		if dockerengine.IsNotFound(err) {
-			continue
-		}
-		if err != nil {
-			return "", c.engineFailure(err)
-		}
+	for _, ctr := range control {
 		if source := ctr.BindSource(c.Workspace); source != "" {
 			return source, nil
 		}

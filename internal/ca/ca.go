@@ -17,6 +17,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"math/big"
+	"net"
 	"os"
 	"path/filepath"
 	"time"
@@ -30,6 +31,9 @@ import (
 type Store struct {
 	Data string
 	Now  func() time.Time
+	// Localhost makes Init create an authority that clients accept for
+	// localhost names only, whoever holds its key.
+	Localhost bool
 }
 type Authority struct {
 	Certificate *x509.Certificate
@@ -147,6 +151,16 @@ func (s Store) Init(ctx context.Context) (*Authority, bool, *protocol.Error) {
 	serial.Add(serial, big.NewInt(1))
 	now := s.now()
 	template := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "devtools local root " + serial.Text(16), Organization: []string{"devtools local development"}}, NotBefore: now.Add(-5 * time.Minute), NotAfter: now.AddDate(10, 0, 0), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign}
+	if s.Localhost {
+		template.Subject.CommonName = "devtools shared localhost root " + serial.Text(16)
+		template.PermittedDNSDomainsCritical = true
+		template.PermittedDNSDomains = []string{"localhost"}
+		// A constraint on names leaves IP addresses open, so none is allowed.
+		template.ExcludedIPRanges = []*net.IPNet{
+			{IP: net.IPv4zero.To4(), Mask: net.CIDRMask(0, 32)},
+			{IP: net.IPv6zero, Mask: net.CIDRMask(0, 128)},
+		}
+	}
 	der, e := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
 	if e != nil {
 		return nil, false, failure("io_error")
@@ -180,19 +194,28 @@ func (s Store) Status() (Status, *protocol.Error) {
 	return Status{Present: true, Fingerprint: a.Fingerprint(), NotAfter: &end}, nil
 }
 func (a *Authority) Leaf(host string, now time.Time) (tls.Certificate, *protocol.Error) {
-	if !network.ValidHost(host) {
-		return tls.Certificate{}, failure("invalid_host")
-	}
-	if now.Before(a.Certificate.NotBefore) || !now.Before(a.Certificate.NotAfter) {
-		return tls.Certificate{}, failure("ca_expired")
-	}
 	key, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if e != nil {
 		return tls.Certificate{}, failure("io_error")
 	}
+	leaf, err := a.Sign(host, &key.PublicKey, now)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	return tls.Certificate{Certificate: [][]byte{leaf.Raw, a.Certificate.Raw}, PrivateKey: key, Leaf: leaf}, nil
+}
+
+// Sign issues a server certificate for a key that its owner keeps.
+func (a *Authority) Sign(host string, public crypto.PublicKey, now time.Time) (*x509.Certificate, *protocol.Error) {
+	if !network.ValidHost(host) {
+		return nil, failure("invalid_host")
+	}
+	if now.Before(a.Certificate.NotBefore) || !now.Before(a.Certificate.NotAfter) {
+		return nil, failure("ca_expired")
+	}
 	serial, e := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if e != nil {
-		return tls.Certificate{}, failure("io_error")
+		return nil, failure("io_error")
 	}
 	serial.Add(serial, big.NewInt(1))
 	end := now.AddDate(0, 0, 30)
@@ -200,15 +223,15 @@ func (a *Authority) Leaf(host string, now time.Time) (tls.Certificate, *protocol
 		end = a.Certificate.NotAfter
 	}
 	template := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: host}, DNSNames: []string{host}, NotBefore: now.Add(-5 * time.Minute), NotAfter: end, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, BasicConstraintsValid: true}
-	der, e := x509.CreateCertificate(rand.Reader, template, a.Certificate, &key.PublicKey, a.key)
+	der, e := x509.CreateCertificate(rand.Reader, template, a.Certificate, public, a.key)
 	if e != nil {
-		return tls.Certificate{}, failure("io_error")
+		return nil, failure("io_error")
 	}
 	leaf, e := x509.ParseCertificate(der)
 	if e != nil {
-		return tls.Certificate{}, failure("io_error")
+		return nil, failure("io_error")
 	}
-	return tls.Certificate{Certificate: [][]byte{der, a.Certificate.Raw}, PrivateKey: key, Leaf: leaf}, nil
+	return leaf, nil
 }
 func Export(a *Authority, path string) *protocol.Error {
 	f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)

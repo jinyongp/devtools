@@ -580,6 +580,12 @@ var reviewedExamples = map[string][]helpExample{
 	"docker controller check": {
 		{Purpose: "Check the control service and engine conditions inside its container", Command: "devtools docker controller check"},
 	},
+	"docker entrance": {
+		{Purpose: "Run as the command of the shared entrance container", Command: "devtools docker entrance"},
+	},
+	"docker entrance register": {
+		{Purpose: "Register a gateway inside the entrance container", Command: "devtools docker entrance register --project shop --upstream 172.20.0.3:8443 --public-key BASE64 --host web.shop.app.localhost"},
+	},
 	"task sync": {
 		{Purpose: "Acknowledge current definition for this run", Command: "devtools task sync TASK_ID --if-revision PROFILE_REVISION --reason \"Reviewed definition changes\""},
 	},

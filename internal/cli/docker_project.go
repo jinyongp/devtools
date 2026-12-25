@@ -338,7 +338,11 @@ func (a *App) dockerStatus(ctx context.Context, request Request) (any, *protocol
 	}
 	next := []protocol.Remedy{}
 	if c := status.Ingress.Condition; c != nil && len(c.Next) > 0 {
-		next = append(next, protocol.Action{Argv: c.Next, Message: c.Message, Effect: "system_write", Relation: protocol.ManualAction}.Remedy(protocol.InvocationContext{}))
+		effect := "system_write"
+		if contains(c.Next, "ps") {
+			effect = "read"
+		}
+		next = append(next, protocol.Action{Argv: c.Next, Message: c.Message, Effect: effect, Relation: protocol.ManualAction}.Remedy(protocol.InvocationContext{}))
 	}
 	for _, s := range status.Services {
 		if len(s.Next) > 0 {
@@ -540,13 +544,14 @@ func dockerItemError(item dockerctl.Item) *protocol.Error {
 // controlHandler serves lifecycle operations on the control socket. The
 // engine is checked for every operation; the project is read only when a
 // request is new, and everything after works from the recorded specs.
-func (a *App) controlHandler(base dockermode.Status, client *dockermode.EngineClient, state string, recreate []string, log func(string)) (dockermode.Handler, func(context.Context), func(context.Context)) {
+func (a *App) controlHandler(base dockermode.Status, client *dockermode.EngineClient, state string, recreate []string, log func(string)) (_ dockermode.Handler, _, _, _ func(context.Context)) {
 	guide := dockerGuide(base.Project)
 	// One lock covers the records of every profile: a request reads the
 	// other profiles' records to tell their containers from unknown ones.
 	var store sync.Mutex
 	// The values this service delivered stay in its memory only.
 	inputs := &dockerctl.Inputs{}
+	entrances := &dockerctl.Entrances{}
 	// One client, so its idle connections are used again.
 	engineAPI := dockerengine.New(a.dockerEngineSocket())
 	// controller serves one request. A request without a profile, such as
@@ -615,6 +620,9 @@ func (a *App) controlHandler(base dockermode.Status, client *dockermode.EngineCl
 		case "published":
 			published, err := c.Published(ctx, r.Service, r.Port)
 			return published, failure(err)
+		case "enter":
+			entered, err := c.Enter(ctx, dockerctl.EntranceRequest{Service: r.Service, Port: r.Port, PublicKey: r.PublicKey, Hosts: r.Hosts}, entrances)
+			return entered, failure(err)
 		case "gateway":
 			return nil, &dockermode.Failure{Code: "invalid_request", Message: "the devtools service runs the gateway"}
 		case "logs":
@@ -672,7 +680,14 @@ func (a *App) controlHandler(base dockermode.Status, client *dockermode.EngineCl
 			}
 		}
 	}
-	return handle, report, watch
+	leave := func(ctx context.Context) {
+		if c, err := controller(ctx, nil); err == nil {
+			if err := c.Leave(ctx, entrances); err != nil {
+				log("cannot take the shared entrance off this project's network: " + err.Error())
+			}
+		}
+	}
+	return handle, report, watch, leave
 }
 
 // managedCommands maps the Compose targets of devtools.toml to their

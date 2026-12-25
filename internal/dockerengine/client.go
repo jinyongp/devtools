@@ -162,17 +162,19 @@ func (c *Client) InspectImage(ctx context.Context, ref string) (Image, error) {
 type ContainerConfig struct {
 	Image string `json:"Image"`
 	// Entrypoint is left out when nil; empty clears the image's own.
-	Entrypoint   []string          `json:"Entrypoint,omitzero"`
-	Cmd          []string          `json:"Cmd,omitempty"`
-	WorkingDir   string            `json:"WorkingDir,omitempty"`
-	User         string            `json:"User,omitempty"`
-	Env          []string          `json:"Env,omitempty"`
-	Labels       map[string]string `json:"Labels,omitempty"`
-	Healthcheck  *Healthcheck      `json:"Healthcheck,omitempty"`
-	HostConfig   HostConfig        `json:"HostConfig"`
-	Networking   *Networking       `json:"NetworkingConfig,omitempty"`
-	AttachStdout bool              `json:"AttachStdout"`
-	AttachStderr bool              `json:"AttachStderr"`
+	Entrypoint []string          `json:"Entrypoint,omitzero"`
+	Cmd        []string          `json:"Cmd,omitempty"`
+	WorkingDir string            `json:"WorkingDir,omitempty"`
+	User       string            `json:"User,omitempty"`
+	Env        []string          `json:"Env,omitempty"`
+	Labels     map[string]string `json:"Labels,omitempty"`
+	// ExposedPorts must name every port HostConfig publishes.
+	ExposedPorts map[string]struct{} `json:"ExposedPorts,omitempty"`
+	Healthcheck  *Healthcheck        `json:"Healthcheck,omitempty"`
+	HostConfig   HostConfig          `json:"HostConfig"`
+	Networking   *Networking         `json:"NetworkingConfig,omitempty"`
+	AttachStdout bool                `json:"AttachStdout"`
+	AttachStderr bool                `json:"AttachStderr"`
 	// OpenStdin with StdinOnce gives each start one stdin that ends when the
 	// attached client closes it; the launcher reads its input from there.
 	AttachStdin bool `json:"AttachStdin,omitempty"`
@@ -193,24 +195,33 @@ type Healthcheck struct {
 }
 
 type HostConfig struct {
-	Mounts            []Mount           `json:"Mounts,omitempty"`
-	NetworkMode       string            `json:"NetworkMode,omitempty"`
-	Init              *bool             `json:"Init,omitempty"`
-	RestartPolicy     *RestartPolicy    `json:"RestartPolicy,omitempty"`
-	Memory            int64             `json:"Memory,omitempty"`
-	MemorySwap        int64             `json:"MemorySwap,omitempty"`
-	MemoryReservation int64             `json:"MemoryReservation,omitempty"`
-	NanoCPUs          int64             `json:"NanoCpus,omitempty"`
-	PidsLimit         int64             `json:"PidsLimit,omitempty"`
-	ShmSize           int64             `json:"ShmSize,omitempty"`
-	Ulimits           []Ulimit          `json:"Ulimits,omitempty"`
-	ReadonlyRootfs    bool              `json:"ReadonlyRootfs,omitempty"`
-	Tmpfs             map[string]string `json:"Tmpfs,omitempty"`
-	CapAdd            []string          `json:"CapAdd,omitempty"`
-	CapDrop           []string          `json:"CapDrop,omitempty"`
-	SecurityOpt       []string          `json:"SecurityOpt,omitempty"`
-	ExtraHosts        []string          `json:"ExtraHosts,omitempty"`
-	LogConfig         *LogConfig        `json:"LogConfig,omitempty"`
+	// AutoRemove removes the container when it ends or cannot start.
+	AutoRemove bool `json:"AutoRemove,omitempty"`
+	// PortBindings publishes "8443/tcp" at host addresses.
+	PortBindings      map[string][]PortBinding `json:"PortBindings,omitempty"`
+	Mounts            []Mount                  `json:"Mounts,omitempty"`
+	NetworkMode       string                   `json:"NetworkMode,omitempty"`
+	Init              *bool                    `json:"Init,omitempty"`
+	RestartPolicy     *RestartPolicy           `json:"RestartPolicy,omitempty"`
+	Memory            int64                    `json:"Memory,omitempty"`
+	MemorySwap        int64                    `json:"MemorySwap,omitempty"`
+	MemoryReservation int64                    `json:"MemoryReservation,omitempty"`
+	NanoCPUs          int64                    `json:"NanoCpus,omitempty"`
+	PidsLimit         int64                    `json:"PidsLimit,omitempty"`
+	ShmSize           int64                    `json:"ShmSize,omitempty"`
+	Ulimits           []Ulimit                 `json:"Ulimits,omitempty"`
+	ReadonlyRootfs    bool                     `json:"ReadonlyRootfs,omitempty"`
+	Tmpfs             map[string]string        `json:"Tmpfs,omitempty"`
+	CapAdd            []string                 `json:"CapAdd,omitempty"`
+	CapDrop           []string                 `json:"CapDrop,omitempty"`
+	SecurityOpt       []string                 `json:"SecurityOpt,omitempty"`
+	ExtraHosts        []string                 `json:"ExtraHosts,omitempty"`
+	LogConfig         *LogConfig               `json:"LogConfig,omitempty"`
+}
+
+type PortBinding struct {
+	HostIP   string `json:"HostIp"`
+	HostPort string `json:"HostPort"`
 }
 
 type RestartPolicy struct {
@@ -257,6 +268,9 @@ type Networking struct {
 
 type Endpoint struct {
 	Aliases []string `json:"Aliases,omitempty"`
+	// GwPriority keeps the default route, and with it the published ports,
+	// on the network with the highest one.
+	GwPriority int `json:"GwPriority,omitempty"`
 }
 
 // CreateContainer creates a container with an exact name. A name already in
@@ -306,14 +320,12 @@ type Container struct {
 	NetworkSettings struct {
 		Networks map[string]struct {
 			NetworkID string   `json:"NetworkID"`
+			IPAddress string   `json:"IPAddress"`
 			Aliases   []string `json:"Aliases"`
 			DNSNames  []string `json:"DNSNames"`
 		} `json:"Networks"`
 		// Ports maps "8443/tcp" to the host addresses that reach it.
-		Ports map[string][]struct {
-			HostIP   string `json:"HostIp"`
-			HostPort string `json:"HostPort"`
-		} `json:"Ports"`
+		Ports map[string][]PortBinding `json:"Ports"`
 	} `json:"NetworkSettings"`
 }
 
@@ -546,4 +558,14 @@ func (c *Client) InspectNetwork(ctx context.Context, name string) (Network, erro
 	var network Network
 	err := c.call(ctx, http.MethodGet, "/networks/"+url.PathEscape(name), nil, nil, &network)
 	return network, err
+}
+
+// ConnectNetwork attaches a container to one more network.
+func (c *Client) ConnectNetwork(ctx context.Context, network, container string) error {
+	return c.call(ctx, http.MethodPost, "/networks/"+url.PathEscape(network)+"/connect", nil, map[string]any{"Container": container}, nil)
+}
+
+// DisconnectNetwork detaches a container from a network.
+func (c *Client) DisconnectNetwork(ctx context.Context, network, container string) error {
+	return c.call(ctx, http.MethodPost, "/networks/"+url.PathEscape(network)+"/disconnect", nil, map[string]any{"Container": container, "Force": true}, nil)
 }

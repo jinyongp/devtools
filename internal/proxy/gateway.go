@@ -43,6 +43,9 @@ type Gateway struct {
 	View      func(context.Context) (GatewayView, *protocol.Error)
 	Dashboard http.Handler
 	Authority *ca.Authority
+	// Shared returns the certificate another authority signed for a served
+	// host, or nil for one that Authority signs. It may be nil.
+	Shared func(ctx context.Context, host string) *tls.Certificate
 	// Guide is the host command prefix that runs dvt in this project.
 	Guide []string
 
@@ -84,6 +87,11 @@ func (g *Gateway) certificate(hello *tls.ClientHelloInfo) (*tls.Certificate, err
 	}
 	if host == "" || host != view.DashboardHost && view.route(host) == nil {
 		return nil, errors.New("inactive TLS route")
+	}
+	if g.Shared != nil {
+		if certificate := g.Shared(hello.Context(), host); certificate != nil {
+			return certificate, nil
+		}
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()

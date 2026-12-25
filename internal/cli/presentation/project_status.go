@@ -37,6 +37,12 @@ func composeBlocks(value any) []cliui.Block {
 	if len(fields) > 0 {
 		blocks = append(blocks, cliui.Section(cliui.Literal("Addresses"), cliui.Fields(fields...)))
 	}
+	// A condition with a command is shown with the next actions.
+	if condition, _ := ingress["condition"].(map[string]any); text(condition["message"]) != "" {
+		if next, _ := condition["next"].([]any); len(next) == 0 {
+			blocks = append(blocks, cliui.Paragraph(cliui.Literal(text(condition["message"]))))
+		}
+	}
 	return blocks
 }
 

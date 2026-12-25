@@ -1,0 +1,44 @@
+name: PowerShell startup probe
+
+# Temporary: finds what Windows PowerShell 5.1 waits for on the ARM64 runner.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Measure and try remedies
+        run: |
+          $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+          function Measure-Start([string]$Name) {
+            $times = foreach ($i in 1..2) {
+              $watch = [Diagnostics.Stopwatch]::StartNew()
+              $process = Start-Process $ps -ArgumentList '-NoProfile', '-NonInteractive', '-Command', 'exit 0' -PassThru -NoNewWindow
+              $null = $process.Handle
+              $process.WaitForExit()
+              '{0:n1}s (cpu {1:n1}s)' -f $watch.Elapsed.TotalSeconds, $process.TotalProcessorTime.TotalSeconds
+            }
+            Write-Output "${Name}: $($times -join ', ')"
+          }
+          Measure-Start 'as provided'
+          $process = Start-Process $ps -ArgumentList '-NoProfile', '-NonInteractive', '-Command', '[AppDomain]::CurrentDomain.GetAssemblies() | % Location; (Get-Process -Id $PID).Modules | % FileName' -PassThru -NoNewWindow -Wait
+          Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, AMServiceEnabled | Format-List
+          Get-ChildItem "$env:SystemRoot\Microsoft.NET" | Select-Object -ExpandProperty Name
+          Get-ChildItem "$env:SystemRoot\assembly" -Filter 'NativeImages*' | ForEach-Object { "$($_.Name): $(@(Get-ChildItem $_.FullName -Directory).Count)" }
+          foreach ($ngen in Get-ChildItem "$env:SystemRoot\Microsoft.NET\Framework*\v4*\ngen.exe") { "== $ngen"; (& $ngen queue status) | Select-Object -Last 3 }
+          $ngen = Get-ChildItem "$env:SystemRoot\Microsoft.NET\FrameworkArm64\v4*\ngen.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $ngen) { $ngen = Get-ChildItem "$env:SystemRoot\Microsoft.NET\Framework64\v4*\ngen.exe" | Select-Object -First 1 }
+          $assemblies = & $ps -NoProfile -NonInteractive -Command '[AppDomain]::CurrentDomain.GetAssemblies() | ? { $_.Location } | % Location'
+          $watch = [Diagnostics.Stopwatch]::StartNew()
+          foreach ($assembly in $assemblies) { & $ngen install $assembly /nologo | Select-Object -Last 1 }
+          "ngen took $($watch.Elapsed.TotalSeconds)s for $(@($assemblies).Count) assemblies"
+          Measure-Start 'after ngen'
+          exit 0

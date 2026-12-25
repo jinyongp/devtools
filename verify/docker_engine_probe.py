@@ -2,7 +2,9 @@
 
 Runs only owned, labeled containers and removes them afterwards. Checks the
 socket group handoff, read-only directory bind updates after an atomic host
-replace, and loopback port publishing. Writes a JSON evidence file.
+replace, loopback port publishing, and whether a container that holds the
+socket can bind parts of its own checkout into other containers. Observes
+whether port 443 can be published. Writes a JSON evidence file.
 """
 import argparse
 import json
@@ -150,6 +152,74 @@ def loopback_publish(probe):
     return {'status': 'fail', 'published': published, 'error': error}
 
 
+def host_path_discovery(probe, root, socket):
+    """Whether a container that holds the socket can bind parts of its own
+    checkout into others, knowing only what the engine says about itself."""
+    workspace = root / 'project'
+    (workspace / 'data').mkdir(parents=True)
+    write_exact(workspace / 'data' / 'seed.txt', 'seed\n')
+    # Compose creates the control service, so the source has the form Compose
+    # sends on this host.
+    key, _, value = probe.label.partition('=')
+    write_exact(workspace / 'compose.yaml', json.dumps({
+        'name': f'dvt-probe-{uuid.uuid4().hex[:12]}',
+        'services': {'control': {
+            'image': CLI_IMAGE, 'command': ['sleep', '600'], 'network_mode': 'none', 'labels': {key: value},
+            'environment': {'DOCKER_HOST': 'unix:///var/run/docker.sock'},
+            'volumes': [
+                {'type': 'bind', 'source': '.', 'target': '/workspace', 'read_only': True, 'bind': {'create_host_path': False}},
+                {'type': 'bind', 'source': socket, 'target': '/var/run/docker.sock'}]}}}))
+    compose = ['compose', '-f', str(workspace / 'compose.yaml')]
+    probe.run(*compose, 'up', '-d', check=True)
+    control = probe.run(*compose, 'ps', '-q', 'control', check=True).stdout.strip()
+
+    def inside(*args):
+        return probe.run('exec', control, 'docker', *args)
+
+    seen = json.loads(inside('inspect', control).stdout)[0]
+    candidates = {
+        'host_config': [m['Source'] for m in seen['HostConfig'].get('Mounts') or [] if m['Target'] == '/workspace']
+        + [b.rsplit(':/workspace', 1)[0] for b in seen['HostConfig'].get('Binds') or [] if ':/workspace' in b],
+        'mounts': [m['Source'] for m in seen['Mounts'] if m['Destination'] == '/workspace'],
+    }
+    observed = {}
+    for form, sources in candidates.items():
+        for source in sources[:1]:
+            separator = '\\' if '\\' in source else '/'
+            data = source.rstrip('/\\') + separator + 'data'
+            name = f'{form}.txt'
+            script = f'cat /data/seed.txt && echo {form} > /data/{name} && chown 70:70 /data/{name} && stat -c %u:%g /data/{name}'
+            ran = inside('run', '--rm', '--label', probe.label, '--mount', f'type=bind,source={data},target=/data',
+                         PYTHON_IMAGE, 'sh', '-c', script)
+            written = workspace / 'data' / name
+            observed[form] = {
+                'source': source, 'exit': ran.returncode, 'stdout': ran.stdout, 'stderr': ran.stderr.strip()[-400:],
+                'reached_the_host': written.exists() and written.read_text(encoding='utf-8').strip() == form}
+    worked = [form for form, item in observed.items() if item['exit'] == 0 and item['reached_the_host']]
+    return {'status': 'pass' if worked else 'fail', 'usable': worked, 'observed': observed}
+
+
+def https_port_observation(probe):
+    """Whether port 443 can be published. Observed only: it may be taken."""
+    observed = {}
+    for address in ('127.0.0.1', '0.0.0.0'):
+        name = f'dvt-probe-{uuid.uuid4().hex[:12]}'
+        ran = probe.run('run', '-d', '--name', name, '--label', probe.label, '-p', f'{address}:443:8000',
+                        PYTHON_IMAGE, 'python', '-m', 'http.server', '8000')
+        item = {'exit': ran.returncode, 'stderr': ran.stderr.strip()[-400:], 'http_status': None}
+        for _ in range(20 if ran.returncode == 0 else 0):
+            try:
+                with urllib.request.urlopen('http://127.0.0.1:443/', timeout=3) as response:
+                    item['http_status'] = response.status
+                    break
+            except OSError as caught:
+                item['error'] = str(caught)
+                time.sleep(0.5)
+        probe.run('rm', '-f', '-v', name)
+        observed[address] = item
+    return {'status': 'pass', 'observed': observed}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--docker', default='docker', help='Docker CLI executable')
@@ -167,7 +237,9 @@ def main():
         with tempfile.TemporaryDirectory(prefix='dvt-probe-', dir=os.environ.get('RUNNER_TEMP')) as directory:
             checks = {'socket_group': lambda: socket_group(probe, args.socket),
                       'bind_updates': lambda: bind_updates(probe, Path(directory).resolve()),
-                      'loopback_publish': lambda: loopback_publish(probe)}
+                      'loopback_publish': lambda: loopback_publish(probe),
+                      'host_path_discovery': lambda: host_path_discovery(probe, Path(directory).resolve(), args.socket),
+                      'https_port': lambda: https_port_observation(probe)}
             for name, check in checks.items():
                 try:
                     report['checks'][name] = check()

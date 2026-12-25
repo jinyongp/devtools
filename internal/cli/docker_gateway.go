@@ -569,6 +569,11 @@ func (g *dockerGateway) join(ctx context.Context, port int, key *ecdsa.PrivateKe
 		request := dockermode.Request{Op: "enter", Service: settings.Service, Port: port}
 		if !settings.Shared {
 			if !left {
+				// The last answer no longer holds, also when the project
+				// shares again with the same hosts.
+				g.mu.Lock()
+				g.entered, g.current = nil, nil
+				g.mu.Unlock()
 				left = g.app.callControl(ctx, r.project.Profile, request, &dockerctl.Entrance{}) == nil
 				last = ""
 			}
@@ -628,8 +633,10 @@ func (g *dockerGateway) sharedCertificate(ctx context.Context, host string) *tls
 	r := g.read(ctx)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if entered := g.entrance(r); entered != nil {
-		if certificate, ok := entered.certificates[host]; ok && time.Now().Before(certificate.Leaf.NotAfter) {
+	// Hosts that stay keep their certificates while a changed list of hosts
+	// is registered.
+	if r.failure == nil && ingressSettings(r.project).Shared && g.entered != nil {
+		if certificate, ok := g.entered.certificates[host]; ok && time.Now().Before(certificate.Leaf.NotAfter) {
 			return &certificate
 		}
 	}

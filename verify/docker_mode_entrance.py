@@ -145,11 +145,17 @@ def main():
     def settings_apply_while_running():
         # Another domain shares the port and keeps the project's own CA.
         original, other = (a.root / "devtools.toml").read_text(), "other.example.test"
+        web, _ = a.addresses()
         a.write("devtools.toml", original + f'\n[proxies.other]\nhost = "{other}"\ncompose = {{ service = "web", port = 5173 }}\n')
         resolve = gateway.socket.getaddrinfo
         gateway.socket.getaddrinfo = lambda host, *rest, **options: resolve("127.0.0.1" if host == other else host, *rest, **options)
         try:
-            urls = {proxy["name"]: proxy["url"] for proxy in a.ingress()["proxies"]}
+            # The hosts that stay answer while the new one is registered.
+            with ThreadPoolExecutor() as pool:
+                asked = pool.submit(a.ingress)
+                while not asked.done():
+                    get(web + "/", ca)
+            urls = {proxy["name"]: proxy["url"] for proxy in asked.result()["proxies"]}
             expect(urls["other"] == f"https://{other}", f"addresses {urls}")
             a.dvt("proxy", "ca", "export", "--host", other, "--output", "/tmp/other.pem")
             a.compose("cp", "devtools:/tmp/other.pem", str(a.root / "other.pem"))
@@ -178,7 +184,9 @@ def main():
         until("the entrance leaving the network", 15, lambda: ENTRANCE not in sh("docker", "network", "inspect", b.name + "_project").stdout)
         expect(b.answers(b.root / "own.pem") and a.answers(ca), "a project stopped answering")
         b.write("devtools.toml", shared)
-        expect(b.ingress().get("shared") and b.answers(ca), "the project did not share again")
+        # The first answer about the entrance already holds.
+        ingress = b.ingress()
+        expect(ingress.get("shared") and get(ingress["dashboard"] + "/", ca)[0] == 200, f"the project did not share again: {ingress}")
 
     def entrance_comes_back():
         before = entrance()
@@ -236,8 +244,8 @@ def main():
             step()
             done[step.__name__] = round(time.monotonic() - started, 1)
     except (AssertionError, KeyError, ValueError, OSError, subprocess.TimeoutExpired) as problem:
-        line = [frame.lineno for frame in traceback.extract_tb(problem.__traceback__) if frame.filename == __file__][-1]
-        failure = f"{step.__name__}, line {line}: {type(problem).__name__}: {problem}"
+        lines = [frame.lineno for frame in traceback.extract_tb(problem.__traceback__) if frame.filename == __file__][1:]
+        failure = f"{step.__name__}, lines {lines}: {type(problem).__name__}: {problem}"
         for canary in a.canaries + b.canaries:
             failure = failure.replace(canary, "[secret]")
     finally:

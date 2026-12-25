@@ -51,7 +51,7 @@ func TestResolveFollowsTheEngine(t *testing.T) {
 }
 
 func TestArgsRoundTrip(t *testing.T) {
-	o := Options{User: "node:node", KeepHome: true, Argv: []string{"npm", "run", "--", "dev"}}
+	o := Options{User: "node:node", KeepHome: true, DropCaps: []string{"CHOWN", "SETPCAP"}, Argv: []string{"npm", "run", "--", "dev"}}
 	got, err := ParseArgs(Args(o))
 	if err != nil || !reflect.DeepEqual(got, o) {
 		t.Fatalf("%+v %v", got, err)

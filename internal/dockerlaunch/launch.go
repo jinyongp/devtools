@@ -124,14 +124,23 @@ type Options struct {
 	// KeepHome keeps HOME from the container environment instead of the
 	// user's home directory.
 	KeepHome bool
+	// DropCaps are capabilities the container has only for the launcher; the
+	// command starts without them.
+	DropCaps []string
 	Argv     []string
 }
+
+// capabilities are the Linux numbers of those DropCaps may name.
+var capabilities = map[string]uintptr{"CHOWN": 0, "DAC_OVERRIDE": 1, "KILL": 5, "SETGID": 6, "SETUID": 7, "SETPCAP": 8}
 
 // Args renders options as the arguments after Command.
 func Args(o Options) []string {
 	args := []string{"--user=" + o.User}
 	if o.KeepHome {
 		args = append(args, "--keep-home")
+	}
+	if len(o.DropCaps) > 0 {
+		args = append(args, "--drop-caps="+strings.Join(o.DropCaps, ","))
 	}
 	return append(append(args, "--"), o.Argv...)
 }
@@ -151,6 +160,13 @@ func ParseArgs(args []string) (Options, error) {
 			o.User = strings.TrimPrefix(arg, "--user=")
 		case arg == "--keep-home":
 			o.KeepHome = true
+		case strings.HasPrefix(arg, "--drop-caps="):
+			o.DropCaps = strings.Split(strings.TrimPrefix(arg, "--drop-caps="), ",")
+			for _, name := range o.DropCaps {
+				if _, ok := capabilities[name]; !ok {
+					return o, fmt.Errorf("unknown capability %q", name)
+				}
+			}
 		default:
 			return o, fmt.Errorf("unknown argument %q", arg)
 		}

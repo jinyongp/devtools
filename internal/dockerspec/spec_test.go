@@ -57,6 +57,23 @@ func TestValidateRejectsUnsafeSpecs(t *testing.T) {
 	}
 }
 
+func TestLauncherBorrowsOnlyWhatTheServiceGaveUp(t *testing.T) {
+	for _, tc := range []struct {
+		drop, add []string
+		want      string
+	}{
+		{nil, nil, ""},
+		{[]string{"NET_RAW"}, nil, ""},
+		{[]string{"cap_chown"}, nil, "CHOWN"},
+		{[]string{"ALL"}, nil, "CHOWN DAC_OVERRIDE KILL SETGID SETUID SETPCAP"},
+		{[]string{"all"}, []string{"CAP_SETUID", "setgid"}, "CHOWN DAC_OVERRIDE KILL SETPCAP"},
+	} {
+		if got := strings.Join((Runtime{CapDrop: tc.drop, CapAdd: tc.add}).Borrowed(), " "); got != tc.want {
+			t.Errorf("drop %v add %v: borrowed %q, want %q", tc.drop, tc.add, got, tc.want)
+		}
+	}
+}
+
 func TestVolumeNameIsOutsideComposeNamespace(t *testing.T) {
 	request := "0b6d6f0e-5d0a-4b1f-9c43-2d1f8f8a9e10"
 	name, err := VolumeName("shop", "data", request)

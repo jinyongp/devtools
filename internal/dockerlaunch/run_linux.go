@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 )
@@ -54,6 +55,17 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if _, err := fmt.Fprintln(stdout, Ready); err != nil {
 		return fail(err)
 	}
+	if len(options.DropCaps) > 0 {
+		// The bounding set belongs to a thread, and the command takes the
+		// one of the thread that starts it. Without them there, not even a
+		// command that runs as root gets the capabilities.
+		runtime.LockOSThread()
+		for _, name := range options.DropCaps {
+			if _, _, errno := syscall.RawSyscall(syscall.SYS_PRCTL, syscall.PR_CAPBSET_DROP, capabilities[name], 0); errno != 0 {
+				return fail(fmt.Errorf("cannot give up capability %s: %w", name, errno))
+			}
+		}
+	}
 	if os.Getuid() == 0 && (account.UID != 0 || account.GID != 0) {
 		own(account.UID)
 		if err := syscall.Setgroups(account.Groups); err != nil {
@@ -95,11 +107,13 @@ func write(f File) error {
 		return fmt.Errorf("cannot create secret file %s: %w", f.Target, err)
 	}
 	_, err = file.Write(f.Content)
-	if err == nil {
-		err = file.Chown(f.UID, f.GID)
-	}
+	// The mode comes first: changing a file someone else owns takes a
+	// capability the service may have given up.
 	if err == nil {
 		err = file.Chmod(os.FileMode(f.Mode))
+	}
+	if err == nil {
+		err = file.Chown(f.UID, f.GID)
 	}
 	if closeErr := file.Close(); err == nil {
 		err = closeErr

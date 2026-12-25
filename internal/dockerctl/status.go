@@ -193,7 +193,13 @@ func (c *Controller) observe(ctx context.Context, e *Execution) (ServiceStatus, 
 		changed = true
 		s.Restarts, s.StartedAt = e.Restarts, e.StartedAt
 	}
-	if e.Input != nil && ctr.State.Running {
+	// One observation may cover several restarts by the restart policy.
+	s.Restarts = max(s.Restarts, ctr.RestartCount)
+	if ctr.Up() {
+		// Recorded when it was stopped, before something started it again.
+		s.ExitCode = nil
+	}
+	if e.Input != nil && ctr.Up() {
 		// A restart the control service could not deliver to, such as one
 		// after the control service itself restarted, leaves the launcher
 		// waiting and the service's command not started.
@@ -206,9 +212,12 @@ func (c *Controller) observe(ctx context.Context, e *Execution) (ServiceStatus, 
 			s.Next = c.again(e, e.Input.Select.Args...)
 		}
 	}
-	if !ctr.State.Running && ctr.State.Status == "exited" {
+	if ctr.State.Restarting || !ctr.State.Running && ctr.State.Status == "exited" {
 		code := ctr.State.ExitCode
 		s.ExitCode = &code
+		if s.Reason == "" && ctr.State.OOMKilled {
+			s.Reason = "last " + ctr.Exit()
+		}
 		s.Next = c.guide("project", "logs", e.Command)
 	}
 	if ctr.State.Health != nil && ctr.Health() == "unhealthy" {

@@ -167,7 +167,7 @@ func (c *Controller) Password(ctx context.Context, command string, inputs map[st
 	}
 	e := *target
 	ctr, err := c.Engine.InspectContainer(ctx, e.ContainerID)
-	if dockerengine.IsNotFound(err) || err == nil && !ctr.State.Running {
+	if dockerengine.IsNotFound(err) || err == nil && !ctr.Up() {
 		return Item{}, notRunning
 	}
 	if err != nil {

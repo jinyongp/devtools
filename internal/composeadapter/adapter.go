@@ -156,6 +156,12 @@ var supportedFields = map[string]bool{
 	"command": true, "entrypoint": true, "working_dir": true, "user": true,
 	"environment": true, "healthcheck": true, "depends_on": true,
 	"networks": true, "volumes": true, "secrets": true, "develop": true,
+	// Applied by the engine; see runtimeFields.
+	"restart": true, "mem_limit": true, "memswap_limit": true, "mem_reservation": true,
+	"cpus": true, "pids_limit": true, "shm_size": true, "ulimits": true, "deploy": true,
+	"read_only": true, "tmpfs": true, "cap_add": true, "cap_drop": true, "security_opt": true,
+	"extra_hosts": true, "init": true, "stop_signal": true, "stop_grace_period": true,
+	"logging": true, "expose": true,
 }
 
 var hints = map[string]string{
@@ -181,6 +187,7 @@ type service struct {
 	Volumes    []serviceVolume              `json:"volumes"`
 	Secrets    []serviceSecret              `json:"secrets"`
 	Develop    *struct{ Watch []watchRule } `json:"develop"`
+	runtimeFields
 }
 
 type healthcheck struct {
@@ -425,6 +432,7 @@ func (m *Model) decode(name string, targets map[string]string, p project.Context
 		// Compose names a built image <project>-<service> unless image is set.
 		spec.Image.Ref = m.Name + "-" + name
 	}
+	spec.Runtime = svc.runtime(reject)
 	for _, key := range sortedKeys(svc.Env) {
 		value := svc.Env[key]
 		if value == nil {
@@ -550,6 +558,12 @@ func (m *Model) decode(name string, targets map[string]string, p project.Context
 			relative, inside := m.inside(unescape(rule.Path))
 			if !inside {
 				reject(field, "path %s is outside the project directory", rule.Path)
+				continue
+			}
+			if svc.ReadOnly && isFile(unescape(rule.Path)) {
+				// A directory gets a volume of its own; a file would be
+				// written into the root filesystem.
+				reject(field, "watches a single file, which cannot be written into a read_only container; watch its directory")
 				continue
 			}
 			sync := dockerspec.Sync{Path: filepath.ToSlash(relative), Target: unescape(rule.Target), Action: rule.Action, Ignore: unescapeAll(rule.Ignore), Build: ignored}

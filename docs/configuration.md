@@ -298,6 +298,30 @@ docker compose exec devtools dvt project up api
   서비스의 네트워크만 만든다.
 - `depends_on`의 `restart: true`와 `required: false`는 지원하지 않는다.
 - `healthcheck`를 적으면 `test`도 적는다. `disable: true`인 서비스는 시작하면 준비된 것으로 본다.
+- 볼륨은 이름 있는 볼륨과 tmpfs만 쓴다. 호스트 폴더, 외부 볼륨과 외부 네트워크는 쓰지 못한다. 호스트
+  소스는 `develop.watch`로 보낸다.
+- `ports`, `privileged`, `devices`, `network_mode`처럼 컨테이너 밖에 닿는 설정과, 이 문서에 없는 설정은
+  거절한다.
+
+다음 설정은 Compose와 같은 뜻으로 Docker에 전달한다.
+
+| 설정 | 조건 |
+| --- | --- |
+| `restart` | `run`으로 실행한 작업에는 적용하지 않는다 |
+| `mem_limit`, `memswap_limit`, `mem_reservation`, `cpus`, `pids_limit`, `shm_size`, `ulimits` | |
+| `deploy.resources` | `limits`와 `reservations`의 `memory`, `cpus`, `pids`. `replicas` 같은 다른 `deploy` 설정은 거절한다 |
+| `read_only`, `tmpfs` | Docker가 막으므로 Compose Watch는 `read_only` 컨테이너에 변경을 보내지 못한다. `develop.watch`에 적은 디렉터리는 `project up NAME`으로 교체할 때 반영되고, 파일 하나를 가리키면 거절한다 |
+| `cap_drop`, `cap_add` | `cap_add`에는 Docker가 기본으로 주는 권한만 적는다. 그보다 넓은 권한은 거절한다 |
+| `security_opt` | `no-new-privileges`만 쓴다 |
+| `extra_hosts` | `host-gateway`도 쓸 수 있다 |
+| `init`, `stop_signal`, `stop_grace_period` | |
+| `logging` | 드라이버는 `json-file`과 `local`만 쓴다. Devtools가 로그를 다시 읽는다 |
+| `expose` | 같은 네트워크에서는 적지 않아도 모든 포트에 접속할 수 있다 |
+
+`restart`로 다시 시작한 컨테이너에도 값을 다시 전달한다. `project up`은 다시 시작하는 중인 서비스를
+실패로 보지 않고 준비될 때까지 기다린다. 끝내 준비되지 않으면 마지막 종료 코드를, 메모리 제한을
+넘겨 종료됐으면 그 이유를 보여 준다. Docker나 PC를 다시 시작하면 값을 받는 서비스는 값을 기다리며,
+`project status`가 다시 시작할 명령을 안내한다.
 
 결과의 `docker` 필드가 실행 ID, 컨테이너 ID와 다음 명령을 담는다. 대시보드의 프로세스 화면도
 같은 기록을 보여 준다. Devtools 밖에서 지운 컨테이너는 `removed_outside`, Compose가 대신 만든
@@ -334,6 +358,10 @@ Compose 시크릿의 `target`은 `/run/secrets` 바로 아래 파일이어야 �
 
 값을 받는 컨테이너는 런처 때문에 root로 만든다. 서비스의 명령은 선언한 사용자로 실행되고 시작할 때
 복사한 소스도 그 사용자가 소유하지만, healthcheck는 root로 실행되며 주입한 환경변수를 보지 못한다.
+`cap_drop`으로 버린 권한 중 런처와 root 프로세스가 쓰는 `CHOWN`, `DAC_OVERRIDE`, `KILL`, `SETGID`,
+`SETUID`, `SETPCAP`은 컨테이너에 남는다. 런처가 서비스의 명령을 시작하기 전에 버리므로 명령은 선언한
+권한만 갖지만, `init`, healthcheck와 `docker exec`는 이 권한을 갖는다. 런처가 스레드를 쓰므로 값을
+받는 서비스의 `pids_limit`은 16 이상이어야 한다.
 healthcheck에 시크릿이 필요하면 `/run/secrets` 파일을 읽는다. Compose Watch가 나중에 동기화한 파일은
 root가 소유한다.
 

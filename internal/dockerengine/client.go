@@ -178,6 +178,9 @@ type ContainerConfig struct {
 	AttachStdin bool `json:"AttachStdin,omitempty"`
 	OpenStdin   bool `json:"OpenStdin,omitempty"`
 	StdinOnce   bool `json:"StdinOnce,omitempty"`
+	// StopSignal and StopTimeout, in seconds, also apply to `docker stop`.
+	StopSignal  string `json:"StopSignal,omitempty"`
+	StopTimeout *int   `json:"StopTimeout,omitempty"`
 }
 
 type Healthcheck struct {
@@ -190,9 +193,40 @@ type Healthcheck struct {
 }
 
 type HostConfig struct {
-	Mounts      []Mount `json:"Mounts,omitempty"`
-	NetworkMode string  `json:"NetworkMode,omitempty"`
-	Init        *bool   `json:"Init,omitempty"`
+	Mounts            []Mount           `json:"Mounts,omitempty"`
+	NetworkMode       string            `json:"NetworkMode,omitempty"`
+	Init              *bool             `json:"Init,omitempty"`
+	RestartPolicy     *RestartPolicy    `json:"RestartPolicy,omitempty"`
+	Memory            int64             `json:"Memory,omitempty"`
+	MemorySwap        int64             `json:"MemorySwap,omitempty"`
+	MemoryReservation int64             `json:"MemoryReservation,omitempty"`
+	NanoCPUs          int64             `json:"NanoCpus,omitempty"`
+	PidsLimit         int64             `json:"PidsLimit,omitempty"`
+	ShmSize           int64             `json:"ShmSize,omitempty"`
+	Ulimits           []Ulimit          `json:"Ulimits,omitempty"`
+	ReadonlyRootfs    bool              `json:"ReadonlyRootfs,omitempty"`
+	Tmpfs             map[string]string `json:"Tmpfs,omitempty"`
+	CapAdd            []string          `json:"CapAdd,omitempty"`
+	CapDrop           []string          `json:"CapDrop,omitempty"`
+	SecurityOpt       []string          `json:"SecurityOpt,omitempty"`
+	ExtraHosts        []string          `json:"ExtraHosts,omitempty"`
+	LogConfig         *LogConfig        `json:"LogConfig,omitempty"`
+}
+
+type RestartPolicy struct {
+	Name              string `json:"Name"`
+	MaximumRetryCount int    `json:"MaximumRetryCount,omitempty"`
+}
+
+type Ulimit struct {
+	Name string `json:"Name"`
+	Soft int64  `json:"Soft"`
+	Hard int64  `json:"Hard"`
+}
+
+type LogConfig struct {
+	Type   string            `json:"Type"`
+	Config map[string]string `json:"Config,omitempty"`
 }
 
 type Mount struct {
@@ -235,10 +269,14 @@ type Container struct {
 	ID    string `json:"Id"`
 	Name  string `json:"Name"`
 	Image string `json:"Image"`
-	State struct {
-		Status     string `json:"Status"`
+	// RestartCount is how often its restart policy started it again.
+	RestartCount int `json:"RestartCount"`
+	State        struct {
+		Status string `json:"Status"`
+		// Running stays set while Restarting waits to start it again.
 		Running    bool   `json:"Running"`
 		Restarting bool   `json:"Restarting"`
+		OOMKilled  bool   `json:"OOMKilled"`
 		ExitCode   int    `json:"ExitCode"`
 		Error      string `json:"Error"`
 		StartedAt  string `json:"StartedAt"`
@@ -276,6 +314,18 @@ func (c Container) Started() time.Time {
 		return time.Time{}
 	}
 	return t
+}
+
+// Up reports a container whose process runs now, not one its restart policy
+// is about to start again.
+func (c Container) Up() bool { return c.State.Running && !c.State.Restarting }
+
+// Exit says how the container's process last ended.
+func (c Container) Exit() string {
+	if c.State.OOMKilled {
+		return fmt.Sprintf("ran out of its memory limit and exited with code %d", c.State.ExitCode)
+	}
+	return fmt.Sprintf("exited with code %d", c.State.ExitCode)
 }
 
 // Health is the healthcheck status, or "" without a healthcheck.

@@ -62,7 +62,9 @@ type Inputs struct {
 	mu        sync.Mutex
 	delivered map[string]delivery
 	// busy marks a container whose launcher a delivery is talking to.
-	busy     map[string]bool
+	busy map[string]bool
+	// missed marks a busy container that another delivery was asked for.
+	missed   map[string]bool
 	verified map[string]bool
 }
 
@@ -103,7 +105,8 @@ func (i *Inputs) forget(container string) {
 	delete(i.delivered, container)
 }
 
-// claim marks a container as being delivered to, unless it already is.
+// claim marks a container as being delivered to. While it already is, the
+// one delivering learns from release to look at the container again.
 func (i *Inputs) claim(container string) bool {
 	if i == nil {
 		return true
@@ -111,6 +114,10 @@ func (i *Inputs) claim(container string) bool {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if i.busy[container] {
+		if i.missed == nil {
+			i.missed = map[string]bool{}
+		}
+		i.missed[container] = true
 		return false
 	}
 	if i.busy == nil {
@@ -120,19 +127,28 @@ func (i *Inputs) claim(container string) bool {
 	return true
 }
 
-func (i *Inputs) release(container string) {
+// release ends a delivery and reports whether the container started again
+// meanwhile.
+func (i *Inputs) release(container string) bool {
 	if i == nil {
-		return
+		return false
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	missed := i.missed[container]
 	delete(i.busy, container)
+	delete(i.missed, container)
+	return missed
 }
 
 // waiting reports whether a running container's launcher still waits for
 // its input: it runs until it starts the service's command in its place.
 func (c *Controller) waiting(ctx context.Context, container string) (bool, error) {
 	processes, err := c.Engine.Processes(ctx, container)
+	if dockerengine.IsConflict(err) {
+		// It stopped, or its restart policy is about to start it again.
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
@@ -187,19 +203,44 @@ func (c *Controller) Redeliver(ctx context.Context, log func(string)) error {
 }
 
 func (c *Controller) redeliver(ctx context.Context, container string, log func(string)) {
+	for c.Inputs.claim(container) {
+		c.redeliverOnce(ctx, container, log)
+		if !c.Inputs.release(container) {
+			return
+		}
+	}
+}
+
+// launcherAppears bounds how long a started container may take to show its
+// launcher: the engine reports the start before the process, or the init
+// process ahead of it, has run it.
+const launcherAppears = 2 * time.Second
+
+func (c *Controller) redeliverOnce(ctx context.Context, container string, log func(string)) {
 	c.Inputs.mu.Lock()
 	d, ok := c.Inputs.delivered[container]
 	c.Inputs.mu.Unlock()
-	if !ok || !c.Inputs.claim(container) {
+	if !ok {
 		return
 	}
-	defer c.Inputs.release(container)
-	ctr, err := c.Engine.InspectContainer(ctx, container)
-	if err != nil || !ctr.State.Running || ctr.Started().Equal(d.started) {
-		return
-	}
-	if waiting, err := c.waiting(ctx, container); err != nil || !waiting {
-		return
+	var ctr dockerengine.Container
+	for deadline := time.Now().Add(launcherAppears); ; {
+		var err error
+		ctr, err = c.Engine.InspectContainer(ctx, container)
+		if err != nil || !ctr.Up() || ctr.Started().Equal(d.started) {
+			return
+		}
+		if waiting, err := c.waiting(ctx, container); err == nil && waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 	att, err := c.Engine.Attach(ctx, container)
 	if err != nil {
@@ -299,7 +340,9 @@ func (c *Controller) launch(ctx context.Context, e *Execution, config *dockereng
 	if err != nil || held != nil {
 		return held, err
 	}
-	options := dockerlaunch.Options{User: user, KeepHome: keepHome, Argv: argv}
+	borrowed := e.Spec.Runtime.Borrowed()
+	config.HostConfig.CapAdd = append(slices.Clone(config.HostConfig.CapAdd), borrowed...)
+	options := dockerlaunch.Options{User: user, KeepHome: keepHome, DropCaps: borrowed, Argv: argv}
 	config.Entrypoint = append([]string{path.Join(LauncherMount, launcherFile), dockerlaunch.Command}, dockerlaunch.Args(options)...)
 	config.Cmd = nil
 	config.User = "0:0"

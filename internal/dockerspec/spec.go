@@ -7,8 +7,10 @@ package dockerspec
 
 import (
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,6 +50,7 @@ type Spec struct {
 	Ready     *Healthcheck `json:"ready,omitempty"`
 	Sync      []Sync       `json:"sync,omitempty"`
 	DependsOn []Dependency `json:"depends_on,omitempty"`
+	Runtime   Runtime      `json:"runtime,omitzero"`
 	// Labels are the Compose labels that let Compose Watch find the container.
 	Labels     map[string]string `json:"labels"`
 	Provenance Provenance        `json:"provenance"`
@@ -245,6 +248,16 @@ func (s Spec) NeedsInput() bool {
 	return s.Values.Inject || len(s.Values.Bind) > 0 || len(s.Secrets) > 0
 }
 
+// LauncherRejection explains why a service that receives values cannot
+// start through the launcher. A request may ask for values the service does
+// not declare, so it is checked again then.
+func (s Spec) LauncherRejection() *Rejection {
+	if limit := s.Runtime.PidsLimit; s.NeedsInput() && limit > 0 && limit < launcherPids {
+		return &Rejection{Service: s.Service, Field: "pids_limit", Reason: fmt.Sprintf("%d is too low to receive profile values; allow at least %d", limit, launcherPids)}
+	}
+	return nil
+}
+
 // Validate checks the spec before any engine effect. Reserved names the
 // volumes of the Devtools and control services, which a managed container
 // must never mount.
@@ -326,10 +339,15 @@ func (s Spec) Validate(reserved map[string]bool) []Rejection {
 	if len(s.Secrets) > 0 {
 		taken = append(taken, SecretDir)
 	}
-	for i, v := range s.Volumes {
+	s.Runtime.validate(reject, claim)
+	if r := s.LauncherRejection(); r != nil {
+		out = append(out, *r)
+	}
+	mounts := s.mounts()
+	for _, target := range sortedKeys(mounts) {
 		for _, dir := range taken {
-			if target := path.Clean(v.Target); target == dir || strings.HasPrefix(target, dir+"/") {
-				reject(fmt.Sprintf("volumes[%d]", i), "target %s is where Docker mode mounts %s", v.Target, dir)
+			if target == dir || strings.HasPrefix(target, dir+"/") {
+				reject(mounts[target], "target %s is where Docker mode mounts %s", target, dir)
 			}
 		}
 	}
@@ -374,6 +392,10 @@ func (s Spec) Validate(reserved map[string]bool) []Rejection {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Field < out[j].Field })
 	return out
+}
+
+func sortedKeys(m map[string]string) []string {
+	return slices.Sorted(maps.Keys(m))
 }
 
 func contains(list []string, value string) bool {

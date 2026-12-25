@@ -263,6 +263,30 @@ func TestCheckRejectsBeforeEffects(t *testing.T) {
 		{"privileged", `"api": privileged is not supported for managed services`, nil, func(s map[string]map[string]any, _ map[string]any) {
 			s["api"]["privileged"] = true
 		}},
+		{"added privilege", `"api": cap_add SYS_ADMIN goes beyond what the engine gives a container by default`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["cap_add"] = []any{"CAP_CHOWN", "SYS_ADMIN"}
+		}},
+		{"every privilege", `"api": cap_add ALL goes beyond`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["cap_add"] = []any{"ALL"}
+		}},
+		{"security profile", `"api": security_opt "seccomp=unconfined" is not supported; managed services take only no-new-privileges`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["security_opt"] = []any{"no-new-privileges:true", "seccomp=unconfined"}
+		}},
+		{"unreadable logs", `"api": logging driver "syslog" is not supported; Devtools reads the logs back`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["logging"] = map[string]any{"driver": "syslog"}
+		}},
+		{"swarm settings", `"api": uses an option Devtools cannot map: unknown field "replicas"`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["deploy"] = map[string]any{"replicas": 2, "placement": map[string]any{}}
+		}},
+		{"too few processes", `"api": pids_limit 8 is too low to receive profile values; allow at least 16`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["pids_limit"] = 8
+		}},
+		{"tmpfs over secrets", `"api": tmpfs target /run/secrets is where Docker mode mounts /run/secrets`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["tmpfs"] = []any{"/run/secrets"}
+		}},
+		{"tmpfs over a volume", `mounts /data twice`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["tmpfs"] = []any{"/data"}
+		}},
 		{"rebuild", `"api": develop.watch[0] action rebuild recreates the container outside Devtools`, nil, func(s map[string]map[string]any, _ map[string]any) {
 			s["api"]["develop"] = map[string]any{"watch": []any{map[string]any{"path": "/workspace/app", "action": "rebuild"}}}
 		}},
@@ -401,6 +425,35 @@ services:
     build: ./worker
     pull_policy: build
     volumes: [data:/data]
+    restart: on-failure:3
+    mem_limit: 512m
+    memswap_limit: -1
+    mem_reservation: 64m
+    cpus: 0.5
+    pids_limit: 100
+    shm_size: 256m
+    ulimits: {nproc: 65535, nofile: {soft: 1024, hard: 2048}}
+    read_only: true
+    tmpfs: ["/tmp:size=64m,mode=1777", /run]
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    extra_hosts: ["host.docker.internal:host-gateway", "v6.test:[::1]", "a.test=1.2.3.4"]
+    init: true
+    stop_signal: SIGINT
+    stop_grace_period: 1m30s
+    logging: {driver: json-file, options: {max-size: 10m}}
+    expose: ["3000"]
+    develop:
+      watch: [{action: sync, path: ./app.env, target: /srv/app.env}]
+  limited:
+    profiles: [managed]
+    image: busybox:1.37
+    restart: "no"
+    deploy:
+      resources:
+        limits: {memory: 512M, cpus: "0.25", pids: 50}
+        reservations: {memory: 64M, cpus: "0.1"}
 volumes:
   data: {}
 secrets:
@@ -424,7 +477,12 @@ secrets:
 		t.Fatal(err)
 	}
 	// worker shares data with api; managed services may share volumes.
-	p := shopContext(map[string]string{"api": "api", "worker": "worker"})
+	p := shopContext(map[string]string{"api": "api", "worker": "worker", "limited": "limited"})
+	rejected := m.Check(p)
+	if len(rejected) != 1 || rejected[0].Error() != `Compose service "worker": develop.watch[0] watches a single file, which cannot be written into a read_only container; watch its directory` {
+		t.Fatal(rejected)
+	}
+	delete(m.services["worker"], "develop")
 	if rejections := m.Check(p); len(rejections) != 0 {
 		t.Fatal(rejections)
 	}
@@ -451,6 +509,22 @@ secrets:
 	worker, rejections := m.Spec(p, "worker", dockerspec.KindJob)
 	if len(rejections) != 0 || worker.Image.Ref != "adapterprobe-worker" || !worker.Image.Build {
 		t.Fatalf("built worker %+v %v", worker.Image, rejections)
+	}
+	yes, grace := true, 90
+	if want := (dockerspec.Runtime{
+		Restart: "on-failure", RestartRetries: 3, Memory: 512 << 20, MemorySwap: -1, MemoryReservation: 64 << 20, NanoCPUs: 5e8, PidsLimit: 100, ShmSize: 256 << 20,
+		Ulimits:  []dockerspec.Ulimit{{Name: "nofile", Soft: 1024, Hard: 2048}, {Name: "nproc", Soft: 65535, Hard: 65535}},
+		ReadOnly: true, Tmpfs: map[string]string{"/tmp": "size=64m,mode=1777", "/run": ""},
+		CapAdd: []string{"CHOWN"}, CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges:true"},
+		ExtraHosts: []string{"a.test:1.2.3.4", "host.docker.internal:host-gateway", "v6.test:::1"},
+		Init:       &yes, StopSignal: "SIGINT", StopSeconds: &grace,
+		Logging: &dockerspec.Logging{Driver: "json-file", Options: map[string]string{"max-size": "10m"}},
+	}); !reflect.DeepEqual(worker.Runtime, want) {
+		t.Fatalf("runtime\n got %+v\nwant %+v", worker.Runtime, want)
+	}
+	limited, rejections := m.Spec(p, "limited", dockerspec.KindService)
+	if want := (dockerspec.Runtime{Memory: 512 << 20, MemoryReservation: 64 << 20, NanoCPUs: 25e7, PidsLimit: 50}); len(rejections) != 0 || !reflect.DeepEqual(limited.Runtime, want) {
+		t.Fatalf("deploy limits %+v %v", limited.Runtime, rejections)
 	}
 }
 

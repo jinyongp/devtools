@@ -462,6 +462,9 @@ func (c *Controller) plan(ctx context.Context, state *ProjectState, r Request, p
 			if err := CheckInput(service, in); err != nil {
 				return Receipt{}, &Failure{Code: "input_too_large", Message: err.Error()}
 			}
+			if rejection := spec.LauncherRejection(); rejection != nil {
+				return Receipt{}, &Failure{Code: "compose_rejected", Message: rejection.Error()}
+			}
 		}
 	}
 	receipt := Receipt{RequestID: r.RequestID, Fingerprint: print, Op: r.Op, CreatedAt: c.now()}
@@ -725,18 +728,21 @@ func (c *Controller) ready(ctx context.Context, e Execution, condition string) e
 		if err != nil {
 			return c.engineFailure(err)
 		}
-		running := ctr.State.Running && !ctr.State.Restarting
-		switch condition {
-		case "service_completed_successfully":
-			if !ctr.State.Running && ctr.State.Status == "exited" {
+		running := ctr.Up()
+		switch {
+		case ctr.State.Restarting:
+			// Its restart policy starts it again, which may be all it needs,
+			// such as when it came up before what it connects to.
+		case condition == "service_completed_successfully":
+			if !running && ctr.State.Status == "exited" {
 				if ctr.State.ExitCode == 0 {
 					return nil
 				}
-				return fmt.Errorf("exited with code %d", ctr.State.ExitCode)
+				return errors.New(ctr.Exit())
 			}
-		case "service_healthy":
+		case condition == "service_healthy":
 			if !running && ctr.State.Status != "created" {
-				return fmt.Errorf("exited with code %d", ctr.State.ExitCode)
+				return errors.New(ctr.Exit())
 			}
 			switch ctr.Health() {
 			case "healthy":
@@ -753,10 +759,13 @@ func (c *Controller) ready(ctx context.Context, e Execution, condition string) e
 				return nil
 			}
 			if ctr.State.Status != "created" {
-				return fmt.Errorf("exited with code %d", ctr.State.ExitCode)
+				return errors.New(ctr.Exit())
 			}
 		}
 		if time.Now().After(deadline) {
+			if ctr.State.Restarting {
+				return fmt.Errorf("not ready within %s: it keeps restarting and last %s", budget.Round(time.Second), ctr.Exit())
+			}
 			return fmt.Errorf("not ready within %s", budget.Round(time.Second))
 		}
 		select {
@@ -1257,6 +1266,7 @@ func (c *Controller) config(e *Execution) dockerengine.ContainerConfig {
 		// the current sources, and goes away with the container (`rm -v`).
 		config.HostConfig.Mounts = append(config.HostConfig.Mounts, dockerengine.Mount{Type: "volume", Target: s.Target, VolumeOptions: &dockerengine.VolumeOptions{NoCopy: true}})
 	}
+	applyRuntime(&config, spec.Runtime, e.Kind)
 	if h := spec.Ready; h != nil {
 		config.Healthcheck = &dockerengine.Healthcheck{
 			Test: h.Test, Interval: int64(duration(h.Interval, 0)), Timeout: int64(duration(h.Timeout, 0)),
@@ -1275,6 +1285,25 @@ func (c *Controller) config(e *Execution) dockerengine.ContainerConfig {
 		}
 	}
 	return config
+}
+
+// applyRuntime sets what the engine applies by itself. A job runs once.
+func applyRuntime(config *dockerengine.ContainerConfig, r dockerspec.Runtime, kind dockerspec.Kind) {
+	config.StopSignal, config.StopTimeout = r.StopSignal, r.StopSeconds
+	host := &config.HostConfig
+	host.Init, host.ReadonlyRootfs, host.Tmpfs = r.Init, r.ReadOnly, r.Tmpfs
+	host.Memory, host.MemorySwap, host.MemoryReservation = r.Memory, r.MemorySwap, r.MemoryReservation
+	host.NanoCPUs, host.PidsLimit, host.ShmSize = r.NanoCPUs, r.PidsLimit, r.ShmSize
+	host.CapAdd, host.CapDrop, host.SecurityOpt, host.ExtraHosts = r.CapAdd, r.CapDrop, r.SecurityOpt, r.ExtraHosts
+	if r.Restart != "" && kind == dockerspec.KindService {
+		host.RestartPolicy = &dockerengine.RestartPolicy{Name: r.Restart, MaximumRetryCount: r.RestartRetries}
+	}
+	for _, u := range r.Ulimits {
+		host.Ulimits = append(host.Ulimits, dockerengine.Ulimit(u))
+	}
+	if r.Logging != nil {
+		host.LogConfig = &dockerengine.LogConfig{Type: r.Logging.Driver, Config: r.Logging.Options}
+	}
 }
 
 // create pins the image and creates the container under the name derived
@@ -1458,13 +1487,13 @@ func (c *Controller) start(ctx context.Context, state *ProjectState, e *Executio
 			// one still waiting, or stopped, lost its stdin with the
 			// connection that was to deliver it.
 			waiting := false
-			if ctr.State.Running {
+			if ctr.Up() {
 				if waiting, err = c.waiting(ctx, e.ContainerID); err != nil && !dockerengine.IsNotFound(err) {
 					return nil, c.engineFailure(err)
 				}
 			}
 			failed := false
-			if !ctr.State.Running && ctr.State.ExitCode == dockerlaunch.ExitCode {
+			if !ctr.Up() && ctr.State.ExitCode == dockerlaunch.ExitCode {
 				// The launcher reports a failure on stderr; its Ready line on
 				// stdout shares the prefix.
 				var stderr bytes.Buffer
@@ -1491,8 +1520,14 @@ func (c *Controller) start(ctx context.Context, state *ProjectState, e *Executio
 				return held, err
 			}
 			// The start event this start causes is not a restart to deliver to.
+			// One its restart policy makes meanwhile is, and is delivered to
+			// once this delivery is recorded.
 			c.Inputs.claim(e.ContainerID)
-			defer c.Inputs.release(e.ContainerID)
+			defer func() {
+				if c.Inputs.release(e.ContainerID) {
+					c.redeliver(ctx, e.ContainerID, func(string) {})
+				}
+			}()
 			var err error
 			if att, err = c.Engine.Attach(ctx, e.ContainerID); err != nil {
 				if dockerengine.IsNotFound(err) {
@@ -1556,7 +1591,10 @@ func (c *Controller) start(ctx context.Context, state *ProjectState, e *Executio
 	return nil, c.save(e, "")
 }
 
-func (c *Controller) stopTimeout() time.Duration {
+func (c *Controller) stopTimeout(e *Execution) time.Duration {
+	if seconds := e.Spec.Runtime.StopSeconds; seconds != nil {
+		return time.Duration(*seconds) * time.Second
+	}
 	if c.StopTimeout == 0 {
 		return 10 * time.Second
 	}
@@ -1566,13 +1604,24 @@ func (c *Controller) stopTimeout() time.Duration {
 // stop stops a recorded container and keeps it until its replacement is
 // ready.
 func (c *Controller) stop(ctx context.Context, e *Execution, phase string) error {
-	if e.ContainerID == "" || e.Phase == PhaseRemovedOutside || e.EndedAt != nil {
+	if e.ContainerID == "" || e.Phase == PhaseRemovedOutside || e.Removed {
 		return nil
+	}
+	if e.EndedAt != nil {
+		// The engine starts a stopped container with restart: always again
+		// when it restarts itself, and anyone can with `docker start`.
+		ctr, err := c.Engine.InspectContainer(ctx, e.ContainerID)
+		if err != nil && !dockerengine.IsNotFound(err) {
+			return c.engineFailure(err)
+		}
+		if err != nil || !ctr.State.Running {
+			return nil
+		}
 	}
 	if err := c.save(e, "stop"); err != nil {
 		return err
 	}
-	err := c.Engine.StopContainer(ctx, e.ContainerID, c.stopTimeout())
+	err := c.Engine.StopContainer(ctx, e.ContainerID, c.stopTimeout(e))
 	if dockerengine.IsNotFound(err) {
 		_, err := c.vanished(e)
 		return err
@@ -1996,7 +2045,7 @@ func (c *Controller) stopJob(ctx context.Context, e *Execution) error {
 		if err := c.save(e, "stop"); err != nil {
 			return err
 		}
-		if err := c.Engine.StopContainer(ctx, e.ContainerID, c.stopTimeout()); err != nil && !dockerengine.IsNotFound(err) {
+		if err := c.Engine.StopContainer(ctx, e.ContainerID, c.stopTimeout(e)); err != nil && !dockerengine.IsNotFound(err) {
 			return c.engineFailure(err)
 		}
 	}

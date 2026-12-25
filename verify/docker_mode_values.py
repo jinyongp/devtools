@@ -4,7 +4,8 @@
 Boots an owned Compose project from a built Docker mode image and checks, from
 what the engine and the services observe: each service gets only its declared
 values, stored secrets stay out of `docker inspect` and Devtools output, a
-missing value starts nothing, recreated services keep data, variables, task
+missing value starts nothing, a hardened service that its restart policy starts
+again gets its values each time, recreated services keep data, variables, task
 history and protected values, a changed database password is guided to
 completion, and a restored profile never adopts another profile's resources.
 Everything it creates is named after one random project and removed.
@@ -75,6 +76,23 @@ services:
     profiles: [managed]
     command: ["sh", "-c", "trap 'exit 0' TERM; sleep 3600 & wait"]
     networks: [project]
+  hardened:
+    image: busybox:1.37
+    profiles: [managed]
+    command: ["sh", "-c", "echo x >> /starts/log; [ $$(wc -l < /starts/log) -ge 3 ] || exit 7; touch /tmp/up; trap 'exit 0' TERM; sleep 3600 & wait"]
+    healthcheck: {test: ["CMD", "test", "-f", "/tmp/up"], interval: 1s, timeout: 2s, retries: 20}
+    restart: unless-stopped
+    mem_limit: 64m
+    pids_limit: 50
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]
+    volumes: ["starts:/starts"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    init: true
+    secrets: [db_password]
+    networks: [project]
   tools:
     image: postgres:17-alpine
     profiles: [managed]
@@ -86,7 +104,7 @@ services:
 secrets:
   db_password: {environment: DVT_DB_PASSWORD}
 networks: {project: {}}
-volumes: {devtools-state: {}, controller-state: {}, control: {}, db-data: {}}
+volumes: {devtools-state: {}, controller-state: {}, control: {}, db-data: {}, starts: {}}
 """
 
 CONFIG = """
@@ -103,6 +121,8 @@ vars = ["GREETING"]
 secs = ["API_TOKEN"]
 [commands.plain]
 compose = { service = "plain" }
+[commands.hardened]
+compose = { service = "hardened" }
 [commands.query]
 compose = { service = "tools" }
 exec = ["sh", "-ec", "PGPASSWORD=\\"$(cat /run/secrets/db_password)\\" psql -qAt -v ON_ERROR_STOP=1 -c 'CREATE TABLE IF NOT EXISTS kept(id int)' -c 'SELECT count(*) FROM kept'"]
@@ -270,6 +290,20 @@ def declared_values_only(f):
     expect("greeting=hello" in logs and "token=" in logs, f"web logs {logs!r}")
 
 
+def hardened_service_restarts_with_values(f):
+    """It fails twice; its restart policy and the control service carry it on."""
+    container = f.up("hardened")["hardened"]["container_id"]
+    expect(f.status()[0]["hardened"]["restarts"] == 2, f"restarts: {f.status()[0]['hardened']}")
+    inside = sh("docker", "exec", container, "sh", "-c", "cat /run/secrets/db_password; echo; grep CapBnd /proc/$(pgrep -o sleep)/status; grep -c host.docker.internal /etc/hosts; touch /x 2>/dev/null || echo read-only").stdout.split()
+    expect(inside == [f.password, "CapBnd:", "0" * 16, "1", "read-only"], "the hardened service differs from its declaration")
+    limits = sh("docker", "inspect", container, "--format", "{{.HostConfig.Memory}} {{.HostConfig.PidsLimit}} {{.HostConfig.RestartPolicy.Name}}").stdout.strip()
+    expect(limits == "67108864 50 unless-stopped", f"limits {limits}")
+    sh("docker", "stop", container)
+    code = sh("docker", "inspect", container, "--format", "{{.State.ExitCode}}").stdout.strip()
+    expect(code == "0", f"a stop did not reach the hardened service: exit code {code}")
+    f.api("project", "down", "hardened")
+
+
 def recreated_services_keep_state(f):
     expect(f.dvt("run", "query").stdout.strip() == "0", "the new database is not empty")
     f.dvt("run", "insert")
@@ -332,7 +366,7 @@ def restored_profile_is_separate(f):
     expect(f.dvt("run", "query").stdout.strip() == "1", "the original profile lost its records")
 
 
-STEPS = [boot, missing_value_starts_nothing, declared_values_only, recreated_services_keep_state, changed_password_is_guided, restored_profile_is_separate]
+STEPS = [boot, missing_value_starts_nothing, declared_values_only, hardened_service_restarts_with_values, recreated_services_keep_state, changed_password_is_guided, restored_profile_is_separate]
 
 
 def main():

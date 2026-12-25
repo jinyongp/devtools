@@ -69,12 +69,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2025, windows-11-arm]
         # Installer compatibility uses the same synthetic versions as the full
         # main push. Reuse that evidence; product builds and installs VERSION again.
         # A full run has more jobs than the account runs at once, and they start
         # in this order: the longest lanes come first, and short work shares one.
-        lane: ${{ fromJSON(inputs.reuse-source && '["product","dashboard"]' || (inputs.focus == 'config' && '["suite-rest"]') || (inputs.focus == 'suite' && '["suite-cli","suite-runtime","suite-rest","suite-tasks","suite-values"]') || (inputs.focus == 'race' && '["race","race-data"]') || (inputs.focus == 'powershell' && '["installer-ps7","installer-x64"]') || (inputs.focus == 'installer' && '["installer-ps5","installer-ps7","installer-x64"]') || (inputs.focus == 'product' && '["product","dashboard"]') || (inputs.focus == 'completion' && '["product"]') || ((inputs.focus == 'network' || inputs.focus == 'providers' || inputs.focus == 'lifecycle' || inputs.focus == 'api') && '["boundaries"]') || '["installer-ps5","product","race","race-data","suite-cli","suite-runtime","installer-x64","dashboard","suite-rest","suite-tasks","suite-values","installer-ps7","boundaries"]') }}
+        lane: ${{ fromJSON(inputs.reuse-source && '["product","dashboard"]' || (inputs.focus == 'config' && '["suite-rest"]') || (inputs.focus == 'suite' && '["suite-cli","suite-runtime","suite-rest","suite-tasks","suite-values"]') || (inputs.focus == 'race' && '["race","race-data"]') || (inputs.focus == 'powershell' && '["installer-ps7","installer-x64"]') || (inputs.focus == 'installer' && '["installer-ps5","installer-ps7","installer-x64"]') || (inputs.focus == 'product' && '["product","dashboard"]') || (inputs.focus == 'completion' && '["product"]') || ((inputs.focus == 'network' || inputs.focus == 'providers' || inputs.focus == 'lifecycle' || inputs.focus == 'api') && '["boundaries"]') || '["suite-cli","suite-runtime","product","race","installer-x64","race-data","suite-values","suite-rest","suite-tasks","dashboard","installer-ps7","installer-ps5","boundaries"]') }}
+        runner: [windows-11-arm, windows-2025]
         include:
           - runner: windows-2025
             arch: amd64

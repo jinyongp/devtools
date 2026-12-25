@@ -126,6 +126,13 @@ try {
         $Commit = $PackageCommit
     }
     @{ package_commit = $Commit; workflow_commit = $env:DEVTOOLS_SOURCE_COMMIT } | ConvertTo-Json | Set-Content -Encoding utf8 windows-install-package-source.json
+    # The ARM64 runner image has no module cache for Windows PowerShell, and only
+    # a process that stays saves one. Without it each process below looks through
+    # every installed module for 22 seconds.
+    $moduleCache = $null
+    if ($Arch -eq 'arm64' -and $Engine -in @('all', 'ps5')) {
+        $moduleCache = Start-Process powershell.exe -ArgumentList '-NoProfile -NonInteractive -Command "$null = 1 | ConvertTo-Json; Start-Sleep 15"' -NoNewWindow -PassThru
+    }
     $env:OUTPUT_DIR = $releases; $env:COMMIT = $Commit; $env:TARGET_OS = 'windows'; $env:TARGET_ARCH = $Arch
     Push-Location $packageRoot
     try {
@@ -135,6 +142,7 @@ try {
             Require ($LASTEXITCODE -eq 0) 'Cannot prepare native install release.'
         }
     } finally { Pop-Location }
+    if ($moduleCache) { $moduleCache.WaitForExit() }
     $shells = @()
     if ($Engine -in @('all', 'ps5')) { $shells += (Get-Command powershell.exe).Source }
     if ($Engine -in @('all', 'ps7')) { $shells += (Get-Command pwsh.exe).Source }

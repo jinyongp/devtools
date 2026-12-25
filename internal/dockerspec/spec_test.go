@@ -22,6 +22,13 @@ func TestValidateRejectsUnsafeSpecs(t *testing.T) {
 	if r := validSpec().Validate(nil); len(r) != 0 {
 		t.Fatal(r)
 	}
+	// What the message for a mount in a watched folder asks for.
+	ignoring := validSpec()
+	ignoring.Volumes = append(ignoring.Volumes, Volume{Type: "bind", Path: "uploads", Target: "/app/uploads"})
+	ignoring.Sync[0].Ignore = []string{"uploads/"}
+	if r := ignoring.Validate(nil); len(r) != 0 {
+		t.Fatal(r)
+	}
 	cases := map[string]struct {
 		change func(*Spec)
 		want   string
@@ -30,8 +37,11 @@ func TestValidateRejectsUnsafeSpecs(t *testing.T) {
 		"mount type":      {func(s *Spec) { s.Volumes[0].Type = "npipe" }, `type "npipe" is not supported`},
 		"bind outside":    {func(s *Spec) { s.Volumes[0] = Volume{Type: "bind", Path: "../x", Target: "/x"} }, `path must stay inside the project directory`},
 		"watched mount": {func(s *Spec) {
-			s.Volumes = append(s.Volumes, Volume{Type: "bind", Path: "src", Target: "/app/src"})
-		}, "overlaps the mount of ./src"},
+			s.Volumes = append(s.Volumes, Volume{Type: "bind", Path: "src", Target: "/app"})
+		}, "target /app is in the mount of ./src at /app"},
+		"mount in a watched folder": {func(s *Spec) {
+			s.Volumes = append(s.Volumes, Volume{Type: "bind", Path: "uploads", Target: "/app/uploads"})
+		}, "copies into the mount of ./uploads at /app/uploads, which already shows changes; add uploads/ to ignore"},
 		"duplicate mount": {func(s *Spec) { s.Secrets[0].Target = "/data/" }, "mounts /data twice"},
 		"relative target": {func(s *Spec) { s.Volumes[0].Target = "data" }, "absolute container path"},
 		"escaping sync":   {func(s *Spec) { s.Sync[0].Path = "../secrets" }, "inside the project directory"},

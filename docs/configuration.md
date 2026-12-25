@@ -308,10 +308,13 @@ docker compose exec devtools dvt project up api
   폴더로 만들고, `create_host_path: false`면 시작하지 않고 알린다. `propagation`, SELinux(`z`, `Z`)와
   `recursive` 옵션은 쓰지 못한다.
 - Windows에서 다른 경로로 읽히지 않도록 이름에 `\`와 `:`를 쓰거나 점이나 공백으로 끝내지 못한다.
-- 마운트한 폴더는 변경이 바로 보이므로 `develop.watch`의 `target`과 겹치지 않게 적는다.
+- 마운트한 폴더는 변경이 바로 보이므로 `develop.watch`로 다시 보내지 않는다. `.`을 `/app`으로 보내면서
+  `./uploads`를 `/app/uploads`에 마운트하면 그 규칙의 `ignore`에 `uploads/`를 적는다.
 - 같은 폴더를 여러 profile이 함께 쓴다. profile마다 데이터를 나누려면 이름 있는 볼륨을 쓴다.
-- `devtools.toml`, `.env`, Compose 파일, `.git`과 이들이 있는 프로젝트 폴더 자체는 읽기 전용으로만
-  마운트한다. 컨테이너가 바꾸면 호스트에서 실행할 내용이 달라지기 때문이다.
+- `devtools.toml`, `.env`, `compose.yaml`이나 `docker-compose.yml` 같은 기본 이름의 Compose 파일, `.git`과
+  이들이 있는 프로젝트 폴더 자체는 읽기 전용으로만 마운트한다. 컨테이너가 바꾸면 호스트에서 실행할
+  내용이 달라지기 때문이다. `COMPOSE_FILE`, `include`, `extends`로 읽는 다른 파일은 검사하지 않으므로,
+  그 파일이 있는 폴더는 직접 `read_only: true`로 마운트한다.
 - 쓰기 가능하게 마운트한 폴더 안의 경로를 다시 마운트하지 못한다. 컨테이너가 그 경로를 링크로 바꾸면
   다음 시작 때 프로젝트 밖이 마운트될 수 있다.
 - `ports`, `privileged`, `devices`, `network_mode`처럼 컨테이너 밖에 닿는 설정과, 이 문서에 없는 설정은

@@ -236,6 +236,31 @@ func TestBoundFoldersKeepWhatServicesWrite(t *testing.T) {
 	}
 
 	f.must("down", []string{"inner"}, request())
+
+	// A folder mounted in a watched one is left out of the copy, even when
+	// its service keeps this process from reading it.
+	if err := os.Mkdir(filepath.Join(f.workspace, "app", "uploads"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.write("app/uploads/kept", "host")
+	watched := f.add("watched", "sleep", "3600")
+	watched.Volumes = []dockerspec.Volume{{Type: "bind", Path: "app/uploads", Target: "/srv/app/uploads"}}
+	watched.Sync = []dockerspec.Sync{{Path: "app", Target: "/srv/app", Action: "sync", Ignore: []string{"uploads/"}}}
+	f.specs["watched"] = watched
+	r = f.must("up", []string{"watched"}, request())
+	if statuses(r) != "watched=started" {
+		t.Fatalf("%+v", r.Items)
+	}
+	if got := docker(t, "exec", r.Items[0].ContainerID, "cat", "/srv/app/index.html", "/srv/app/uploads/kept"); got != "onehost" {
+		t.Fatalf("watched and mounted: %q", got)
+	}
+	docker(t, "exec", r.Items[0].ContainerID, "chmod", "0", "/srv/app/uploads")
+	r = f.must("up", []string{"watched"}, request())
+	docker(t, "exec", r.Items[0].ContainerID, "chmod", "755", "/srv/app/uploads")
+	if statuses(r) != "watched=replaced" {
+		t.Fatalf("with a folder closed to this process: %+v", r.Items)
+	}
+	f.must("down", []string{"watched"}, request())
 	if os.Geteuid() != 0 {
 		// A missing folder this process may not look for is not created.
 		closed := filepath.Join(f.workspace, "closed")

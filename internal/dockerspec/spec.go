@@ -381,11 +381,25 @@ func (s Spec) Validate(reserved map[string]bool) []Rejection {
 			reject(field, "target must be an absolute container path")
 		}
 		// Copied sources would land in the project folder itself, or in a
-		// read-only one.
+		// read-only one, unless the rule leaves out what is mounted there.
 		for _, v := range s.Volumes {
 			to, at := path.Clean(sync.Target), path.Clean(v.Target)
-			if v.Type == "bind" && (to == at || strings.HasPrefix(to, at+"/") || strings.HasPrefix(at, to+"/")) {
-				reject(field, "target %s overlaps the mount of %s at %s; a mounted folder already shows changes, so watch only paths outside it", to, v.Folder(), at)
+			if v.Type != "bind" {
+				continue
+			}
+			if to == at || strings.HasPrefix(to, at+"/") {
+				reject(field, "target %s is in the mount of %s at %s, which already shows changes; remove this rule or the mount", to, v.Folder(), at)
+				continue
+			}
+			rel, nested := strings.CutPrefix(at, strings.TrimSuffix(to, "/")+"/")
+			if !nested {
+				continue
+			}
+			filter, err := sync.Filter()
+			if err != nil {
+				reject(field, "%v", err)
+			} else if ignored, _ := filter.Ignored(rel); !ignored {
+				reject(field, "copies into the mount of %s at %s, which already shows changes; add %s/ to ignore", v.Folder(), at, rel)
 			}
 		}
 		if (sync.Action == "sync+exec") != (len(sync.Exec) > 0) {

@@ -40,6 +40,8 @@ on:
         type: string
         default: ''
   push:
+    # Not tags: a release tag names a commit that already passed.
+    branches: ['**']
     paths:
       - .github/workflows/windows-platform.yml
       - internal/**
@@ -58,9 +60,10 @@ on:
 permissions:
   contents: read
 
-# Publishing has its own non-cancelling group in release.yml.
+# Publishing has its own non-cancelling group in release.yml. Releases of other
+# commits also run from main and must not hold this one up.
 concurrency:
-  group: windows-${{ github.workflow }}-${{ github.ref }}-${{ inputs.focus || 'full' }}
+  group: windows-${{ github.workflow }}-${{ inputs.commit || github.ref }}-${{ inputs.focus || 'full' }}
   cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 jobs:

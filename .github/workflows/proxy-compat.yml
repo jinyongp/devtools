@@ -23,8 +23,10 @@ permissions:
 env:
   DEVTOOLS_SOURCE_COMMIT: ${{ inputs.commit || github.sha }}
 
+# A pull request replaces its older run. Runs of other commits on main must not
+# hold up a release.
 concurrency:
-  group: proxy-compat-${{ github.ref }}-${{ inputs.live_provider || 'none' }}
+  group: proxy-compat-${{ github.event_name != 'pull_request' && inputs.commit || github.ref }}-${{ inputs.live_provider || 'none' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

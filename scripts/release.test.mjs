@@ -205,6 +205,34 @@ test('publication creates the tag once, reuses it on retry, and rejects a differ
   assert.equal(f.command(f.remote, 'rev-parse', 'v0.23.0'), tagObject);
 });
 
+test('a tag refused after main changed its workflows names the recovery command', t => {
+  const f = fixture(t);
+  f.git('push', 'origin', 'main');
+  const hook = join(f.remote, 'hooks', 'update');
+  mkdirSync(join(f.remote, 'hooks'), { recursive: true });
+  writeFileSync(hook, '#!/bin/sh\ncase "$1" in refs/tags/*) echo refused >&2; exit 1 ;; esac\n');
+  chmodSync(hook, 0o755);
+  const other = f.publishTag();
+  assert.equal(other.status, 1);
+  assert.doesNotMatch(other.stderr, /git restore/);
+  f.git('tag', '-d', 'v0.23.0');
+  mkdirSync(join(f.repository, '.github', 'workflows'), { recursive: true });
+  writeFileSync(join(f.repository, '.github', 'workflows', 'ci.yml'), 'name: changed\n');
+  f.git('add', '.github');
+  f.git('commit', '-m', 'ci: change a workflow');
+  f.git('push', 'origin', 'main');
+  f.git('checkout', '--detach', f.head);
+  const refused = f.publishTag({ GITHUB_RUN_ID: '42' });
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, / && gh run rerun 42 --failed$/m);
+  // Run the suggested git commands: main then has the workflows of the release again.
+  const [restore, commit] = refused.stderr.split('\n').find(line => line.startsWith('git restore')).split(' && ');
+  f.git('checkout', 'main');
+  f.git(...restore.split(' ').slice(1));
+  f.git('commit', '-m', commit.match(/'(.+)'/)[1]);
+  assert.equal(f.git('diff', f.head, 'HEAD', '--', '.github/workflows'), '');
+});
+
 test('publication rejects a commit outside main without creating a tag', t => {
   const f = fixture(t);
   f.git('switch', '-c', 'other');

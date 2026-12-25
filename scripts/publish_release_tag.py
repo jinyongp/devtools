@@ -34,7 +34,22 @@ def publish():
         git("-c", "user.name=github-actions[bot]", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com", "tag", "-a", tag, commit, "-m", "Release " + tag)
     else:
         raise ValueError("Cannot inspect existing release tag")
-    git("push", "origin", "refs/tags/" + tag + ":refs/tags/" + tag)
+    try:
+        git("push", "origin", "refs/tags/" + tag + ":refs/tags/" + tag)
+    except subprocess.CalledProcessError:
+        # GitHub refuses a tag from the workflow token when the workflow files on
+        # main have changed since the tagged commit.
+        if not subprocess.run(["git", "diff", "--quiet", commit, "FETCH_HEAD", "--", ".github/workflows"]).returncode:
+            raise
+        # Creating the release is refused for the same reason, so pushing the tag
+        # by hand is not enough.
+        raise ValueError(f"main changed .github/workflows after {commit}, so GitHub refused {tag}.\n"
+                         "Every check passed. On an up-to-date main, restore those files and rerun the failed jobs;\n"
+                         "revert the restoring commit after publication:\n"
+                         f"git restore --source={commit} --staged --worktree .github/workflows"
+                         f" && git commit -m 'ci: restore the workflows of {tag} until it is published [skip ci]'"
+                         " && git push origin main"
+                         f" && gh run rerun {os.environ.get('GITHUB_RUN_ID', 'RUN_ID')} --failed")
 
 
 if __name__ == "__main__":

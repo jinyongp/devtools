@@ -6,6 +6,11 @@ Make changes and run CI on the current branch. Create or switch branches only
 when the user explicitly requests it. This includes local branches, remote
 branches, and temporary branches for diagnostics or GitHub Actions.
 
+While a publishing Release run is unfinished, do not push changes to
+`.github/workflows` on `main`: GitHub then refuses the release tag. Before such a
+push, check `gh run list --workflow release.yml --limit 5`. An unpublished run
+counts as unfinished even when failed, because it can be resumed.
+
 ## Implementation and verification
 
 For CLI, lifecycle, storage, or recovery changes, read the user-outcome review

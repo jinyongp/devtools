@@ -328,7 +328,10 @@ devtools run release:publish
 버전 추천은 HEAD에 포함된 실제 게시된 안정 릴리즈를 기준으로 계산한다.
 실패하거나 게시하지 않은 태그는 다음 버전의 기준이 되지 않는다. `--publish`는
 깨끗한 main을 올린 뒤 버전과 정확한 커밋 SHA로 Release 워크플로를 요청한다.
-로컬에서 릴리즈 태그를 만들지 않는다. Node.js와 인증된 GitHub CLI(`gh`)가 필요하다.
+로컬에서 릴리즈 태그를 만들지 않는다. 게시가 끝날 때까지 `main`의 `.github/workflows`도 바꾸지 않는다.
+바뀌면 GitHub가 Actions의 태그·릴리스 생성을 거부한다. 이미 그렇게 막혔다면 `release` job이 출력한
+명령으로 워크플로 파일을 릴리스 커밋의 상태로 되돌리고 실패한 job만 재실행한다. 검증을 다시 할 필요는
+없으며, 게시 후 되돌린 커밋을 revert한다. 같은 SHA의 예행 Release도 게시가 끝난 뒤에 실행한다. Node.js와 인증된 GitHub CLI(`gh`)가 필요하다.
 
 `release:plan`은 remote tag를 fetch하며 게시하지 않는다. GitHub CLI에서 공개 안정 태그 이름만
 추려 Node.js로 전달하므로 릴리스 본문·자산 metadata가 커져도 버전 조회 버퍼를 채우지 않는다.

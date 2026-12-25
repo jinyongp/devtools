@@ -33,9 +33,11 @@ func TestValidateRejectsUnsafeSpecs(t *testing.T) {
 		change func(*Spec)
 		want   string
 	}{
-		"reserved volume": {func(s *Spec) { s.Volumes[0].Name = "state" }, `volumes[0] reuses volume "state"`},
-		"mount type":      {func(s *Spec) { s.Volumes[0].Type = "npipe" }, `type "npipe" is not supported`},
-		"bind outside":    {func(s *Spec) { s.Volumes[0] = Volume{Type: "bind", Path: "../x", Target: "/x"} }, `path must stay inside the project directory`},
+		"reserved volume":      {func(s *Spec) { s.Volumes[0].Name = "state" }, `volumes[0] reuses volume "state"`},
+		"mount type":           {func(s *Spec) { s.Volumes[0].Type = "npipe" }, `type "npipe" is not supported`},
+		"bind outside":         {func(s *Spec) { s.Volumes[0] = Volume{Type: "bind", Path: "../x", Target: "/x"} }, `path must stay inside the project directory`},
+		"Windows separators":   {func(s *Spec) { s.Volumes[0] = Volume{Type: "bind", Path: `data\..\..\secret`, Target: "/x"} }, `path "data\\..\\..\\secret" means something else on some hosts`},
+		"Windows trailing dot": {func(s *Spec) { s.Volumes[0] = Volume{Type: "bind", Path: ".git./hooks", Target: "/x"} }, `path ".git./hooks" means something else on some hosts`},
 		"watched mount": {func(s *Spec) {
 			s.Volumes = append(s.Volumes, Volume{Type: "bind", Path: "src", Target: "/app"})
 		}, "target /app is in the mount of ./src at /app"},

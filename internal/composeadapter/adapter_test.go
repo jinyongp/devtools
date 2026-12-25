@@ -348,12 +348,6 @@ func TestCheckRejectsBeforeEffects(t *testing.T) {
 		{"Compose file writable", `"api": volumes[0] mounts ./Compose.yaml writable`, nil, func(s map[string]map[string]any, _ map[string]any) {
 			s["api"]["volumes"] = []any{bind("/workspace/Compose.yaml", false)}
 		}},
-		{"Windows separators", `"api": volumes[0] path "data\\..\\..\\secret" means something else on some hosts`, nil, func(s map[string]map[string]any, _ map[string]any) {
-			s["api"]["volumes"] = []any{bind(`/workspace/data\..\..\secret`, true)}
-		}},
-		{"Windows trailing dot", `"api": volumes[0] path ".git./hooks" means something else on some hosts`, nil, func(s map[string]map[string]any, _ map[string]any) {
-			s["api"]["volumes"] = []any{bind("/workspace/.git./hooks", false)}
-		}},
 		{"Windows short name", `"api": volumes[0] mounts ./GIT~1/hooks writable`, nil, func(s map[string]map[string]any, _ map[string]any) {
 			s["api"]["volumes"] = []any{bind("/workspace/GIT~1/hooks", false)}
 		}},

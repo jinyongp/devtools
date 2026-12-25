@@ -9,36 +9,42 @@ permissions:
 
 jobs:
   probe:
-    runs-on: windows-11-arm
+    strategy:
+      matrix:
+        runner: [windows-11-arm, windows-2025]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     defaults:
       run:
         shell: pwsh
     steps:
-      - name: Measure and try remedies
+      - name: Measure module discovery
         run: |
           $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-          function Measure-Start([string]$Name) {
+          $cache = "$env:LOCALAPPDATA\Microsoft\Windows\PowerShell\ModuleAnalysisCache"
+          function Measure-Start([string]$Name, [string]$Command) {
             $times = foreach ($i in 1..2) {
               $watch = [Diagnostics.Stopwatch]::StartNew()
-              $process = Start-Process $ps -ArgumentList '-NoProfile', '-NonInteractive', '-Command', 'exit 0' -PassThru -NoNewWindow
-              $null = $process.Handle
-              $process.WaitForExit()
-              '{0:n1}s (cpu {1:n1}s)' -f $watch.Elapsed.TotalSeconds, $process.TotalProcessorTime.TotalSeconds
+              $null = & $ps -NoProfile -NonInteractive -Command $Command
+              '{0:n1}s' -f $watch.Elapsed.TotalSeconds
             }
-            Write-Output "${Name}: $($times -join ', ')"
+            $size = if (Test-Path $cache) { (Get-Item $cache).Length } else { 'none' }
+            Write-Output "${Name}: $($times -join ', ') (cache $size)"
           }
-          Measure-Start 'as provided'
-          $process = Start-Process $ps -ArgumentList '-NoProfile', '-NonInteractive', '-Command', '[AppDomain]::CurrentDomain.GetAssemblies() | % Location; (Get-Process -Id $PID).Modules | % FileName' -PassThru -NoNewWindow -Wait
-          Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, AMServiceEnabled | Format-List
-          Get-ChildItem "$env:SystemRoot\Microsoft.NET" | Select-Object -ExpandProperty Name
-          Get-ChildItem "$env:SystemRoot\assembly" -Filter 'NativeImages*' | ForEach-Object { "$($_.Name): $(@(Get-ChildItem $_.FullName -Directory).Count)" }
-          foreach ($ngen in Get-ChildItem "$env:SystemRoot\Microsoft.NET\Framework*\v4*\ngen.exe") { "== $ngen"; (& $ngen queue status) | Select-Object -Last 3 }
-          $ngen = Get-ChildItem "$env:SystemRoot\Microsoft.NET\FrameworkArm64\v4*\ngen.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $ngen) { $ngen = Get-ChildItem "$env:SystemRoot\Microsoft.NET\Framework64\v4*\ngen.exe" | Select-Object -First 1 }
-          $assemblies = & $ps -NoProfile -NonInteractive -Command '[AppDomain]::CurrentDomain.GetAssemblies() | ? { $_.Location } | % Location'
+          $json = '1 | ConvertTo-Json'
+          Write-Output "PSModulePath: $env:PSModulePath"
+          foreach ($path in $env:PSModulePath -split ';') { "  $path $(@(Get-ChildItem $path -Directory -ErrorAction SilentlyContinue).Count)" }
+          Measure-Start 'exit' 'exit 0'
+          Measure-Start 'json' $json
+          Measure-Start 'json, explicit import' "Import-Module Microsoft.PowerShell.Utility; $json"
+          $inherited = $env:PSModulePath
+          $env:PSModulePath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
+          Measure-Start 'json, system modules only' $json
+          $env:PSModulePath = $null
+          Measure-Start 'json, default module path' $json
+          $env:PSModulePath = $inherited
           $watch = [Diagnostics.Stopwatch]::StartNew()
-          foreach ($assembly in $assemblies) { & $ngen install $assembly /nologo | Select-Object -Last 1 }
-          "ngen took $($watch.Elapsed.TotalSeconds)s for $(@($assemblies).Count) assemblies"
-          Measure-Start 'after ngen'
+          $null = & $ps -NoProfile -NonInteractive -Command "$json; Start-Sleep 15"
+          Write-Output "filled the cache in $($watch.Elapsed.TotalSeconds)s"
+          Measure-Start 'json, after a process that stayed' $json
           exit 0

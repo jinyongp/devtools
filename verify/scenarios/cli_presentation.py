@@ -89,7 +89,12 @@ def call(*args, extra=None, tty_out=False, tty_err=False, width=80, interrupt_af
                 else:
                     del readers[fd]
         code = process.wait(timeout=2)
-        return code, *(output[name].decode('utf-8').replace('\r\n', '\n') for name in ('stdout', 'stderr'))
+        text, diagnostic = (output[name].decode('utf-8').replace('\r\n', '\n') for name in ('stdout', 'stderr'))
+        if not tty_err and not text.startswith('{'):
+            # Human output says what still runs after 250 ms, which a slow
+            # machine reaches. JSON output never does, so it stays checked.
+            diagnostic = re.sub(r'\ARunning devtools [a-z -]+\n', '', diagnostic)
+        return code, text, diagnostic
     finally:
         if process.poll() is None:
             process.kill()

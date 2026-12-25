@@ -6,10 +6,14 @@ import shlex
 import socket
 import ssl
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
 import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from network_fixture import free_port
 
 home = Path.home()
 env = dict(os.environ, PATH=str(home / ".local/bin") + ":" + os.environ["PATH"])
@@ -178,9 +182,7 @@ try:
     legacy_bytes = registry.read_bytes()
     assert all(r["status"] == "ready" for r in api("proxy", "list", "--profile", "shop")["items"])
     assert registry.read_bytes() == legacy_bytes, "Read migrated the legacy registry"
-    with socket.socket() as candidate:
-        candidate.bind(("127.0.0.1", 0))
-        tls_port = candidate.getsockname()[1]
+    tls_port = free_port()
     mutate("configure", "--http-address", "127.0.0.1:24400", "--https-address", f"127.0.0.1:{tls_port}")
     after = json.loads(registry.read_text())
     assert after["version"] == 4 and after["assignments"] == normalized_assignments
@@ -221,9 +223,7 @@ finally:
             process.terminate()
         process.wait(timeout=5)
 
-with socket.socket() as candidate:
-    candidate.bind(("127.0.0.1", 0))
-    shared_port = candidate.getsockname()[1]
+shared_port = free_port()
 mutate("add", "shared", str(shared_port), "--global", "--host", "shared.localhost", cwd=home)
 feature.rename(home / "moved-feature")
 catalog = home / "catalog"
@@ -308,9 +308,7 @@ scope = ["--isolated-root", str(root)]
     'host="ops.localhost"\nport="ops"\n[commands."serve:ops"]\n'
     'exec=["python3","-c","print(\'ops-started\')"]\ninject=false\nserve=["ops"]\n'
 )
-with socket.socket() as probe:
-    probe.bind(("127.0.0.1", 0))
-    endpoint = probe.getsockname()
+endpoint = ("127.0.0.1", free_port())
 address = f"{endpoint[0]}:{endpoint[1]}"
 try:
     api(*scope, "proxy", "configure", "--http-address", address, "--disable-https",
@@ -360,9 +358,7 @@ def follow(remedy):
     return execute(*remedy["argv"], cwd=records)["data"]
 
 declare(("app", "app.records.localhost"), ("old", "old.records.localhost"))
-with socket.socket() as candidate:
-    candidate.bind(("127.0.0.1", 0))
-    records_port = candidate.getsockname()[1]
+records_port = free_port()
 try:
     scoped("proxy", "configure", "--http-address", f"127.0.0.1:{records_port}", "--request-id", str(uuid.uuid4()))
     scoped("instance", "name", "main")

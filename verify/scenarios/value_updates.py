@@ -13,6 +13,9 @@ import sys
 import time
 import uuid
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from network_fixture import free_port
+
 home = Path.home()
 binary = home / '.local/bin/devtools'
 subprocess.run(['sh', os.environ['DEVTOOLS_TEST_INSTALLER'], 'install', '--version',
@@ -44,16 +47,7 @@ def mutate(*args):
     return api(*args, '--request-id', str(uuid.uuid4()))
 
 
-def free_port():
-    with socket.socket() as listener:
-        listener.bind(('127.0.0.1', 0))
-        return listener.getsockname()[1]
-
-
-ports = set()
-while len(ports) < 3:
-    ports.add(free_port())
-backend, http_port, tls_port = ports
+backend, http_port, tls_port = free_port(), free_port(), free_port()
 host = 'auto.values.localhost'
 (project / 'server.py').write_text('''import http.server,json,os,socketserver
 class Backend(http.server.HTTPServer):

@@ -12,6 +12,9 @@ import time
 import urllib.request
 import uuid
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from network_fixture import free_port
+
 root=Path.home()/"project"
 root.mkdir()
 env=dict(os.environ, PATH=str(Path.home()/".local/bin")+":"+os.environ["PATH"])
@@ -254,9 +257,7 @@ allocation_conflict("free")
 status_text = subprocess.run(["devtools", "--format", "text", "project", "status", "web", "--dir", str(requester)],
                              cwd=root, env=env, capture_output=True, text=True, check=True, timeout=10).stdout
 assert "Port allocated elsewhere" in status_text and "no TCP listener" in status_text and "Unrecognized:" not in status_text, status_text
-with socket.socket() as probe:
-    probe.bind(("127.0.0.1", 0))
-    alternative = probe.getsockname()[1]
+alternative = free_port()
 env[fixed_port_variable] = str(alternative)
 moved = subprocess.run(["devtools", "run", "--no-proxy", "web"], cwd=requester, env=env,
                        capture_output=True, text=True, check=True, timeout=10)

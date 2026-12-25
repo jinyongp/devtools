@@ -4,10 +4,12 @@ import json
 import os
 from pathlib import Path
 import select
-import socket
 import subprocess
 import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from network_fixture import free_port
 
 home = Path.home()
 binary = home / '.local/bin/devtools'
@@ -24,9 +26,7 @@ installed = subprocess.run(['sh', os.environ['DEVTOOLS_TEST_INSTALLER'], 'instal
                           capture_output=True, timeout=30)
 assert installed.returncode == 0 and json.loads(installed.stdout)['data']['alias']['status'] == 'created'
 execute(str(binary), 'var', 'set', 'KEEP', '--value', 'preserved', '--profile', 'update')
-with socket.socket() as probe:
-    probe.bind(('127.0.0.1', 0))
-    listener_port = probe.getsockname()[1]
+listener_port = free_port()
 execute(str(binary), 'proxy', 'configure', '--http-address', f'127.0.0.1:{listener_port}', '--disable-https')
 listener_before = execute(str(binary), 'proxy', 'start')['data']['item']
 assert listener_before['running'] is True and listener_before['port'] == listener_port

@@ -10,8 +10,12 @@ import signal
 import socket
 import ssl
 import subprocess
+import sys
 import time
 import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from network_fixture import free_port
 
 home = Path.home()
 binary = home / ".local/bin/devtools"
@@ -68,16 +72,6 @@ def api(*args, cwd=project, error=None):
 
 def mutate(*args, **kwargs):
     return api(*args, "--request-id", str(uuid.uuid4()), **kwargs)
-
-chosen = set()
-def free_port():
-    while True:
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
-        if port not in chosen:
-            chosen.add(port)
-            return port
 
 def tree_digest(path):
     if not path.exists():

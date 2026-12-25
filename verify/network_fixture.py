@@ -2,12 +2,14 @@
 
 import base64
 import contextlib
+import errno
 import hashlib
 import http.client
 import http.server
 import json
 import os
 from pathlib import Path
+import random
 from urllib.parse import urlparse
 import shlex
 import signal
@@ -19,10 +21,33 @@ import time
 import uuid
 
 
+_chosen_ports = set()
+
+
 def free_port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+    """Choose a port that devtools also considers free: on every address.
+
+    Port 0 would give a number that is only free on one address, from the range
+    that outgoing connections of other programs keep taking.
+    """
+    for port in random.sample(range(28000, 30000), 200):
+        if port in _chosen_ports:
+            continue
+        try:
+            with socket.socket() as ipv4:
+                ipv4.bind(("0.0.0.0", port))
+            if socket.has_ipv6:
+                with socket.socket(socket.AF_INET6) as ipv6:
+                    ipv6.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                    ipv6.bind(("::", port))
+        except OSError as error:
+            if error.errno in (errno.EADDRINUSE, errno.EACCES):
+                continue
+            if error.errno not in (errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT):
+                raise
+        _chosen_ports.add(port)
+        return port
+    raise AssertionError("no free fixture port")
 
 
 class LocalServer(http.server.ThreadingHTTPServer):

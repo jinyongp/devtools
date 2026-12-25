@@ -11,6 +11,9 @@ import sys
 import time
 import uuid
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from network_fixture import free_port
+
 home = Path.home()
 binary = Path(os.environ.get("DEVTOOLS_TEST_BINARY", home / ".local/bin/devtools"))
 if "DEVTOOLS_TEST_BINARY" not in os.environ:
@@ -44,17 +47,6 @@ def api(*args, error=None, directory=root):
 
 def mutate(*args, **kwargs):
     return api(*args, "--request-id", str(uuid.uuid4()), **kwargs)
-
-
-chosen = set()
-def free_port():
-    while True:
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            port = sock.getsockname()[1]
-        if port not in chosen:
-            chosen.add(port)
-            return port
 
 
 http_port, tls_port, web_port, db_port = [free_port() for _ in range(4)]

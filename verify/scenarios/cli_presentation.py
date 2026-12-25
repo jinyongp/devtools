@@ -17,6 +17,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from init_fixture import run as check_init, unix_terminal
+from network_fixture import free_port
 
 
 binary = str(Path.home() / '.local/bin/devtools')
@@ -163,9 +164,7 @@ assert code == 0 and '\x1b[' not in output and '0.0.0-test.1' in output
 
 layout_project = Path.home() / 'layout example with a deliberately long directory name'
 layout_project.mkdir()
-with socket.socket() as reservation:
-    reservation.bind(('127.0.0.1', 0))
-    layout_port = reservation.getsockname()[1]
+layout_port = free_port()
 (layout_project / 'devtools.toml').write_text(f'''profile="layout-fixture"
 [ports.web]
 port={layout_port}

@@ -5,14 +5,13 @@ import http.client
 import json
 import os
 from pathlib import Path
-import socket
 import subprocess
 import sys
 import time
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from network_fixture import WebSocket
+from network_fixture import WebSocket, free_port as port
 
 home=Path.home()
 binary=home/".local/bin/devtools"
@@ -36,8 +35,6 @@ def api(*args,auth=None,error=None):
  assert p.returncode==0,(args,p.stderr)
  return json.loads(p.stdout)["data"]
 def mutate(*args,**kwargs):return api(*args,"--request-id",str(uuid.uuid4()),**kwargs)
-def port():
- with socket.socket() as s:s.bind(('127.0.0.1',0));return s.getsockname()[1]
 backend_port,listener_port,tls_port=port(),port(),port()
 server=home/"server.py"
 server.write_text(f'''import sys

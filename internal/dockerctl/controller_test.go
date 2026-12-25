@@ -328,7 +328,7 @@ func TestDependencyOrderRetryAndLostAnswers(t *testing.T) {
 		t.Fatalf("reused ID: %v", err)
 	}
 	api := r.Items[1].ContainerID
-	files := docker(t, "exec", api, "find", "/app", "-type", "f")
+	files := docker(t, "exec", api, "sh", "-c", "find /app -type f | sort")
 	if strings.Join(strings.Fields(files), " ") != "/app/index.html /app/sub/keep.txt" {
 		t.Fatalf("copied sources: %q", files)
 	}
@@ -384,7 +384,7 @@ func TestReplaceCopiesCurrentSourcesAndKeepsDependencies(t *testing.T) {
 	if got := f.owned("api"); len(got) != 1 || got[0] != api {
 		t.Fatalf("api containers after replace %v, want %s (old %s)", got, api, oldAPI)
 	}
-	if files := strings.Join(strings.Fields(docker(t, "exec", api, "find", "/app", "-type", "f")), " "); files != "/app/index.html /app/new.txt" {
+	if files := strings.Join(strings.Fields(docker(t, "exec", api, "sh", "-c", "find /app -type f | sort")), " "); files != "/app/index.html /app/new.txt" {
 		t.Fatalf("sources after replace: %q", files)
 	}
 	if body := docker(t, "exec", api, "cat", "/app/index.html"); body != "two" {

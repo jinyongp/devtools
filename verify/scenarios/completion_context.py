@@ -65,8 +65,15 @@ def api(*args, timeout=20):
 
 def complete(*words, described=False, directory=root):
     args = [binary, "__complete"] + (["--describe"] if described else [])
-    result = subprocess.run(args, input="\0".join(words) + "\0", cwd=directory, env=environment, capture_output=True, text=True, timeout=3)
-    assert result.returncode == 0 and result.stderr == "", result
+    for _ in range(5):
+        started = time.monotonic()
+        result = subprocess.run(args, input="\0".join(words) + "\0", cwd=directory, env=environment, capture_output=True, text=True, timeout=3)
+        elapsed = time.monotonic() - started
+        assert result.returncode == 0 and result.stderr == "", result
+        # Completion answers nothing once its 200 ms budget is spent, which a
+        # stalled runner can cause. An empty answer within it is an answer.
+        if result.stdout or elapsed < .2:
+            break
     return [line.split("\t", 1)[0] for line in result.stdout.splitlines()]
 
 

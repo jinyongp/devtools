@@ -131,7 +131,9 @@ try {
     # every installed module for 22 seconds.
     $moduleCache = $null
     if ($Arch -eq 'arm64' -and $Engine -in @('all', 'ps5')) {
-        $moduleCache = Start-Process powershell.exe -ArgumentList '-NoProfile -NonInteractive -Command "$null = 1 | ConvertTo-Json; Start-Sleep 15"' -NoNewWindow -PassThru
+        # A direct call gets the module path of Windows PowerShell, as the calls
+        # below do; Start-Process would pass on the one of this shell.
+        $moduleCache = Start-ThreadJob { & powershell.exe -NoProfile -NonInteractive -Command '$null = 1 | ConvertTo-Json; Start-Sleep 15'; if ($LASTEXITCODE -ne 0) { throw 'Windows PowerShell could not fill its module cache.' } }
     }
     $env:OUTPUT_DIR = $releases; $env:COMMIT = $Commit; $env:TARGET_OS = 'windows'; $env:TARGET_ARCH = $Arch
     Push-Location $packageRoot
@@ -142,7 +144,7 @@ try {
             Require ($LASTEXITCODE -eq 0) 'Cannot prepare native install release.'
         }
     } finally { Pop-Location }
-    if ($moduleCache) { $moduleCache.WaitForExit() }
+    if ($moduleCache) { Receive-Job $moduleCache -Wait -AutoRemoveJob -ErrorAction Stop }
     $shells = @()
     if ($Engine -in @('all', 'ps5')) { $shells += (Get-Command powershell.exe).Source }
     if ($Engine -in @('all', 'ps7')) { $shells += (Get-Command pwsh.exe).Source }

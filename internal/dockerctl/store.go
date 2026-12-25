@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jinyongp/devtools/internal/dockerspec"
@@ -30,8 +31,12 @@ type Execution struct {
 	// empty until the create call is answered or observed.
 	Name        string `json:"name"`
 	ContainerID string `json:"container_id,omitempty"`
-	// Volumes maps each Compose volume key to the engine volume it uses.
+	// Volumes maps each Compose volume key to the engine volume it uses. A
+	// bound project folder maps to itself, as ./PATH.
 	Volumes map[string]string `json:"volumes,omitempty"`
+	// Empty names the bound folders that held nothing before the container
+	// was created.
+	Empty []string `json:"empty,omitempty"`
 	// Filled is set once the sources are copied into the created container.
 	Filled bool `json:"filled,omitempty"`
 	// Removed is set once the engine confirmed the container is gone.
@@ -281,11 +286,17 @@ func PeekStore(base string, id Identity) (Store, error) {
 type Elsewhere struct {
 	Containers map[string]Identity
 	Volumes    map[string]Identity
+	// Folders maps each bound project folder to when another profile last
+	// started a container on it.
+	Folders map[string]time.Time
+	// Bound are the executions of other profiles that may still have a
+	// container.
+	Bound []Execution
 }
 
 // Elsewhere reads the records of every other profile under Base.
 func (s Store) Elsewhere() (Elsewhere, error) {
-	out := Elsewhere{Containers: map[string]Identity{}, Volumes: map[string]Identity{}}
+	out := Elsewhere{Containers: map[string]Identity{}, Volumes: map[string]Identity{}, Folders: map[string]time.Time{}}
 	if s.Base == "" {
 		return out, nil
 	}
@@ -314,6 +325,14 @@ func (s Store) Elsewhere() (Elsewhere, error) {
 		for _, e := range executions {
 			if e.ContainerID != "" {
 				out.Containers[e.ContainerID] = id
+			}
+			if !e.gone() {
+				out.Bound = append(out.Bound, e)
+			}
+			for _, name := range e.Volumes {
+				if e.StartedAt != nil && strings.HasPrefix(name, ".") && e.StartedAt.After(out.Folders[name]) {
+					out.Folders[name] = *e.StartedAt
+				}
 			}
 		}
 		var state ProjectState

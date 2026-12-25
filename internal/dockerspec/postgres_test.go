@@ -28,7 +28,7 @@ func TestPostgresAuthFollowsTheImageConventions(t *testing.T) {
 		{"password file is not a Compose secret", spec(map[string]string{"POSTGRES_PASSWORD_FILE": "/etc/pw"}, "/var/lib/postgresql/data"), nil, DBAuth{}, false},
 		{"plain password", spec(map[string]string{"POSTGRES_PASSWORD": "x"}, "/var/lib/postgresql/data"), nil, DBAuth{}, false},
 		{"no data volume", Spec{Env: file, Secrets: []Secret{secret}}, nil, DBAuth{}, false},
-		{"bind mount is not a volume Devtools follows", Spec{Env: file, Secrets: []Secret{secret}, Volumes: []Volume{{Type: "bind", Target: "/var/lib/postgresql/data"}}}, nil, DBAuth{}, false},
+		{"a project folder holds the data", Spec{Env: file, Secrets: []Secret{secret}, Volumes: []Volume{{Type: "bind", Path: "data/pg", Target: "/var/lib/postgresql/data"}}}, nil, DBAuth{Secret: "db_password", Vault: "DB_PASSWORD", Target: "/run/secrets/db_password", Volume: "./data/pg", Role: "postgres"}, true},
 	}
 	for _, c := range cases {
 		got, ok := c.spec.PostgresAuth(c.imageEnv, nil)

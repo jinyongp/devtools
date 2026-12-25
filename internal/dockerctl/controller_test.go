@@ -190,6 +190,15 @@ func (f *fixture) write(name, body string) {
 	}
 }
 
+func (f *fixture) read(name string) string {
+	f.t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.workspace, filepath.FromSlash(name)))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return string(data)
+}
+
 func (f *fixture) cleanup() {
 	ctx := context.Background()
 	engine := dockerengine.New("/var/run/docker.sock")

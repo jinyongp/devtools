@@ -27,7 +27,11 @@ func TestValidateRejectsUnsafeSpecs(t *testing.T) {
 		want   string
 	}{
 		"reserved volume": {func(s *Spec) { s.Volumes[0].Name = "state" }, `volumes[0] reuses volume "state"`},
-		"bind type":       {func(s *Spec) { s.Volumes[0].Type = "bind" }, `type "bind" is not supported`},
+		"mount type":      {func(s *Spec) { s.Volumes[0].Type = "npipe" }, `type "npipe" is not supported`},
+		"bind outside":    {func(s *Spec) { s.Volumes[0] = Volume{Type: "bind", Path: "../x", Target: "/x"} }, `path must stay inside the project directory`},
+		"watched mount": {func(s *Spec) {
+			s.Volumes = append(s.Volumes, Volume{Type: "bind", Path: "src", Target: "/app/src"})
+		}, "overlaps the mount of ./src"},
 		"duplicate mount": {func(s *Spec) { s.Secrets[0].Target = "/data/" }, "mounts /data twice"},
 		"relative target": {func(s *Spec) { s.Volumes[0].Target = "data" }, "absolute container path"},
 		"escaping sync":   {func(s *Spec) { s.Sync[0].Path = "../secrets" }, "inside the project directory"},

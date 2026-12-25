@@ -294,12 +294,26 @@ docker compose exec devtools dvt project up api
 
 관리 서비스의 Compose 정의에는 다음 조건이 있다. 지키지 않으면 시작하기 전에 거절한다.
 
-- 네트워크는 `devtools`처럼 Compose가 직접 시작하는 서비스도 써야 한다. Compose는 자신이 시작하는
-  서비스의 네트워크만 만든다.
+- 프로젝트의 네트워크는 `devtools`처럼 Compose가 직접 시작하는 서비스도 써야 한다. Compose는 자신이
+  시작하는 서비스의 네트워크만 만든다.
+- `external: true` 네트워크로 다른 Compose 프로젝트와 통신할 수 있다. Compose처럼 서비스 이름과
+  `aliases`로 응답한다. 네트워크가 없으면 만드는 명령을 안내하고, 다른 컨테이너가 같은 이름으로 이미
+  응답하면 요청이 섞이지 않도록 시작을 보류한다. 엔진의 `host`, `none`, `bridge`는 쓰지 못한다.
+  proxy로 공개하는 서비스는 `devtools`와 같은 네트워크도 써야 한다.
 - `depends_on`의 `restart: true`와 `required: false`는 지원하지 않는다.
 - `healthcheck`를 적으면 `test`도 적는다. `disable: true`인 서비스는 시작하면 준비된 것으로 본다.
-- 볼륨은 이름 있는 볼륨과 tmpfs만 쓴다. 호스트 폴더, 외부 볼륨과 외부 네트워크는 쓰지 못한다. 호스트
-  소스는 `develop.watch`로 보낸다.
+- 볼륨은 이름 있는 볼륨, tmpfs와 프로젝트 안의 폴더나 파일을 쓴다. 외부 볼륨은 쓰지 못한다.
+- 폴더와 파일은 `./data`처럼 프로젝트 기준으로 적는다. 컨테이너 안에서 경로를 읽으므로 `~`, `../`,
+  호스트의 절대 경로와 프로젝트 밖을 가리키는 링크는 거절한다. 없는 경로는 Compose처럼 root 소유
+  폴더로 만들고, `create_host_path: false`면 시작하지 않고 알린다. `propagation`, SELinux(`z`, `Z`)와
+  `recursive` 옵션은 쓰지 못한다.
+- Windows에서 다른 경로로 읽히지 않도록 이름에 `\`와 `:`를 쓰거나 점이나 공백으로 끝내지 못한다.
+- 마운트한 폴더는 변경이 바로 보이므로 `develop.watch`의 `target`과 겹치지 않게 적는다.
+- 같은 폴더를 여러 profile이 함께 쓴다. profile마다 데이터를 나누려면 이름 있는 볼륨을 쓴다.
+- `devtools.toml`, `.env`, Compose 파일, `.git`과 이들이 있는 프로젝트 폴더 자체는 읽기 전용으로만
+  마운트한다. 컨테이너가 바꾸면 호스트에서 실행할 내용이 달라지기 때문이다.
+- 쓰기 가능하게 마운트한 폴더 안의 경로를 다시 마운트하지 못한다. 컨테이너가 그 경로를 링크로 바꾸면
+  다음 시작 때 프로젝트 밖이 마운트될 수 있다.
 - `ports`, `privileged`, `devices`, `network_mode`처럼 컨테이너 밖에 닿는 설정과, 이 문서에 없는 설정은
   거절한다.
 
@@ -377,7 +391,7 @@ root가 소유한다.
 
 PostgreSQL 이미지는 `POSTGRES_PASSWORD_FILE`의 암호를 데이터 디렉터리를 처음 만들 때만 쓴다.
 그 파일이 Compose 시크릿이고 데이터 디렉터리(`PGDATA`, 기본 `/var/lib/postgresql/data`)가 named
-volume에 있으면, Devtools는 그 볼륨이 처음 받은 시크릿과 profile이 지금 가진 시크릿을 값이 아니라
+volume이나 프로젝트 폴더에 있으면, Devtools는 그 데이터가 처음 받은 시크릿과 profile이 지금 가진 시크릿을 값이 아니라
 저장된 값의 ID와 버전으로 기록한다. 시크릿을 바꾸면 컨테이너는 새 파일을 받지만 데이터베이스는 처음
 암호를 유지하므로, `project up`과 `project status`가 이를 알리고 `project password NAME` 하나를
 안내한다. 이 명령은 실행 중인 컨테이너 안에서 받은 파일로 해당 role(`POSTGRES_USER`, 기본

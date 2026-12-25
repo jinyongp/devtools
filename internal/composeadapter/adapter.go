@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -223,8 +224,16 @@ type serviceVolume struct {
 		Size json.RawMessage `json:"size"`
 		Mode json.RawMessage `json:"mode"`
 	} `json:"tmpfs"`
-	// Options of mount types Devtools rejects by type, with a clearer reason.
-	Bind  json.RawMessage `json:"bind"`
+	Bind *struct {
+		// Compose prints create_host_path only when it is off.
+		CreateHostPath *bool  `json:"create_host_path"`
+		Propagation    string `json:"propagation"`
+		SELinux        string `json:"selinux"`
+		Recursive      string `json:"recursive"`
+	} `json:"bind"`
+	// Consistency has no effect on any current engine.
+	Consistency string `json:"consistency"`
+	// Options of a mount type Devtools rejects by type, with a clearer reason.
 	Image json.RawMessage `json:"image"`
 }
 
@@ -303,6 +312,7 @@ func (m *Model) Check(p project.Context) []dockerspec.Rejection {
 	targets := Targets(p)
 	reserved := m.Reserved()
 	var out []dockerspec.Rejection
+	var specs []dockerspec.Spec
 	for _, name := range sortedKeys(targets) {
 		spec, rejections := m.decode(name, targets, p)
 		if len(rejections) == 0 {
@@ -310,10 +320,38 @@ func (m *Model) Check(p project.Context) []dockerspec.Rejection {
 			spec.Kind = dockerspec.KindService
 			rejections = spec.Validate(reserved)
 		}
+		specs = append(specs, spec)
 		out = append(out, rejections...)
 	}
+	out = append(out, checkBinds(specs)...)
 	out = append(out, m.checkGraph(targets)...)
-	return append(out, m.checkNetworks(targets)...)
+	return append(out, m.checkNetworks(p, targets)...)
+}
+
+// checkBinds rejects a mount of a path inside a folder that some service
+// mounts writable. That service could replace the path with a link, and the
+// engine follows links again at every start: the mount would then reach
+// anywhere on the host.
+func checkBinds(specs []dockerspec.Spec) []dockerspec.Rejection {
+	var out []dockerspec.Rejection
+	for _, spec := range specs {
+		for i, v := range spec.Volumes {
+			if v.Type != "bind" {
+				continue
+			}
+			for _, other := range specs {
+				at := slices.IndexFunc(other.Volumes, func(o dockerspec.Volume) bool {
+					return o.Type == "bind" && !o.ReadOnly && dockerspec.Below(v.Path, o.Path)
+				})
+				if at < 0 {
+					continue
+				}
+				out = append(out, dockerspec.Rejection{Service: spec.Service, Field: fmt.Sprintf("volumes[%d]", i), Reason: fmt.Sprintf("mounts %s inside %s, which %s mounts writable and could replace with a link out of the project; make that mount read_only or keep the two folders apart", v.Folder(), other.Volumes[at].Folder(), other.Service)})
+				break
+			}
+		}
+	}
+	return out
 }
 
 // Reserved lists volumes mounted by services outside profile `managed`, such
@@ -475,10 +513,11 @@ func (m *Model) decode(name string, targets map[string]string, p project.Context
 		switch {
 		case !declared:
 			reject("networks."+key, "is not declared in the Compose file")
-		case top.External:
-			reject("networks."+key, "is external; managed services use project networks only")
+		case top.External && contains([]string{"host", "none", "bridge", "default"}, top.Name):
+			// These share the host's network, or have no names to resolve.
+			reject("networks."+key, "is the engine's own network %q; use one made with `docker network create`", top.Name)
 		default:
-			network := dockerspec.Network{Name: top.Name}
+			network := dockerspec.Network{Name: top.Name, External: top.External}
 			if n := svc.Networks[key]; n != nil {
 				network.Aliases = unescapeAll(n.Aliases)
 			}
@@ -510,9 +549,29 @@ func (m *Model) decode(name string, targets map[string]string, p project.Context
 			}
 			spec.Volumes = append(spec.Volumes, dockerspec.Volume{Type: "tmpfs", Target: unescape(v.Target), ReadOnly: v.ReadOnly})
 		case "bind":
-			reject(field, "is a host mount; managed services use named volumes, tmpfs, or develop.watch")
+			create := true
+			if b := v.Bind; b != nil {
+				if b.Propagation != "" && b.Propagation != "rprivate" || b.SELinux != "" || b.Recursive != "" {
+					reject(field, "bind options other than create_host_path are not supported; remove propagation, selinux (z, Z) and recursive")
+					continue
+				}
+				create = b.CreateHostPath == nil || *b.CreateHostPath
+			}
+			// The path a link leads to is mounted, so the link cannot be
+			// pointed elsewhere later. Host paths outside the checkout are
+			// not visible here, and Compose resolved `~` for this container.
+			source := unescape(v.Source)
+			relative, inside := m.inside(source)
+			if inside {
+				relative, inside = within(m.Directory, realPath(source))
+			}
+			if !inside {
+				reject(field, "mounts %s, which is not inside the project directory; use a path like ./data, a named volume or tmpfs", source)
+				continue
+			}
+			spec.Volumes = append(spec.Volumes, dockerspec.Volume{Type: "bind", Path: filepath.ToSlash(relative), Create: create, Target: unescape(v.Target), ReadOnly: v.ReadOnly})
 		default:
-			reject(field, "type %q is not supported; use a named volume or tmpfs", v.Type)
+			reject(field, "type %q is not supported; use a named volume, a project folder or tmpfs", v.Type)
 		}
 	}
 	secretEnv := map[string]string{}
@@ -649,8 +708,8 @@ func (m *Model) buildIgnore(raw json.RawMessage) (*dockerspec.BuildIgnore, error
 
 // checkNetworks rejects a network that only managed services use: Compose
 // creates a network when it starts a service on it, and it starts none of
-// these.
-func (m *Model) checkNetworks(targets map[string]string) []dockerspec.Rejection {
+// these. An external network is made by someone else.
+func (m *Model) checkNetworks(p project.Context, targets map[string]string) []dockerspec.Rejection {
 	created := map[string]bool{}
 	members := func(fields map[string]json.RawMessage) []string {
 		var networks map[string]json.RawMessage
@@ -669,10 +728,25 @@ func (m *Model) checkNetworks(targets map[string]string) []dockerspec.Rejection 
 	var out []dockerspec.Rejection
 	for _, service := range sortedKeys(targets) {
 		for _, name := range members(m.services[service]) {
-			if !created[name] {
+			if !created[name] && !m.networks[name].External {
 				out = append(out, dockerspec.Rejection{Service: service, Field: "networks." + name, Reason: "is used only by managed services, so Compose never creates it; add it to the networks of the devtools service"})
 			}
 		}
+	}
+	// A service on external networks alone may be out of the gateway's reach.
+	settings := project.Ingress{}
+	if p.Ingress != nil {
+		settings = *p.Ingress
+	}
+	gateway := settings.WithDefaults().Service
+	reach := members(m.services[gateway])
+	for _, name := range sortedKeys(p.DockerProxies) {
+		service := p.DockerProxies[name].Compose.Service
+		joined := members(m.services[service])
+		if targets[service] == "" || len(joined) == 0 || slices.ContainsFunc(joined, func(n string) bool { return contains(reach, n) }) {
+			continue
+		}
+		out = append(out, dockerspec.Rejection{Service: service, Field: "networks", Reason: fmt.Sprintf("share none with %s, so proxies.%s cannot reach it; add a network of %s to it", gateway, name, gateway)})
 	}
 	return out
 }

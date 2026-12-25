@@ -99,6 +99,52 @@ func TestNetworksOfOtherProjectsHoldTheStart(t *testing.T) {
 	}
 }
 
+// An external network connects projects. One that is missing is named with
+// the command that creates it, and a name another project already answers to
+// there holds the start without touching that project.
+func TestExternalNetworkJoinsProjects(t *testing.T) {
+	f := newFixture(t)
+	shared, neighbor := f.project+"-shared", f.project+"-web-1"
+	t.Cleanup(func() {
+		_ = exec.Command("docker", "rm", "-f", neighbor).Run()
+		_ = exec.Command("docker", "network", "rm", shared).Run()
+	})
+	s := f.add("app", "sleep", "3600")
+	s.Networks = append(s.Networks, dockerspec.Network{Name: shared, Aliases: []string{"shop-app"}, External: true})
+	f.specs["app"] = s
+	r := f.must("up", []string{"app"}, request())
+	if statuses(r) != "app=held" || !strings.Contains(r.Items[0].Reason, "external network "+shared+" does not exist") {
+		t.Fatalf("missing network: %+v", r)
+	}
+	docker(t, r.Items[0].Next[1:]...)
+	docker(t, "run", "-d", "--name", neighbor, "--network", shared, "--network-alias", "app", "--label", dockerspec.LabelProject+"=web", "--label", dockerspec.LabelService+"=front", testImage, "sleep", "300")
+	r = f.must("up", []string{"app"}, request())
+	if statuses(r) != "app=held" || !strings.Contains(r.Items[0].Reason, "service front of Compose project web also answers to app on external network "+shared) || strings.Contains(strings.Join(r.Items[0].Next, " "), "rm") {
+		t.Fatalf("shared name: %+v", r)
+	}
+	docker(t, "network", "disconnect", shared, neighbor)
+	// A container answers to its own name as well.
+	docker(t, "network", "connect", "--alias", "front", shared, neighbor)
+	s.Networks[1].Aliases = []string{"shop-app", neighbor}
+	r = f.must("up", []string{"app"}, request())
+	if statuses(r) != "app=held" || !strings.Contains(r.Items[0].Reason, "also answers to "+neighbor) {
+		t.Fatalf("container name: %+v", r)
+	}
+	// A name used only on the project's own network does not clash there.
+	s.Networks[0].Aliases, s.Networks[1].Aliases = []string{"front"}, []string{"shop-app"}
+	r = f.must("up", []string{"app"}, request())
+	if statuses(r) != "app=started" {
+		t.Fatalf("own names: %+v", r)
+	}
+	docker(t, "exec", neighbor, "ping", "-c1", "shop-app")
+	docker(t, "exec", r.Items[0].ContainerID, "ping", "-c1", neighbor)
+	if r = f.must("up", []string{"app"}, request()); r.Items[0].Status != StatusReplaced && r.Items[0].Status != StatusRunning {
+		t.Fatalf("again: %+v", r)
+	}
+	f.must("down", []string{"app"}, request())
+	docker(t, "network", "inspect", shared)
+}
+
 // A request that failed halfway leaves nothing out of reach: status names
 // its container, and down without names or under a new name stops it.
 func TestDownStopsEverythingRecorded(t *testing.T) {

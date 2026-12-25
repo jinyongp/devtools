@@ -3,7 +3,9 @@ package dockerctl
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -133,6 +135,50 @@ func TestAChangedDatabasePasswordIsSetInTheDatabase(t *testing.T) {
 	if item, err := f.c.Password(ctx, "pg", password("second-pw", "value-1@2")); err != nil || !item.Changed {
 		t.Fatalf("set an unknown password: %v %+v", err, item)
 	}
+
+	// In a project folder the data is followed the same way. The folder was
+	// empty, so its password is known; emptied again, it starts over.
+	f.c.Checkout = f.workspace
+	if err := os.Mkdir(filepath.Join(f.workspace, "pg"), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	bound := pg
+	bound.Service, bound.Labels = "bound", dockerspec.ComposeLabels(f.project, "bound", "hash-bound")
+	bound.Volumes = []dockerspec.Volume{{Type: "bind", Path: "pg", Target: "/var/lib/postgresql"}}
+	f.specs["bound"] = bound
+	upBound := func(value, source string) Item {
+		t.Helper()
+		in := password(value, source)["pg"]
+		r, err := f.deliver("up", []string{"bound"}, map[string]dockerlaunch.Input{"bound": in})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Items[0]
+	}
+	if item := upBound("one-pw", "value-1@1"); item.Status != StatusStarted || item.Reason != "" || !login(item.ContainerID, "one-pw") {
+		t.Fatalf("empty folder: %+v", item)
+	}
+	if item := upBound("two-pw", "value-1@2"); !strings.Contains(item.Reason, "PostgreSQL in folder ./pg keeps the password") || !login(item.ContainerID, "one-pw") {
+		t.Fatalf("changed password in a folder: %+v", item)
+	}
+	f.must("down", []string{"bound"}, request())
+	docker(t, "run", "--rm", "-v", f.workspace+":/w", testImage, "find", "/w/pg", "-mindepth", "1", "-delete")
+	if item := upBound("two-pw", "value-1@2"); item.Reason != "" || !login(item.ContainerID, "two-pw") {
+		t.Fatalf("emptied folder: %+v", item)
+	}
+	// Once the record is dropped because another profile used the folder, a
+	// later request does not rebuild it from what the old container found.
+	later, err := f.c.Store.Project(f.project, f.c.EngineID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(later.DBAuth, "bound")
+	inputs := map[string]dockerlaunch.Input{"bound": password("two-pw", "value-1@2")["pg"]}
+	if err := f.c.followDBAuth(ctx, &later, Request{Op: "up", RequestID: request(), Inputs: inputs}, nil); err != nil || later.DBAuth["bound"].Volume != "./pg" || later.DBAuth["bound"].Initialized != "" {
+		t.Fatalf("rebuilt record: %v %+v", err, later.DBAuth["bound"])
+	}
+	f.must("down", []string{"bound"}, request())
+	docker(t, "run", "--rm", "-v", f.workspace+":/w", testImage, "find", "/w/pg", "-mindepth", "1", "-delete")
 
 	// The volume is lost while the password moves on: the hold keeps the
 	// guidance that resolves it, and the new volume starts from the file.

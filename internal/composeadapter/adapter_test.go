@@ -247,15 +247,122 @@ func TestSpecKeepsRemovedImageSettings(t *testing.T) {
 	}
 }
 
+// Compose never creates an external network, so no Compose service has to be
+// on it, but the gateway must still reach what it serves.
+func TestExternalNetworks(t *testing.T) {
+	on := func(networks ...string) (dockerspec.Spec, []dockerspec.Rejection) {
+		m := edit(t, func(s map[string]map[string]any, top map[string]any) {
+			top["networks"].(map[string]any)["team"] = map[string]any{"name": "team-net", "external": true}
+			joined := map[string]any{}
+			for _, name := range networks {
+				joined[name] = map[string]any{"aliases": []any{"shop-api"}}
+			}
+			s["api"]["networks"] = joined
+		})
+		p := shopContext(map[string]string{"api": "api", "db": "db"})
+		p.DockerProxies = map[string]project.Proxy{"shop": {Compose: &project.ComposeEndpoint{Service: "api", Port: 80}}}
+		if out := m.Check(p); len(out) > 0 {
+			return dockerspec.Spec{}, out
+		}
+		return m.Spec(p, "api", dockerspec.KindService)
+	}
+	spec, out := on("default", "team")
+	want := []dockerspec.Network{{Name: "shop_default", Aliases: []string{"shop-api"}}, {Name: "team-net", Aliases: []string{"shop-api"}, External: true}}
+	if len(out) > 0 || !reflect.DeepEqual(spec.Networks, want) {
+		t.Fatalf("%+v %v", spec.Networks, out)
+	}
+	if _, out := on("team"); len(out) != 1 || !strings.Contains(out[0].Error(), "networks share none with devtools, so proxies.shop cannot reach it") {
+		t.Fatalf("unreachable proxy: %v", out)
+	}
+}
+
+func bind(source string, readOnly bool) map[string]any {
+	return map[string]any{"type": "bind", "source": source, "target": "/data", "read_only": readOnly, "bind": map[string]any{}}
+}
+
+// A bound folder is recorded by where it really is in the project, and one
+// a link leads out of the project is refused.
+func TestBindsStayInTheProject(t *testing.T) {
+	root := realPath(t.TempDir())
+	outside := t.TempDir()
+	for _, dir := range []string{"data/pg", "conf"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{"in": "data", "out": outside, "data/up": "../../"} {
+		if err := os.Symlink(target, filepath.Join(root, link)); err != nil {
+			t.Skip("no symbolic links here:", err)
+		}
+	}
+	check := func(volumes ...any) ([]dockerspec.Volume, []dockerspec.Rejection) {
+		t.Helper()
+		m := edit(t, func(s map[string]map[string]any, _ map[string]any) {
+			delete(s["api"], "develop")
+			s["api"]["volumes"] = volumes
+		})
+		m.Directory, m.lexical = root, root
+		p := shopContext(map[string]string{"api": "api", "db": "db"})
+		if out := m.Check(p); len(out) > 0 {
+			return nil, out
+		}
+		spec, out := m.Spec(p, "api", dockerspec.KindService)
+		return spec.Volumes, out
+	}
+	fixed := bind(filepath.Join(root, "conf"), true)
+	fixed["target"], fixed["bind"], fixed["consistency"] = "/conf", map[string]any{"create_host_path": false}, "cached"
+	all := bind(root, true)
+	all["target"] = "/all"
+	got, rejections := check(bind(filepath.Join(root, "in", "pg"), false), fixed, all)
+	want := []dockerspec.Volume{
+		{Type: "bind", Path: "data/pg", Create: true, Target: "/data"},
+		{Type: "bind", Path: "conf", Target: "/conf", ReadOnly: true},
+		{Type: "bind", Path: ".", Create: true, Target: "/all", ReadOnly: true},
+	}
+	if len(rejections) > 0 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v %v", got, rejections)
+	}
+	for _, source := range []string{"out", "out/new", "data/up"} {
+		if _, rejections := check(bind(filepath.Join(root, source), true)); len(rejections) != 1 || !strings.Contains(rejections[0].Error(), "not inside the project directory") {
+			t.Errorf("%s: %v", source, rejections)
+		}
+	}
+}
+
 func TestCheckRejectsBeforeEffects(t *testing.T) {
 	cases := []struct {
 		name, want string
 		targets    map[string]string
 		change     func(map[string]map[string]any, map[string]any)
 	}{
-		{"host mount", `"api": volumes[0] is a host mount`, nil, func(s map[string]map[string]any, _ map[string]any) {
+		{"host mount", `"api": volumes[0] mounts /srv, which is not inside the project directory`, nil, func(s map[string]map[string]any, _ map[string]any) {
 			// Compose v5.1.3 emits an empty bind object for every bind mount.
-			s["api"]["volumes"] = []any{map[string]any{"type": "bind", "source": "/srv", "target": "/data", "bind": map[string]any{}}}
+			s["api"]["volumes"] = []any{bind("/srv", false)}
+		}},
+		{"checkout writable", `"api": volumes[0] mounts . writable, which would let the container change what devtools, Compose or Git run on the host`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["volumes"] = []any{bind("/workspace", false)}
+		}},
+		{"hooks writable", `"api": volumes[0] mounts ./.git/hooks writable`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["volumes"] = []any{bind("/workspace/.git/hooks", false)}
+		}},
+		{"Compose file writable", `"api": volumes[0] mounts ./Compose.yaml writable`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["volumes"] = []any{bind("/workspace/Compose.yaml", false)}
+		}},
+		{"Windows separators", `"api": volumes[0] path "data\\..\\..\\secret" means something else on some hosts`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["volumes"] = []any{bind(`/workspace/data\..\..\secret`, true)}
+		}},
+		{"Windows trailing dot", `"api": volumes[0] path ".git./hooks" means something else on some hosts`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["volumes"] = []any{bind("/workspace/.git./hooks", false)}
+		}},
+		{"Windows short name", `"api": volumes[0] mounts ./GIT~1/hooks writable`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["volumes"] = []any{bind("/workspace/GIT~1/hooks", false)}
+		}},
+		{"bind options", `"api": volumes[0] bind options other than create_host_path are not supported`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["volumes"] = []any{map[string]any{"type": "bind", "source": "/workspace/x", "target": "/data", "bind": map[string]any{"selinux": "z"}}}
+		}},
+		{"replaceable mount", `"db": volumes[0] mounts ./files/sub inside ./files, which api mounts writable`, nil, func(s map[string]map[string]any, _ map[string]any) {
+			s["api"]["volumes"] = []any{bind("/workspace/files", false)}
+			s["db"]["volumes"] = []any{bind("/workspace/files/sub", true)}
 		}},
 		{"published port", `"api": ports is not supported for managed services; publish through proxies.NAME.compose`, nil, func(s map[string]map[string]any, _ map[string]any) {
 			s["api"]["ports"] = []any{map[string]any{"target": 80, "published": "8080"}}
@@ -315,8 +422,8 @@ func TestCheckRejectsBeforeEffects(t *testing.T) {
 		{"unmapped secret", `"api": secrets[0] secret "token" reads OTHER, which [compose] secret_env does not map`, nil, func(_ map[string]map[string]any, top map[string]any) {
 			top["secrets"].(map[string]any)["token"] = map[string]any{"name": "shop_token", "environment": "OTHER"}
 		}},
-		{"external network", `"api": networks.default is external`, nil, func(_ map[string]map[string]any, top map[string]any) {
-			top["networks"] = map[string]any{"default": map[string]any{"name": "shared", "external": true}}
+		{"engine network", `"api": networks.default is the engine's own network "host"`, nil, func(_ map[string]map[string]any, top map[string]any) {
+			top["networks"] = map[string]any{"default": map[string]any{"name": "host", "external": true}}
 		}},
 		{"nested option", `"api": uses an option Devtools cannot map: unknown field "ipv4_address"`, nil, func(s map[string]map[string]any, _ map[string]any) {
 			s["api"]["networks"] = map[string]any{"default": map[string]any{"ipv4_address": "172.20.0.5"}}

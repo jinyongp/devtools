@@ -8,21 +8,20 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/jinyongp/devtools/internal/dockerspec"
 )
 
 // Workspace is where both Docker mode services mount the host checkout
 // read-only.
 const Workspace = "/workspace"
 
-// composeFiles are the names Compose looks for in a project directory.
-var composeFiles = []string{"compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml", "compose.override.yaml", "compose.override.yml", "docker-compose.override.yaml", "docker-compose.override.yml"}
-
 // CheckWorkspace opens the files Docker mode reads from the checkout. The
 // image runs as UID 1000, so a file only its host owner may read is
 // unreadable here even though it works on the host.
 func CheckWorkspace(root string, watched []string) *Condition {
 	required := []string{"devtools.toml"}
-	optional := append([]string{".env"}, composeFiles...)
+	optional := append([]string{".env"}, dockerspec.ComposeFiles...)
 	for _, name := range required {
 		if c := readable(root, name, true); c != nil {
 			return c

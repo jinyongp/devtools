@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"strings"
 
 	"github.com/jinyongp/devtools/internal/dockerengine"
 	"github.com/jinyongp/devtools/internal/dockerlaunch"
@@ -35,14 +36,16 @@ func (c *Controller) dbAuth(ctx context.Context, e Execution, injected []string)
 // trackDBAuth brings a service's record up to the stored value its input
 // names now. A data volume seen for the first time was initialized with the
 // file its container received only when Devtools created it and that
-// container is the first that ran on it; otherwise which password it keeps
-// is not known.
+// container is the first that ran on it, or when it is a project folder that
+// was empty before the container; otherwise which password it keeps is not
+// known.
 func trackDBAuth(state *ProjectState, e Execution, auth dockerspec.DBAuth, source string, first bool) DBAuthRecord {
 	volume := e.Volumes[auth.Volume]
 	rec, ok := state.DBAuth[e.Service]
 	if !ok || rec.Volume != volume {
 		initialized := ""
-		if created, ok := state.Volumes[auth.Volume]; ok && created.Name == volume && first && e.Input != nil {
+		created, ok := state.Volumes[auth.Volume]
+		if (ok && created.Name == volume && first || contains(e.Empty, auth.Volume)) && e.Input != nil {
 			initialized = e.Input.Sources[auth.Secret]
 		}
 		rec = DBAuthRecord{Volume: volume, Initialized: initialized}
@@ -99,6 +102,12 @@ func (c *Controller) followDBAuth(ctx context.Context, state *ProjectState, r Re
 		if err != nil || !ok || source == "" {
 			continue
 		}
+		// Only the request that started a container on an empty folder knows
+		// what the database there was initialized with: by a later one,
+		// another profile may have used the folder.
+		if e.RequestID != r.RequestID {
+			e.Empty = nil
+		}
 		first, err := c.firstOn(e, auth.Volume)
 		if err != nil {
 			return err
@@ -126,12 +135,20 @@ func (c *Controller) followDBAuth(ctx context.Context, state *ProjectState, r Re
 	return c.Store.SaveProject(*state)
 }
 
+// place names where a record's database keeps its data.
+func (r DBAuthRecord) place() string {
+	if strings.HasPrefix(r.Volume, "./") {
+		return "folder " + r.Volume
+	}
+	return "volume " + r.Volume
+}
+
 // dbAuthNotice explains a data volume that keeps an earlier password, with
 // the one command that moves it on.
 func (c *Controller) dbAuthNotice(e Execution, rec DBAuthRecord) (string, []string) {
-	lead := "secret " + rec.Auth.Vault + " changed, and PostgreSQL in volume " + rec.Volume + " keeps the password it was initialized with"
+	lead := "secret " + rec.Auth.Vault + " changed, and PostgreSQL in " + rec.place() + " keeps the password it was initialized with"
 	if rec.Initialized == "" {
-		lead = "volume " + rec.Volume + " existed before Devtools followed its PostgreSQL password, so it may keep an earlier one than secret " + rec.Auth.Vault
+		lead = rec.place() + " existed before Devtools followed its PostgreSQL password, so it may keep an earlier one than secret " + rec.Auth.Vault
 	}
 	if e.Input == nil || e.Input.Sources[rec.Auth.Secret] != rec.Current {
 		var args []string
@@ -220,7 +237,7 @@ func (c *Controller) Password(ctx context.Context, command string, inputs map[st
 		return Item{}, err
 	}
 	if rec.Current == rec.Initialized && rec.Initialized != "" {
-		item.Reason = "PostgreSQL in volume " + rec.Volume + " already uses secret " + auth.Vault
+		item.Reason = "PostgreSQL in " + rec.place() + " already uses secret " + auth.Vault
 		return item, nil
 	}
 	if e.Input == nil || e.Input.Sources[auth.Secret] != rec.Current {
@@ -260,6 +277,6 @@ func (c *Controller) Password(ctx context.Context, command string, inputs map[st
 		return Item{}, err
 	}
 	item.Changed = true
-	item.Reason = "PostgreSQL in volume " + rec.Volume + " now uses secret " + auth.Vault
+	item.Reason = "PostgreSQL in " + rec.place() + " now uses secret " + auth.Vault
 	return item, nil
 }

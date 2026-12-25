@@ -86,7 +86,7 @@ services:
     pids_limit: 50
     read_only: true
     tmpfs: ["/tmp:mode=1777"]
-    volumes: ["starts:/starts"]
+    volumes: ["./starts:/starts", "./devtools.toml:/etc/devtools.toml:ro"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     extra_hosts: ["host.docker.internal:host-gateway"]
@@ -104,7 +104,7 @@ services:
 secrets:
   db_password: {environment: DVT_DB_PASSWORD}
 networks: {project: {}}
-volumes: {devtools-state: {}, controller-state: {}, control: {}, db-data: {}, starts: {}}
+volumes: {devtools-state: {}, controller-state: {}, control: {}, db-data: {}}
 """
 
 CONFIG = """
@@ -149,6 +149,10 @@ class Fixture:
         self.name = "dvtv-" + secrets.token_hex(4)
         self.root = Path(tempfile.mkdtemp(prefix=self.name + "-"))
         self.root.chmod(0o755)
+        # The service that writes here runs without the right to pass over
+        # the owner of a folder.
+        (self.root / "starts").mkdir()
+        (self.root / "starts").chmod(0o777)
         self.canaries = []
         socket = os.environ.get("DVT_DOCKER_SOCKET", "/var/run/docker.sock")
         gid = sh("docker", "run", "--rm", "-v", socket + ":/s", "busybox:1.37", "stat", "-c", "%g", "/s").stdout.strip()
@@ -299,6 +303,8 @@ def hardened_service_restarts_with_values(f):
     limits = sh("docker", "inspect", container, "--format", "{{.HostConfig.Memory}} {{.HostConfig.PidsLimit}} {{.HostConfig.RestartPolicy.Name}}").stdout.strip()
     expect(limits == "67108864 50 unless-stopped", f"limits {limits}")
     sh("docker", "stop", container)
+    expect((f.root / "starts" / "log").read_text() == "x\n" * 3, "the bound project folder does not hold what the service wrote")
+    expect(sh("docker", "cp", container + ":/etc/devtools.toml", "-").returncode == 0, "the bound file is not mounted")
     code = sh("docker", "inspect", container, "--format", "{{.State.ExitCode}}").stdout.strip()
     expect(code == "0", f"a stop did not reach the hardened service: exit code {code}")
     f.api("project", "down", "hardened")

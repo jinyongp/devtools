@@ -234,8 +234,13 @@ type Mount struct {
 	Source        string         `json:"Source,omitempty"`
 	Target        string         `json:"Target"`
 	ReadOnly      bool           `json:"ReadOnly,omitempty"`
+	BindOptions   *BindOptions   `json:"BindOptions,omitempty"`
 	VolumeOptions *VolumeOptions `json:"VolumeOptions,omitempty"`
 	TmpfsOptions  *TmpfsOptions  `json:"TmpfsOptions,omitempty"`
+}
+
+type BindOptions struct {
+	CreateMountpoint bool `json:"CreateMountpoint,omitempty"`
 }
 
 type VolumeOptions struct {
@@ -288,15 +293,21 @@ type Container struct {
 	Config struct {
 		Labels map[string]string `json:"Labels"`
 	} `json:"Config"`
+	HostConfig struct {
+		Mounts []Mount  `json:"Mounts"`
+		Binds  []string `json:"Binds"`
+	} `json:"HostConfig"`
 	Mounts []struct {
 		Type        string `json:"Type"`
 		Name        string `json:"Name"`
+		Source      string `json:"Source"`
 		Destination string `json:"Destination"`
 	} `json:"Mounts"`
 	NetworkSettings struct {
 		Networks map[string]struct {
 			NetworkID string   `json:"NetworkID"`
 			Aliases   []string `json:"Aliases"`
+			DNSNames  []string `json:"DNSNames"`
 		} `json:"Networks"`
 		// Ports maps "8443/tcp" to the host addresses that reach it.
 		Ports map[string][]struct {
@@ -304,6 +315,29 @@ type Container struct {
 			HostPort string `json:"HostPort"`
 		} `json:"Ports"`
 	} `json:"NetworkSettings"`
+}
+
+// BindSource is the host path bound at target, as the client that created
+// the container gave it. The engine's own view of it may name a path only its
+// virtual machine has, so that is the fallback.
+func (c Container) BindSource(target string) string {
+	for _, m := range c.HostConfig.Mounts {
+		if m.Type == "bind" && m.Target == target {
+			return m.Source
+		}
+	}
+	for _, bind := range c.HostConfig.Binds {
+		// SOURCE:TARGET[:OPTIONS], where a Windows source has a colon itself.
+		if at := strings.LastIndex(bind, ":"+target); at > 0 && (at+1+len(target) == len(bind) || bind[at+1+len(target)] == ':') {
+			return bind[:at]
+		}
+	}
+	for _, m := range c.Mounts {
+		if m.Type == "bind" && m.Destination == target {
+			return m.Source
+		}
+	}
+	return ""
 }
 
 // Started reports when the engine last started the container; zero when it

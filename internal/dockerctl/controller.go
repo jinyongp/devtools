@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -72,6 +73,9 @@ type Controller struct {
 	EngineID string
 	// Workspace is the read-only checkout the sources are copied from.
 	Workspace string
+	// Checkout is where Workspace is on the engine's host; empty asks the
+	// engine what it mounted there.
+	Checkout string
 	// Guide is the in-container command prefix for guidance:
 	// docker compose -p <project> exec devtools dvt.
 	Guide []string
@@ -530,7 +534,7 @@ func (c *Controller) pin(e *Execution, input Prepared, r Request) bool {
 		return false
 	}
 	spec.Engine, spec.Kind = c.EngineID, e.Kind
-	e.Spec, e.Volumes, e.Input = spec, nil, inputRecord(spec, r)
+	e.Spec, e.Volumes, e.Empty, e.Input = spec, nil, nil, inputRecord(spec, r)
 	return true
 }
 
@@ -1026,6 +1030,12 @@ func (c *Controller) volumes(ctx context.Context, state *ProjectState, e *Execut
 		e.Volumes = map[string]string{}
 	}
 	for _, v := range e.Spec.Volumes {
+		if v.Type == "bind" {
+			if held, err := c.folder(ctx, state, e, v); err != nil || held != nil {
+				return held, err
+			}
+			continue
+		}
 		// A volume without a name is the container's own and goes with it.
 		if v.Type != "volume" || v.Name == "" || e.Volumes[v.Name] != "" {
 			continue
@@ -1089,6 +1099,11 @@ func (c *Controller) volumes(ctx context.Context, state *ProjectState, e *Execut
 		}
 		e.Volumes[v.Name] = name
 	}
+	if slices.ContainsFunc(e.Spec.Volumes, func(v dockerspec.Volume) bool { return v.Type == "bind" }) {
+		if err := c.Store.SaveProject(*state); err != nil {
+			return nil, err
+		}
+	}
 	return nil, c.Store.SaveExecution(*e)
 }
 
@@ -1101,18 +1116,6 @@ func contains(list []string, value string) bool {
 	return false
 }
 
-func (c *Controller) aliases(spec dockerspec.Spec) []string {
-	out := []string{spec.Service}
-	for _, n := range spec.Networks {
-		for _, a := range n.Aliases {
-			if !contains(out, a) {
-				out = append(out, a)
-			}
-		}
-	}
-	return out
-}
-
 // networks holds an execution whose network Compose has not created, or
 // that is another project's: its names would resolve there.
 func (c *Controller) networks(ctx context.Context, e *Execution) (*Item, error) {
@@ -1120,6 +1123,10 @@ func (c *Controller) networks(ctx context.Context, e *Execution) (*Item, error) 
 		network, err := c.Engine.InspectNetwork(ctx, n.Name)
 		reason := ""
 		switch {
+		case n.External && dockerengine.IsNotFound(err):
+			return &Item{Status: StatusHeld, Reason: fmt.Sprintf("external network %s does not exist; create it, or start the project that does", n.Name), Next: []string{"docker", "network", "create", n.Name}}, nil
+		case n.External && err == nil:
+			continue
 		case dockerengine.IsNotFound(err):
 			reason = fmt.Sprintf("Compose network %s does not exist; Compose creates it when a service on it starts", n.Name)
 		case err != nil:
@@ -1158,7 +1165,6 @@ func (c *Controller) overlap(ctx context.Context, e *Execution) (*Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	names := c.aliases(e.Spec)
 	hold := func(id, why string) (*Item, error) {
 		reason := fmt.Sprintf("container %s %s and Devtools has no record of it", short(id), why)
 		if profile, ok := elsewhere.Containers[id]; ok {
@@ -1191,12 +1197,22 @@ func (c *Controller) overlap(ctx context.Context, e *Execution) (*Item, error) {
 			if err != nil {
 				return nil, c.engineFailure(err)
 			}
-			for _, endpoint := range ctr.NetworkSettings.Networks {
-				for _, alias := range endpoint.Aliases {
-					if contains(names, alias) {
-						return hold(ctr.ID, fmt.Sprintf("answers to %s on network %s", alias, n.Name))
-					}
+			// DNSNames also has the container's own name.
+			endpoint := ctr.NetworkSettings.Networks[n.Name]
+			for _, alias := range slices.Concat(endpoint.Aliases, endpoint.DNSNames) {
+				if alias != e.Service && !contains(n.Aliases, alias) {
+					continue
 				}
+				if other := ctr.Config.Labels[dockerspec.LabelProject]; n.External && other != c.Project {
+					// Someone else's, so not to be removed from here.
+					who := "container " + short(ctr.ID)
+					if other != "" {
+						who = "service " + ctr.Config.Labels[dockerspec.LabelService] + " of Compose project " + other
+					}
+					e.Reason = fmt.Sprintf("%s also answers to %s on external network %s, so requests to that name would reach either; rename one of the services or take one off the network, then start again", who, alias, n.Name)
+					return &Item{Status: StatusHeld, Reason: e.Reason, Next: c.again(e)}, c.Store.SaveExecution(*e)
+				}
+				return hold(ctr.ID, fmt.Sprintf("answers to %s on network %s", alias, n.Name))
 			}
 		}
 	}
@@ -1327,6 +1343,11 @@ func (c *Controller) create(ctx context.Context, e *Execution) (*Item, error) {
 		e.Spec.Image.ID, e.Spec.Image.Platform = image.ID, image.Platform()
 	}
 	config := c.config(e)
+	binds, err := c.bindMounts(ctx, e.Spec)
+	if err != nil {
+		return nil, err
+	}
+	config.HostConfig.Mounts = append(config.HostConfig.Mounts, binds...)
 	if e.Spec.NeedsInput() {
 		if held, err := c.launch(ctx, e, &config); err != nil || held != nil {
 			return held, err
@@ -1351,9 +1372,18 @@ func (c *Controller) create(ctx context.Context, e *Execution) (*Item, error) {
 		case dockerengine.Unreachable(err) || dockerengine.Unreachable(inspectErr):
 			return nil, c.engineFailure(err)
 		default:
-			reason := "the engine refused to create " + e.Service + ": " + oneLine(err.Error())
+			reason, next := "the engine refused to create "+e.Service+": "+oneLine(err.Error()), c.guide("docker", "serve", "check")
+			if len(binds) > 0 && strings.Contains(err.Error(), "bind source path does not exist") {
+				// A missing path was to be created, so it is in the checkout
+				// this process sees, unless it may not look there.
+				if folder := c.unseen(e.Spec); folder != "" {
+					e.Phase, e.Reason = PhaseFailed, folder+" does not exist, and Devtools may not look into the folder above it to create it; create it, then start again"
+					return &Item{Status: StatusFailed, Reason: e.Reason, Next: c.again(e)}, c.save(e, "")
+				}
+				reason, next = "the project directory is no longer where "+ControlService+" was created with it; recreate that service from the project directory, then start again: "+oneLine(err.Error()), []string{"docker", "compose", "-p", c.Project, "up", "-d", "--wait", "--force-recreate", ControlService}
+			}
 			e.Phase, e.Reason = PhaseFailed, reason
-			return &Item{Status: StatusFailed, Reason: reason, Next: c.guide("docker", "serve", "check")}, c.save(e, "")
+			return &Item{Status: StatusFailed, Reason: reason, Next: next}, c.save(e, "")
 		}
 	}
 	e.ContainerID, e.Phase = id, PhaseCreated
@@ -1371,17 +1401,20 @@ func (c *Controller) fill(ctx context.Context, e *Execution) (*Item, error) {
 		return nil, c.engineFailure(err)
 	}
 	for _, v := range e.Spec.Volumes {
-		if v.Type != "volume" || v.Name == "" {
+		name := e.Volumes[v.Name]
+		if v.Type == "bind" {
+			name = v.Folder()
+		} else if v.Type != "volume" || v.Name == "" {
 			continue
 		}
 		mounted := false
 		for _, m := range ctr.Mounts {
-			if m.Destination == v.Target && m.Name == e.Volumes[v.Name] {
+			if m.Destination == path.Clean(v.Target) && m.Type == v.Type && (v.Type == "bind" || m.Name == name) {
 				mounted = true
 			}
 		}
 		if !mounted {
-			return nil, fmt.Errorf("container %s does not mount %s at %s as recorded", short(e.ContainerID), e.Volumes[v.Name], v.Target)
+			return nil, fmt.Errorf("container %s does not mount %s at %s as recorded", short(e.ContainerID), name, v.Target)
 		}
 	}
 	if len(e.Spec.Sync) == 0 || e.Filled {
@@ -1434,7 +1467,11 @@ func (c *Controller) fill(ctx context.Context, e *Execution) (*Item, error) {
 			if readErr == nil && dockerengine.Unreachable(err) {
 				return nil, c.engineFailure(err)
 			}
-			return c.discard(ctx, e, fmt.Sprintf("copying %s to %s failed: %s", path.Join(".", s.Path), s.Target, oneLine(err.Error())), c.again(e))
+			reason := fmt.Sprintf("copying %s to %s failed: %s", path.Join(".", s.Path), s.Target, oneLine(err.Error()))
+			if errors.Is(readErr, fs.ErrPermission) {
+				reason += "; if the service does not need that path, such as another service's data, add it to ignore in develop.watch"
+			}
+			return c.discard(ctx, e, reason, c.again(e))
 		}
 	}
 	e.Filled = true

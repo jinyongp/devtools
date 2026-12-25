@@ -17,7 +17,8 @@ type DBAuth struct {
 	Vault  string `json:"vault"`
 	// Target is where the secret file is in the container.
 	Target string `json:"target"`
-	// Volume is the Compose volume that holds the data directory.
+	// Volume is the Compose volume that holds the data directory, or the
+	// project folder when it is bound to one.
 	Volume string `json:"volume"`
 	// Role is the PostgreSQL role the password belongs to.
 	Role string `json:"role"`
@@ -90,8 +91,14 @@ func (s Spec) PostgresAuth(imageEnv, injected []string) (DBAuth, bool) {
 	data = path.Clean(data)
 	for _, v := range s.Volumes {
 		target := path.Clean(v.Target)
-		if v.Type == "volume" && v.Name != "" && (data == target || strings.HasPrefix(data, target+"/")) {
+		if data != target && !strings.HasPrefix(data, target+"/") {
+			continue
+		}
+		switch {
+		case v.Type == "volume" && v.Name != "":
 			auth.Volume = v.Name
+		case v.Type == "bind":
+			auth.Volume = v.Folder()
 		}
 	}
 	if auth.Volume == "" {

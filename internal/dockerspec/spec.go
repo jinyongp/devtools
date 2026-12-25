@@ -85,13 +85,22 @@ type Binding struct {
 type Network struct {
 	Name    string   `json:"name"`
 	Aliases []string `json:"aliases,omitempty"`
+	// External is a network made outside this Compose project, which other
+	// projects may share.
+	External bool `json:"external,omitempty"`
 }
 
-// Volume is a named Devtools volume or a tmpfs. Name is the logical Compose
-// volume key; the engine volume name comes from VolumeName at creation.
+// Volume is a named Devtools volume, a tmpfs or a bind of a project path.
+// Name is the logical Compose volume key; the engine volume name comes from
+// VolumeName at creation.
 type Volume struct {
-	Type     string `json:"type"`
-	Name     string `json:"name,omitempty"`
+	Type string `json:"type"`
+	Name string `json:"name,omitempty"`
+	// Path is what a bind mounts, relative to the project directory; the
+	// control service finds that directory on the host at creation.
+	Path string `json:"path,omitempty"`
+	// Create makes a missing bind source a directory, as Compose does.
+	Create   bool   `json:"create,omitempty"`
 	Target   string `json:"target"`
 	ReadOnly bool   `json:"read_only,omitempty"`
 }
@@ -307,8 +316,17 @@ func (s Spec) Validate(reserved map[string]bool) []Rejection {
 			if v.Name != "" {
 				reject(field, "tmpfs cannot name a volume")
 			}
+		case "bind":
+			switch {
+			case !insideProject(v.Path):
+				reject(field, "path must stay inside the project directory")
+			case !portable(v.Path):
+				reject(field, "path %q means something else on some hosts; use / between names and none of \\ : or a trailing dot or space", v.Path)
+			case !v.ReadOnly && controls(v.Path):
+				reject(field, "mounts %s writable, which would let the container change what devtools, Compose or Git run on the host; add read_only: true or mount a subdirectory", v.Folder())
+			}
 		default:
-			reject(field, "type %q is not supported; use a named volume or tmpfs", v.Type)
+			reject(field, "type %q is not supported; use a named volume, a project folder or tmpfs", v.Type)
 		}
 		claim(field, v.Target)
 	}
@@ -356,11 +374,19 @@ func (s Spec) Validate(reserved map[string]bool) []Rejection {
 		if !contains(WatchActions, sync.Action) {
 			reject(field, "action %q is not supported; use %s", sync.Action, strings.Join(WatchActions, ", "))
 		}
-		if sync.Path == "" || path.IsAbs(sync.Path) || sync.Path != path.Clean(sync.Path) || sync.Path == ".." || strings.HasPrefix(sync.Path, "../") {
+		if !insideProject(sync.Path) {
 			reject(field, "path must stay inside the project directory")
 		}
 		if !path.IsAbs(sync.Target) {
 			reject(field, "target must be an absolute container path")
+		}
+		// Copied sources would land in the project folder itself, or in a
+		// read-only one.
+		for _, v := range s.Volumes {
+			to, at := path.Clean(sync.Target), path.Clean(v.Target)
+			if v.Type == "bind" && (to == at || strings.HasPrefix(to, at+"/") || strings.HasPrefix(at, to+"/")) {
+				reject(field, "target %s overlaps the mount of %s at %s; a mounted folder already shows changes, so watch only paths outside it", to, v.Folder(), at)
+			}
 		}
 		if (sync.Action == "sync+exec") != (len(sync.Exec) > 0) {
 			reject(field, "exec.command is required exactly for sync+exec")

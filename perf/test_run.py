@@ -14,6 +14,15 @@ import concurrent_edits
 
 
 class ConcurrentEditsTests(unittest.TestCase):
+    def test_pairing_omits_either_arm_failure_and_uses_summed_writer_time(self):
+        def sample(seconds, *holds):
+            return {"complete": True, "seconds": seconds, "requests": [
+                {"timing": {"profile.write.held": h}} for h in holds]}
+        samples = {"baseline": [sample(3, 2, 4), sample(1), {"complete":False}],
+                   "candidate": [sample(1, 1, 1), {"complete":False}, sample(100)]}
+        self.assertEqual(concurrent_edits.paired(samples)["ci95_s"], [-2, -2])
+        self.assertEqual(concurrent_edits.paired(samples, "profile.write.held")["median_delta_s"], -4e-9)
+
     def test_failed_batches_do_not_improve_latency(self):
         stats = concurrent_edits.summary([{"complete": False, "seconds": .001},
                                           {"complete": True, "seconds": 2, "requests": [{}, {}]}])

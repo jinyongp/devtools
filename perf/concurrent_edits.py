@@ -6,6 +6,7 @@ import json
 import math
 from pathlib import Path
 import platform
+import random
 import shutil
 import statistics
 import subprocess
@@ -26,13 +27,38 @@ def summary(samples):
     return result
 
 
-def call(binary, root, *args, context=None, profile="perf"):
+def paired(samples, field="seconds"):
+    # Keep the original pairing and arm direction for both latency and hold time.
+    deltas = []
+    for left, right in zip(samples["baseline"], samples["candidate"], strict=True):
+        if not left["complete"] or not right["complete"]:
+            continue
+        if field == "seconds":
+            deltas.append(right[field] - left[field])
+        elif all(any(field in row.get("timing", {}) for row in arm["requests"]) for arm in (left, right)):
+            def total(arm):
+                return sum(row["timing"].get(field, 0) for row in arm["requests"])
+            deltas.append((total(right) - total(left)) / 1e9)
+    if not deltas:
+        return None
+    rng = random.Random(30)
+    medians = sorted(statistics.median(rng.choices(deltas, k=len(deltas))) for _ in range(10000))
+    return {"pairs": len(deltas), "median_delta_s": statistics.median(deltas),
+            "ci95_s": [medians[249], medians[9749]]}
+
+
+def call(binary, root, *args, context=None, profile="perf", timing=None):
     env = run.isolated_env(root)
     if context:
         env["DEVTOOLS_TASK_CONTEXT"] = context
     p = subprocess.run([binary, "--format", "json", *args, "--profile", profile],
                        env=env, cwd=root, capture_output=True, timeout=90)
-    response = json.loads(p.stdout or p.stderr)
+    diagnostic, marker, observation = p.stderr.partition(b"\nDEVTOOLS_PERF ")
+    if marker and timing is not None:
+        for name, value in json.loads(observation).items():
+            previous = timing.get(name, 0)
+            timing[name] = max(value, previous) if name == "maxrss_kib" else previous + value
+    response = json.loads(p.stdout or diagnostic)
     if response["ok"] and not p.returncode:
         return response["data"]
     if p.returncode == 3 and response["error"]["code"] in ("revision_conflict", "value_revision_conflict"):
@@ -52,12 +78,16 @@ def measure(binary, root, ids, case, scoped):
             raise ValueError("cross requires three workers")
         cli("task", "add", "--title", "reader", profile="reader")
     claims = [cli("task", "claim", key) for key in ids] if case == "checkpoint" else []
+    timings = [{} for _ in ids]
     start = []
     gate = threading.Barrier(len(ids), action=lambda: start.append(time.monotonic()), timeout=30)
 
     def worker(i):
         key = ids[i]
         observed = cli("task", "show", key) if case == "edit" else None
+        def timed(*args, **opts):
+            return cli(*args, timing=timings[i], **opts)
+
         gate.wait()
         attempts = 0
         while True:
@@ -65,26 +95,26 @@ def measure(binary, root, ids, case, scoped):
             if case == "edit":
                 condition = ("--if-match", observed["item"]["edit_token"]) if scoped else (
                     "--if-revision", str(observed["revision"]))
-                value = cli("task", "update", key, "--title", f"edited-{i}", *condition)
+                value = timed("task", "update", key, "--title", f"edited-{i}", *condition)
             elif case == "add":
-                value = cli("task", "add", "--title", f"added-{i}")
+                value = timed("task", "add", "--title", f"added-{i}")
             elif case == "claim":
-                value = cli("task", "claim", key)
+                value = timed("task", "claim", key)
             elif case == "checkpoint":
-                value = cli("task", "checkpoint", claims[i]["run"]["id"], "--summary", f"step-{i}",
-                            context=claims[i]["context"])
+                value = timed("task", "checkpoint", claims[i]["run"]["id"], "--summary", f"step-{i}",
+                              context=claims[i]["context"])
             elif case == "history" or (case == "cross" and i == 0):
-                value = cli("task", "history", ids[0], "--limit", "5")
+                value = timed("task", "history", ids[0], "--limit", "5")
             elif case == "cross" and i == 2:
-                value = cli("task", "list", profile="reader")
+                value = timed("task", "list", profile="reader")
             elif case == "cross" or case == "value":
-                value = cli("var", "set", f"NAME_{i}", "--value", f"value-{i}", profile="writer")
+                value = timed("var", "set", f"NAME_{i}", "--value", f"value-{i}", profile="writer")
             else:
                 raise ValueError(case)
             if value is not None or attempts >= len(ids) + 1:
                 break
             if case == "edit":
-                observed = cli("task", "show", key)
+                observed = timed("task", "show", key)
         elapsed = time.monotonic() - start[0]
         return elapsed, attempts, value
 
@@ -104,7 +134,7 @@ def measure(binary, root, ids, case, scoped):
             valid = cli("var", "get", f"NAME_{i}", profile="writer")["value"] == f"value-{i}"
         else:
             valid = bool(value["items"])
-        return {"seconds": elapsed, "attempts": attempts, "ok": valid}
+        return {"seconds": elapsed, "attempts": attempts, "ok": valid, "timing": timings[i]}
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(ids)) as pool:
         results = list(pool.map(worker, range(len(ids))))
@@ -125,6 +155,7 @@ def main():
     parser.add_argument("--width", type=run.positive, default=8)
     parser.add_argument("--history", type=run.nonnegative, default=0)
     parser.add_argument("--completed", type=run.nonnegative, default=0)
+    parser.add_argument("--tail", type=run.nonnegative, default=0, help="Seed this many real mutations after the snapshot")
     parser.add_argument("--body-kib", type=run.nonnegative, default=0)
     parser.add_argument("--warmup", type=run.nonnegative, default=3)
     parser.add_argument("--runs", type=run.positive, default=30)
@@ -146,6 +177,9 @@ def main():
                                        "--completed-workstreams", str(a.completed)],
                                       cwd=run.REPO, env=run.isolated_env(original)))
         ids = rows["all_task_ids"][:a.width]
+        for n in range(a.tail):
+            if call(a.baseline, original, "task", "add", "--title", f"preload-{n}") is None:
+                raise RuntimeError("tail setup failed")
         print(json.dumps({"system": platform.platform(), "filesystem": run.execute(
             ["stat", "-f", "-c", "%T", temp]).strip(), "input": vars(a),
             "sha256": {k: hashlib.sha256(b.read_bytes()).hexdigest() for k, b in arms.items()}},
@@ -162,7 +196,11 @@ def main():
                     if pair >= 0:
                         samples[name].append(s)
                     print(json.dumps(dict(s, arm=name, pair=pair)), flush=True)
-        print(json.dumps({k: summary(v) for k, v in samples.items()}))
+        matched = [i for i in range(a.runs) if all(v[i]["complete"] for v in samples.values())]
+        result = {k: summary([v[i] for i in matched]) | {"failed_batches":sum(not r["complete"] for r in v)}
+                  for k, v in samples.items()}
+        result.update(latency=paired(samples), hold=paired(samples,"profile.write.held"))
+        print(json.dumps(result))
         if any(not r["complete"] for v in samples.values() for r in v):
             raise SystemExit(1)
 

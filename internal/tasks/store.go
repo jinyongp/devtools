@@ -389,7 +389,9 @@ func (s Store) publish(ctx context.Context, r Request, def *Definition, abbrevia
 	} else if changed && retries < 2 {
 		releaseGate()
 		releaseGate = nil
+		finish := progress.Measure(ctx, "task.reprepare")
 		candidate = prepareOn(ctx, r, candidate.base)
+		finish()
 		return s.publish(ctx, r, def, abbreviated, access, candidate, retries+1)
 	}
 	if probed.V3 != nil && candidate == nil {
@@ -595,7 +597,14 @@ func (s Store) publish(ctx context.Context, r Request, def *Definition, abbrevia
 	if candidate != nil && candidate.ready && candidate.run == contextRunID {
 		events, result, credential, err = candidate.events, candidate.result, candidate.credential, candidate.condition
 	} else {
+		var finish func()
+		if candidate != nil {
+			finish = progress.Measure(ctx, "task.reprepare")
+		}
 		events, result, credential, err = prepared.prepare(r, contextLookup)
+		if finish != nil {
+			finish()
+		}
 	}
 	if err != nil {
 		return nil, prepared.explain(r, err, s.Profile)

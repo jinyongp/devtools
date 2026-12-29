@@ -20,6 +20,37 @@ export PATH="$PWD/bin:$PATH"
 The runner looks for hyperfine on `PATH`, then in the ignored `bin/hyperfine`
 location; `--hyperfine` can select another executable.
 
+## Concurrent edits on Linux
+
+Build both CLIs with the same Go options and run the paired benchmark in
+this checkout. It creates a fresh copy of a private fixture for each arm.
+
+```sh
+python3 -B perf/concurrent_edits.py BASELINE CANDIDATE --size 1000 --width 8
+```
+
+The default run alternates arm order, warms up three pairs and records 30.
+`--strict` compares whole-profile guards on both arms. Without that flag
+the candidate uses the edit token. The batch timer starts when the writers
+have their initial observations. It includes retries and refreshes. Each
+successful write is read back separately. JSON lines retain failures, and
+only pairs with both arms verified enter the latency comparison. The
+reported difference is candidate minus baseline. Its percentile interval
+uses 10,000 paired bootstrap samples with a fixed seed.
+
+Use `--tail 255` to time the next write at the checkpoint boundary.
+`--case cross --width 3 --history 100000` runs a history query, an
+independent value write and a third profile read together.
+
+Run instrumentation separately. Build `go build -o bin/lockprobe ./perf/lockprobe`
+for each revision with the timing observer. For a baseline predating the
+observer, time acquisition and the corresponding release at the original
+maintenance and profile gates in a private source copy. Preserve the original
+locking order. Pass both probes in place of the normal binaries. The probes
+emit only fixed stage names, durations in nanoseconds, reevaluation counts
+and per-process peak RSS in KiB. Writer hold time sums all write leases for
+the batch, including failed attempts, before taking the paired difference.
+
 ## Start with the whole suite
 
 ```sh

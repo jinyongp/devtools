@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: releaseway/homebrew-actions
-          ref: 4ae725a5d94aa0eab7dc8a913011c4231fd38349 # v0.6.1
+          ref: 8af89f0c59c3bdfcf31afcc8e6d1c2e659f52690 # v0.8.0
           path: automation
           persist-credentials: false
       - id: invocation
@@ -60,7 +60,7 @@ jobs:
       FORMULA_CONTEXT: ${{ needs.generate.outputs.context }}
       INVOCATION_ID: ${{ needs.generate.outputs.invocation }}
       AUTOMATION_REPOSITORY: releaseway/homebrew-actions
-      AUTOMATION_SHA: 4ae725a5d94aa0eab7dc8a913011c4231fd38349
+      AUTOMATION_SHA: 8af89f0c59c3bdfcf31afcc8e6d1c2e659f52690
       PLATFORM: ${{ matrix.target.platform }}
       REQUESTED_RUNNER: ${{ matrix.target.runner }}
       FORMULA_PATH: tap/${{ needs.generate.outputs.formula-path }}
@@ -70,14 +70,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: releaseway/homebrew-actions
-          ref: 4ae725a5d94aa0eab7dc8a913011c4231fd38349 # v0.6.1
+          ref: 8af89f0c59c3bdfcf31afcc8e6d1c2e659f52690 # v0.8.0
           path: automation
           persist-credentials: false
       - name: Verify native job host
         run: ruby automation/internal/scripts/record-formula-validation.rb --host
       - name: Setup Homebrew
         if: runner.os == 'Linux'
-        uses: Homebrew/actions/setup-homebrew@0b16b605ebbe8881267b416ec353d8c56db035f2 # 2026.12.16.1
+        uses: Homebrew/actions/setup-homebrew@8cb84bb24421587dec8b6428eaff69339e71b29c # 2026.12.28.1
         with:
           stable: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

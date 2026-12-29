@@ -9,12 +9,11 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: Release or Unix validation run to follow
+        description: Completed Release or Unix validation run to check
         required: true
         type: string
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: rerun-unassigned-${{ github.event.workflow_run.id || inputs.run_id }}
@@ -24,19 +23,14 @@ jobs:
   rerun:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'failure'
     runs-on: ubuntu-24.04
-    # The run is followed through all its attempts.
-    timeout-minutes: 350
+    # Each completed attempt triggers its own check.
+    timeout-minutes: 5
     permissions:
       actions: write
       checks: read
-      contents: read
     steps:
-      # workflow_run checks out the default branch, never the code of a pull request.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: releaseway/actions/rerun-unassigned@fb99ef50edd2ee9d606cc54692ba0d3cd990f908 # v0.10.0
         with:
-          persist-credentials: false
-      - name: Rerun jobs that never got a runner
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
-        run: python3 -B scripts/rerun-unassigned.py "$RUN_ID"
+          run-id: ${{ github.event.workflow_run.id || inputs.run_id }}
+          result-jobs: Unix validation
+          max-attempts: '8'

@@ -24,7 +24,7 @@ permissions:
 jobs:
   homebrew:
     if: github.event_name != 'workflow_dispatch' || inputs.release_tag == ''
-    uses: releaseway/homebrew-actions/.github/workflows/check.yml@4ae725a5d94aa0eab7dc8a913011c4231fd38349 # v0.6.1
+    uses: releaseway/homebrew-actions/.github/workflows/check.yml@8af89f0c59c3bdfcf31afcc8e6d1c2e659f52690 # v0.8.0
     with:
       tap-repository: jinyongp/homebrew-tap
 
@@ -83,7 +83,7 @@ jobs:
 
   recover:
     needs: resolve-release
-    uses: releaseway/homebrew-actions/.github/workflows/publish.yml@4ae725a5d94aa0eab7dc8a913011c4231fd38349 # v0.6.1
+    uses: releaseway/homebrew-actions/.github/workflows/publish.yml@8af89f0c59c3bdfcf31afcc8e6d1c2e659f52690 # v0.8.0
     with:
       commit: ${{ needs.resolve-release.outputs.commit }}
       version: ${{ inputs.release_tag }}

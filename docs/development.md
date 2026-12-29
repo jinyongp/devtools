@@ -376,10 +376,13 @@ Windows의 실행 근거는 Actions이며 실제 PC·WSL2 연계 한계는 [Wind
 
 Release가 쓰는 Apple Silicon runner는 `ci-macos`, `cli`, `combined` 세 개다(Homebrew 게시 검증 제외).
 Apple Silicon의 Keychain·다른 UID 검사는 `ci-macos`가, Intel의 같은 검사는 `vault-macos`가 실행한다.
-Release나 Unix validation이 실패로 끝나면 `.github/workflows/rerun-unassigned.yml`이 GitHub가 runner를
-배정하지 못한 작업만 최대 8번째 시도까지 다시 실행한다. 실제로 실행돼 실패한 검사가 하나라도 있거나
-사용자가 취소했으면 재실행하지 않는다. `publish=true`인 실행은 재실행이 통과하면 그대로 게시한다.
-자동으로 시작되지 않은 실행은 `gh workflow run rerun-unassigned.yml --ref main -f run_id=RUN_ID`로 맡긴다.
+Release나 Unix validation이 실패로 끝날 때마다 `.github/workflows/rerun-unassigned.yml`이
+`releaseway/actions/rerun-unassigned`로 runner 배정 실패를 확인한다. 첫 실행을 포함해 최대 8회까지
+시도한다. 실제로 실행돼 실패한 검사가 하나라도 있거나 사용자가 취소했으면 재실행하지 않는다.
+Homebrew 게시 검증에 runner가 배정되지 않으면 같은 시도에서 Formula 생성과 검증이 모두 이뤄지도록
+`generate`부터 다시 실행한다. `publish=true`인 실행은 재실행이 통과하면 그대로 게시한다.
+자동 검사가 시작되지 않았으면 실행이 끝난 뒤
+`gh workflow run rerun-unassigned.yml --ref main -f run_id=RUN_ID`로 같은 재실행 절차를 시작한다.
 
 프로필 전송은 같은 실행에서 빌드한 CLI와 합성 암호화 archive를 공유한다. 네 native consumer
 (Linux·macOS·Windows x64·ARM64)가 각각 나머지 세 producer를 import한다. macOS는 Apple Silicon에서

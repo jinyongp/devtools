@@ -58,7 +58,7 @@ jobs:
 
       - name: Verify published installer files
         id: installers
-        uses: releaseway/actions/distribute@b0e9c08b47715336ec6bd166b59f65a692277c7a # v0.8.2
+        uses: releaseway/actions/distribute@fb99ef50edd2ee9d606cc54692ba0d3cd990f908 # v0.10.0
         with:
           tag: ${{ steps.release.outputs.tag }}
           commit: ${{ steps.source.outputs.commit }}

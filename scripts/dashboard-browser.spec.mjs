@@ -189,6 +189,66 @@ test("dashboard login, value mutation and navigation survive reload", async ({ p
   }
 });
 
+test("task form keeps independent CLI edits and returns a changed field for review", async ({ page }) => {
+  test.setTimeout(45000);
+  const root = mkdtempSync(join(tmpdir(), "devtools-task-browser-"));
+  const project = join(root, "project");
+  mkdirSync(project, { recursive: true });
+  writeFileSync(join(project, "devtools.toml"), "profile = \"task-browser\"\n");
+  const env = { ...process.env, DEVTOOLS_ISOLATED_ROOT: join(root, "isolation") };
+  const cli = (...args) => JSON.parse(runCLI(args, project, env)).data;
+  try {
+    const plan = cli("task", "workstream", "create", "--title", "Plan").item.id;
+    const [task, sibling] = ["Edited here", "Edited by CLI"].map(title =>
+      cli("task", "add", "--title", title, "--workstream", plan).item.id);
+    const update = (id, field, value) => cli("task", "update", id, field, value, "--if-match", cli("task", "show", id).edit_token);
+    try { await page.goto(cli("dashboard").item.url, { waitUntil: "domcontentloaded" }); }
+    catch { throw Error("Task dashboard did not connect."); }
+    await page.locator("#items").getByRole("button", { name: /^Plan/ }).click();
+    await page.locator("#expand").click();
+
+    const openForm = async title => {
+      await page.locator("#items").getByRole("button", { name: title }).click();
+      await page.getByText("Manage item", { exact: true }).click();
+      await page.locator(".item-management").getByRole("button", { name: "Edit", exact: true }).click();
+    };
+    const title = page.locator("#editor").getByLabel("Title", { exact: true });
+    const save = name => page.locator("#editor").getByRole("button", { name, exact: true }).click();
+    const preview = request => request.options["dry-run"] === "true";
+    const write = request => !request.options["dry-run"];
+
+    await openForm(/^Edited here/);
+    await title.fill("Saved from form");
+    await submitAction(page, () => save("Save"), { matches: preview });
+    await expect(page.locator("#editor-error")).toContainText("Preview: 1 changes");
+    update(sibling, "--title", "Independent");
+    update(task, "--description", "Added by CLI");
+    await submitAction(page, () => save("Confirm change"), { matches: write });
+    await expect(page.locator("#editor")).not.toBeVisible();
+    let saved = cli("task", "show", task).item;
+    expect([saved.title, saved.description]).toEqual(["Saved from form", "Added by CLI"]);
+    expect(cli("task", "show", sibling).item.title).toBe("Independent");
+
+    await openForm(/^Saved from form/);
+    await title.fill("Draft");
+    await submitAction(page, () => save("Save"), { matches: preview });
+    update(task, "--title", "Peer");
+    const conflict = await submitAction(page, () => save("Confirm change"), { ok: false, matches: write });
+    expect(conflict.error.code).toBe("revision_conflict");
+    await expect(page.locator("#editor-error")).toContainText("Peer");
+    await expect(title).toHaveValue("Draft");
+    expect(cli("task", "show", task).item.title).toBe("Peer");
+    await submitAction(page, () => save("Review and retry"), { matches: preview });
+    await submitAction(page, () => save("Confirm change"), { matches: write });
+    await expect(page.locator("#editor")).not.toBeVisible();
+    saved = cli("task", "show", task).item;
+    expect([saved.title, saved.description]).toEqual(["Draft", "Added by CLI"]);
+  } finally {
+    try { runCLI(["dashboard", "stop"], project, env); } catch {}
+    rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+});
+
 
 async function retireTestVault(root) {
   // This test owns the isolated root. Use its existing value-free control

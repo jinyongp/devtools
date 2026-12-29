@@ -3,10 +3,13 @@ package tasks
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/jinyongp/devtools/internal/progress"
+	"github.com/jinyongp/devtools/internal/protocol"
+	"github.com/jinyongp/devtools/internal/values"
 )
 
 func TestQueriesAndPreviewDoNotPinStorageAfterDecode(t *testing.T) {
@@ -46,4 +49,88 @@ func TestQueriesAndPreviewDoNotPinStorageAfterDecode(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The reader stops between two WAL reads, while most of the history is still
+// undecoded. Every other request must finish before the reader continues.
+func TestPausedLargeHistoryLetsOtherRequestsFinish(t *testing.T) {
+	s, task, revision, _ := benchmarkV3HistoryStore(t, 100_000)
+	root := filepath.Dir(s.Directory)
+	reader := Store{Directory: s.Directory, Profile: "reader"}
+	call(t, reader, "task.add", "", Object{"title": "readable"})
+	writer := values.Store{Directory: filepath.Join(root, "profiles"), Profile: "writer"}
+	for i, tc := range []struct {
+		name string
+		stop error
+		exit int
+	}{{"resumed", nil, 0}, {"canceled", context.Canceled, 130}, {"expired", context.DeadlineExceeded, 3}} {
+		t.Run(tc.name, func(t *testing.T) {
+			others, done := context.WithTimeout(context.Background(), 20*time.Second)
+			defer done()
+			ctx, stop := context.WithCancel(context.Background())
+			defer stop()
+			paused := &stoppableContext{Context: ctx}
+			decoded, reads := false, 0
+			query := progress.WithTimingObserver(paused, func(timing progress.Timing) {
+				decoded = decoded || timing.Stage == "task.decode"
+				if !decoded || timing.Stage != "profile.read.held" {
+					return
+				}
+				if reads++; reads != 4 {
+					return
+				}
+				if _, e := s.Execute(others, Request{Action: "task.add", Body: Object{"title": "independent"}, Options: map[string]string{"request-id": ID()}}); e != nil {
+					t.Error("same profile write waited", e)
+				}
+				if _, e := writer.Update(others, func(state *values.State) (bool, *protocol.Error) {
+					_, e := state.Set(values.Variable, "SAVED", "", tc.name)
+					return true, e
+				}); e != nil {
+					t.Error("other profile write waited", e)
+				}
+				if out, e := reader.Query(others, Query{Command: "list"}); e != nil || len(out["items"].([]any)) != 1 {
+					t.Error("other profile query waited", e)
+				}
+				if tc.stop != nil {
+					paused.err = tc.stop
+					stop()
+				}
+			})
+			out, e := s.Query(query, Query{Command: "history", Target: task, Options: map[string]string{"limit": "5"}})
+			if reads < 4 {
+				t.Fatal("history finished before the pause", reads)
+			}
+			if tc.stop != nil {
+				if e == nil || e.ExitCode != tc.exit || out != nil {
+					t.Fatal("stopped history reported a result", e)
+				}
+			} else if e != nil || num(out, "revision") != revision || len(out["items"].([]any)) != 5 {
+				t.Fatal("history left its observed revision", e)
+			}
+			current, e := s.ReadCurrent(others)
+			if e != nil || current.Revision != revision+i+1 {
+				t.Fatal("independent write was lost", e)
+			}
+			state, e := writer.Read(others)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if value, _, e := state.GetVariable("SAVED", ""); e != nil || value != tc.name {
+				t.Fatal("value write was lost", e)
+			}
+		})
+	}
+}
+
+// A deadline is reported at a chosen read instead of depending on wall time.
+type stoppableContext struct {
+	context.Context
+	err error
+}
+
+func (c *stoppableContext) Err() error {
+	if c.err != nil {
+		return c.err
+	}
+	return c.Context.Err()
 }

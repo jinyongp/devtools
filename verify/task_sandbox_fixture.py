@@ -226,8 +226,10 @@ def run(binary, baseline, probe, trace=None):
         current = api("list", "--limit", "200", sandbox=sandbox)
         assert current["revision"] == previous + 1 and len(current["items"]) == 52
         old = api("list", "--limit", "200", selected=baseline)
-        # Protocol 23 adds selection/page metadata. The original writer's
-        # journal revision and every ordered item must remain interoperable.
+        # Protocol 23 adds selection/page metadata and protocol 30 one edit
+        # token per item. The original writer's journal revision and every
+        # other field of the ordered items must remain interoperable.
+        assert all(item.pop("edit_token") for item in current["items"])
         assert old["revision"] == current["revision"] and old["items"] == current["items"]
         assert old["next_cursor"] is None and current["next_cursor"] is None
 

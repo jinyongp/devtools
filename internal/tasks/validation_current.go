@@ -68,7 +68,7 @@ func (s *State) validationActionCurrent(v *Item, req Request, run *Run) *protoco
 		return nil
 	}
 	if action == "validation.basis" {
-		if o.Kind == "workstream" && opts["if-revision"] != fmt.Sprint(s.Revision) {
+		if o.Kind == "workstream" && opts["if-match"] == "" && opts["if-revision"] != fmt.Sprint(s.Revision) {
 			return failure("revision_conflict", "Provide if-revision from the observed workstream.")
 		}
 		if o.Kind == "task" && run.Signature != signature {

@@ -9,9 +9,19 @@ import (
 // The log is derived for one observed request boundary. It contains no
 // values, and need not be persisted or trusted across generations.
 type editWindow struct {
-	from  int
-	split bool
-	last  map[string]map[string]int
+	compareBasis bool
+	baseline     map[string]Assessment
+	from         int
+	split        bool
+	last         map[string]map[string]int
+}
+
+func compareBasis(action string) bool {
+	switch action {
+	case "run.synced", "validation.basis", "validation.waive", "validation.unwaive":
+		return true
+	}
+	return false
 }
 
 func (w *editWindow) mark(id string, seq int, fields ...string) {
@@ -64,6 +74,11 @@ func (s *State) observed(id string, c protocol.EditCondition) bool {
 // memberships. Replaying every transition preserves change-then-revert.
 func (s *State) watchEvent(e Event, completions []string) func() {
 	w := s.edits
+	if w.compareBasis && e.Sequence == w.from+1 {
+		// The reducer discards the cached map on Apply. Retain its exact
+		// semantic signatures, including prerequisite results and key epochs.
+		w.baseline = s.Assessments()
+	}
 	if e.Sequence == w.from+1 && len(s.Events) > 0 && s.Events[len(s.Events)-1].RequestID == e.RequestID {
 		w.split = true
 	}

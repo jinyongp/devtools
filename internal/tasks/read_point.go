@@ -21,6 +21,7 @@ var errReadChanged = errors.New("task generation or file changed during read")
 // before handing bytes to the decoder, including on Windows where a long
 // lived handle could otherwise prevent replacement or generation cleanup.
 type readPoint struct {
+	compareBasis            bool
 	from                    int
 	store                   Store
 	info                    taskStorageInfo
@@ -172,7 +173,7 @@ func (p *readPoint) load(ctx context.Context, history bool) (*State, error) {
 						state = NewState()
 						start = 0
 					}
-					state.edits = &editWindow{from: p.from}
+					state.edits = &editWindow{from: p.from, compareBasis: p.compareBasis}
 				}
 				scan, err := p.scan(ctx, start, func(frame walFrame) error {
 					if frame.EndOffset > snap.WALOffset {
@@ -193,7 +194,7 @@ func (p *readPoint) load(ctx context.Context, history bool) (*State, error) {
 	}
 	state := NewState()
 	if p.from > 0 {
-		state.edits = &editWindow{from: p.from}
+		state.edits = &editWindow{from: p.from, compareBasis: p.compareBasis}
 	}
 	_, err := p.scan(ctx, 0, func(frame walFrame) error { return p.apply(ctx, state, frame) })
 	return state, err
@@ -203,7 +204,7 @@ func (s Store) readState(ctx context.Context, history bool, access maintenance.P
 	return s.readSince(ctx, history, access, 0)
 }
 
-func (s Store) readSince(ctx context.Context, history bool, access maintenance.ProfileAccess, from int) (*State, *protocol.Error) {
+func (s Store) readSince(ctx context.Context, history bool, access maintenance.ProfileAccess, from int, action ...string) (*State, *protocol.Error) {
 	for attempt := 0; attempt < 2; attempt++ {
 		p, e := s.capturePoint(ctx, access)
 		if e != nil {
@@ -211,6 +212,7 @@ func (s Store) readSince(ctx context.Context, history bool, access maintenance.P
 		}
 		endDecode := progress.Measure(ctx, "task.decode")
 		p.from = from
+		p.compareBasis = len(action) > 0 && compareBasis(action[0])
 		state, err := p.load(ctx, history)
 		endDecode()
 		if ctx.Err() != nil {

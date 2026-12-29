@@ -24,7 +24,7 @@ type preparedWrite struct {
 func (s Store) prepareWrite(ctx context.Context, r Request) *preparedWrite {
 	defer progress.Measure(ctx, "task.prepare")()
 	c, _ := protocol.ParseEditCondition("", r.Options["if-match"])
-	state, e := s.readSince(ctx, false, maintenance.ProfileQuery, c.Position)
+	state, e := s.readSince(ctx, false, maintenance.ProfileQuery, c.Position, r.Action)
 	if e != nil || state.Version != JournalVersion || !state.historyComplete || state.checkpoint == nil {
 		return nil
 	}

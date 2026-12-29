@@ -566,7 +566,7 @@ func (s Store) publish(ctx context.Context, r Request, def *Definition, abbrevia
 		c, _ := protocol.ParseEditCondition("", match)
 		if c.Position > 0 && c.Position < state.Revision {
 			full := NewState()
-			full.edits = &editWindow{from: c.Position}
+			full.edits = &editWindow{from: c.Position, compareBasis: compareBasis(r.Action)}
 			scan, scanErr := scanWAL(storage.V3.WAL, 0, true)
 			if scanErr != nil {
 				return nil, storageErrorAt("load_history", "task_wal", scanErr)

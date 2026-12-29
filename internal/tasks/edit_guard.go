@@ -30,6 +30,19 @@ func (s *State) checkEdit(r Request) *protocol.Error {
 		owner = s.validationWorkstream(s.Items[id])
 	}
 	switch r.Action {
+	case "run.revoked":
+		if s.edits.changed(id, "run", "activity", "state") {
+			return editConflict()
+		}
+	case "run.synced":
+		if s.edits.changed(id, "run", "state", "hold") || s.edits.baseline[id].Signature != s.Assessment(id).Signature {
+			return editConflict()
+		}
+	case "validation.basis", "validation.waive", "validation.unwaive":
+		o := s.owner(s.Items[id])
+		if o == nil || s.edits.changed(id, "definition", "evidence") || s.edits.changed(o.ID, "run", "state") || s.edits.baseline[o.ID].Signature != s.Assessment(o.ID).Signature {
+			return editConflict()
+		}
 	case "task.hold", "task.unhold", "task.cancel", "task.reopen", "workstream.cancel", "workstream.reopen", "workstream.activate", "workstream.close":
 		if s.transitionChanged(id, r.Action) {
 			return editConflict()

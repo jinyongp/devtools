@@ -330,7 +330,7 @@ func (store Store) Query(ctx context.Context, q Query) (Object, *protocol.Error)
 	if item == nil && contains([]string{"show", "spec show", "plan show", "check", "impact", "context", "export"}, cmd) {
 		return nil, failure("invalid_argument", "Provide a target UUID.")
 	}
-	if item != nil && kind == "workstream" && contains([]string{"show", "plan show", "context"}, cmd) {
+	if item != nil && kind == "workstream" && contains([]string{"show", "plan show", "context", "check"}, cmd) {
 		s.assessments = s.assessTargets([]string{item.ID})
 	}
 	items := []any{}

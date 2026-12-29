@@ -113,11 +113,19 @@ separately. Large history with many live tasks also increases fixture setup cost
 Extra history is imported in batches of 200 updates. This varies history volume
 with fixed live data, rather than accumulating live claims and retry receipts.
 
-Current workstream detail/context queries assess the selected workstream and
-its prerequisites; edit previews use current state rather than replaying the
-entire history. Current reads still decode the profile-wide storage snapshot,
-so retained workstreams and document bodies can increase latency. Measure
-completed-workstream growth separately from event-history growth.
+Current workstream detail, context and check queries assess the selected
+workstream and its prerequisites. While replaying events after the snapshot,
+Devtools checks for lost completions in the affected workstream and its
+dependents. Current reads still decode the profile-wide snapshot, so retained
+workstreams and document bodies can increase latency. Edit previews use current
+state and compare definitions across the profile.
+
+To isolate the cost of an unrelated completed workstream during replay, compare
+the two 128-frame cases with the same active tasks and document sizes.
+
+```sh
+go test ./internal/tasks -run '^$' -bench '^BenchmarkTaskStorageWorkstreamContextTail$/(closed_)?tail_128$' -benchmem -count=3
+```
 
 New checkpoints store large document bodies once in a snapshot-only table,
 including bodies referenced by recent canonical edit events. Existing snapshots

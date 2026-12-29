@@ -1,9 +1,77 @@
 package tasks
 
-// assessTargets computes the same definitions as a full assessment pass, but
-// only for the selected workstreams and their prerequisite closure. Current
-// query state is private to one request; mutation/impact paths keep full-profile
-// assessment so changes to external dependents remain visible.
+// A task's dependencies stay within its workstream. Only its owner and the
+// workstreams downstream of that owner can lose a current completion. Check
+// both owners on moves, and follow dependencies through non-closed streams.
+func (s *State) affectedCompletions(e Event) []string {
+	if s.Version != JournalVersion {
+		return nil
+	}
+	var pending []string
+	add := func(id string) {
+		if id != "" {
+			pending = append(pending, id)
+		}
+	}
+	if item := s.Items[e.Target]; item != nil {
+		switch item.Kind {
+		case "workstream":
+			add(item.ID)
+		case "task":
+			add(item.Workstream)
+		case "validation":
+			add(s.validationWorkstream(item))
+		}
+	}
+	// An edit targets its workstream. Older individual adds and moves
+	// carry the new membership in the event, outside the current projection.
+	switch e.Action {
+	case "task.add", "task.attach":
+		add(str(e.Data, "workstream_id"))
+	case "validation.add":
+		add(s.validationWorkstream(&Item{Props: e.Data}))
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	dependents := map[string][]string{}
+	for _, w := range s.Items {
+		if w.Kind == "workstream" {
+			for _, id := range w.Depends {
+				dependents[id] = append(dependents[id], w.ID)
+			}
+		}
+	}
+	var candidates []string
+	seen := map[string]bool{}
+	for len(pending) > 0 {
+		id := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		pending = append(pending, dependents[id]...)
+		if s.mayHaveCurrentWorkstreamCompletion(s.Items[id]) {
+			candidates = append(candidates, id)
+		}
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	before := s.assessTargets(candidates)
+	current := candidates[:0]
+	for _, id := range candidates {
+		if before[id].CompletionStatus == "current" {
+			current = append(current, id)
+		}
+	}
+	return current
+}
+
+// assessTargets includes the selected workstreams and their prerequisites.
+// Never install a partial result on a mutable state. DefinitionChanges still
+// compares full profiles to account for external dependents.
 func (s *State) assessTargets(targets []string) map[string]Assessment {
 	if s.assessments != nil || s.Version != JournalVersion {
 		return s.Assessments()

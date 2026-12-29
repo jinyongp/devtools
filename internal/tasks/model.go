@@ -236,23 +236,7 @@ func (s *State) Apply(e Event) {
 	s.readIndex = nil
 	d := e.Data
 	i := s.Items[e.Target]
-	previousCompletions := map[string]bool{}
-	if s.Version == JournalVersion {
-		candidates := []string{}
-		for _, w := range s.List("workstream") {
-			if s.mayHaveCurrentWorkstreamCompletion(w) {
-				candidates = append(candidates, w.ID)
-			}
-		}
-		if len(candidates) > 0 {
-			assessments := s.Assessments()
-			for _, id := range candidates {
-				if assessments[id].CompletionStatus == "current" {
-					previousCompletions[id] = true
-				}
-			}
-		}
-	}
+	previousCompletions := s.affectedCompletions(e)
 	beforeDefinition := hash(s.ownDefinition(i))
 	beforeSpec, beforePlan := Object{}, Object{}
 	if i != nil {
@@ -446,8 +430,8 @@ func (s *State) Apply(e Event) {
 	}
 	if s.Version == JournalVersion {
 		if len(previousCompletions) > 0 {
-			assessments := s.Assessments()
-			for id := range previousCompletions {
+			assessments := s.assessTargets(previousCompletions)
+			for _, id := range previousCompletions {
 				if assessments[id].CompletionStatus != "current" {
 					s.definition(id).CloseEpoch = e.Sequence
 				}

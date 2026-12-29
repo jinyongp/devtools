@@ -8,6 +8,67 @@ import (
 	"testing"
 )
 
+func TestCompletionLossFollowsValidationOwnerAndTransitiveDependents(t *testing.T) {
+	s, w, first, second := assessmentFixture(t)
+	finishTestTask(s, first)
+	finishTestTask(s, second)
+	applyTestEvent(s, "workstream.close", w, Object{})
+	closeStream := func(depends ...string) string {
+		id := ID()
+		applyTestEvent(s, "workstream.create", id, Object{"title": "Other"})
+		applyTestEvent(s, "workstream.depends", id, Object{"depends_on": depends})
+		applyTestEvent(s, "workstream.close", id, Object{})
+		return id
+	}
+	next := closeStream(w)
+	last := closeStream(next)
+	unrelated := closeStream()
+	validation := s.List("validation")[0]
+	basis := str(validation.Props, "current_basis")
+	record := Event{ID: ID(), Action: "validation.record", Target: validation.ID, Sequence: s.Revision + 1,
+		Data: Object{"basis_id": basis, "record_id": ID(), "result": "fail"}}
+	want := []string{w, next, last}
+	if got := s.affectedCompletions(record); !reflect.DeepEqual(unique(got), unique(want)) {
+		t.Fatalf("completion scope %v, want %v", got, want)
+	}
+	s.Apply(record)
+	applyTestEvent(s, "validation.record", validation.ID, Object{"basis_id": basis, "record_id": ID(), "result": "pass"})
+	if s.Assessment(first).CompletionStatus != "current" {
+		t.Fatal("restored evidence did not apply to the task")
+	}
+	for _, id := range want {
+		if s.definition(id).CloseEpoch != record.Sequence || s.Assessment(id).CompletionStatus != "stale" {
+			t.Fatalf("lost the explicit reclose requirement for %s", id)
+		}
+	}
+	if s.definition(unrelated).CloseEpoch != 0 || s.Assessment(unrelated).CompletionStatus != "current" {
+		t.Fatal("unrelated completion changed")
+	}
+}
+
+func TestCompletionScopeIncludesBothSidesOfMembershipChanges(t *testing.T) {
+	s, w, task, _ := assessmentFixture(t)
+	other := ID()
+	applyTestEvent(s, "workstream.create", other, Object{"title": "Other"})
+	applyTestEvent(s, "workstream.close", other, Object{})
+	applyTestEvent(s, "workstream.close", w, Object{})
+	for _, tc := range []struct {
+		event Event
+		want  []string
+	}{
+		{Event{Action: "task.attach", Target: task, Data: Object{"workstream_id": other}}, []string{w, other}},
+		{Event{Action: "task.detach", Target: task}, []string{w}},
+		{Event{Action: "task.add", Target: ID(), Data: Object{"workstream_id": other}}, []string{other}},
+		{Event{Action: "validation.add", Target: ID(), Data: Object{"task_id": task}}, []string{w}},
+		{Event{Action: "validation.add", Target: ID(), Data: Object{"workstream_id": other}}, []string{other}},
+		{Event{Action: "task.add", Target: ID()}, nil},
+	} {
+		if got := s.affectedCompletions(tc.event); !reflect.DeepEqual(unique(got), unique(tc.want)) {
+			t.Errorf("%s: completion scope %v, want %v", tc.event.Action, got, tc.want)
+		}
+	}
+}
+
 func TestEditPreviewFromCurrentSnapshotMatchesFullHistory(t *testing.T) {
 	store, workstream, _, _ := currentFixture(t)
 	history, err := store.Read(context.Background())
@@ -57,6 +118,12 @@ func TestScopedWorkstreamQueriesMatchFullAssessmentAcrossCompletionAndEdit(t *te
 		row, _ := json.Marshal(rows["items"].([]any)[0])
 		if string(row) != string(expected) {
 			t.Fatal("filtered list changed assessment")
+		}
+		w := state.Items[workstream]
+		check, err := store.Query(context.Background(), Query{Command: "workstream check", Target: workstream})
+		if err != nil || check["closable"] != (state.CanClose(w) == nil) || check["execution_ready"] != state.CanClaim(task) ||
+			!reflect.DeepEqual(check["issues"], state.Check(w)) || !reflect.DeepEqual(check["blockers"], state.Assessment(workstream).Blockers) {
+			t.Fatal("workstream check changed assessment", check, err)
 		}
 		for _, command := range []string{"workstream show", "workstream context"} {
 			result, err := store.Query(context.Background(), Query{Command: command, Target: workstream})

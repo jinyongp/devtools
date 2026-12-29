@@ -193,7 +193,7 @@ func benchmarkActiveWorkstreamState(bodyBytes int) (*State, string) {
 	order := 1
 	firstTask := ""
 	for workstreamIndex, count := range counts {
-		workstreamID := fmt.Sprintf("workstream-%02d", workstreamIndex)
+		workstreamID := ID()
 		requirements := []Object{}
 		acceptance := []Object{}
 		for taskIndex := 0; taskIndex < count; taskIndex++ {
@@ -214,7 +214,7 @@ func benchmarkActiveWorkstreamState(bodyBytes int) (*State, string) {
 		workstreamBasis := newDefinitionBasis(order)
 		order++
 		for taskIndex := 0; taskIndex < count; taskIndex++ {
-			taskID := fmt.Sprintf("task-%02d-%03d", workstreamIndex, taskIndex)
+			taskID := ID()
 			if firstTask == "" {
 				firstTask = taskID
 			}
@@ -238,7 +238,7 @@ func benchmarkActiveWorkstreamState(bodyBytes int) (*State, string) {
 	return state, firstTask
 }
 
-func benchmarkV3WorkstreamTailStore(tb testing.TB, bodyBytes, tailFrames int) Store {
+func benchmarkV3WorkstreamTailStore(tb testing.TB, bodyBytes, tailFrames int, closed bool) (Store, string) {
 	tb.Helper()
 	root := filepath.Join(tb.TempDir(), "data")
 	if err := PrivateDir(root); err != nil {
@@ -253,6 +253,16 @@ func benchmarkV3WorkstreamTailStore(tb testing.TB, bodyBytes, tailFrames int) St
 		tb.Fatal(err)
 	}
 	state, target := benchmarkActiveWorkstreamState(bodyBytes)
+	if closed {
+		// A long-lived profile retains completed work alongside the active
+		// workstream whose updates are still in the WAL.
+		other := ID()
+		applyTestEvent(state, "workstream.create", other, Object{"title": "Completed"})
+		applyTestEvent(state, "workstream.close", other, Object{"summary": "Finished"})
+		if state.Assessment(other).CompletionStatus != "current" {
+			tb.Fatal("missing current completion")
+		}
+	}
 	if err := writeMaterializedSnapshot(resolution.Snapshot, snapshotFromState(store.Profile, state, 0, stamp())); err != nil {
 		tb.Fatal(err)
 	}
@@ -302,13 +312,13 @@ func benchmarkV3WorkstreamTailStore(tb testing.TB, bodyBytes, tailFrames int) St
 		tb.Fatal(err)
 	}
 	release()
-	return store
+	return store, state.Items[target].Workstream
 }
 
 func BenchmarkTaskStorageWorkstreamListTail(b *testing.B) {
 	for _, tailFrames := range []int{128, 255} {
 		b.Run(fmt.Sprintf("tail_%d", tailFrames), func(b *testing.B) {
-			store := benchmarkV3WorkstreamTailStore(b, 256<<10, tailFrames)
+			store, _ := benchmarkV3WorkstreamTailStore(b, 256<<10, tailFrames, false)
 			b.ReportAllocs()
 			b.ResetTimer()
 			for index := 0; index < b.N; index++ {
@@ -327,14 +337,13 @@ func BenchmarkTaskStorageWorkstreamListTail(b *testing.B) {
 }
 
 func BenchmarkTaskStorageWorkstreamContextTail(b *testing.B) {
-	for _, tailFrames := range []int{128, 255} {
-		b.Run(fmt.Sprintf("tail_%d", tailFrames), func(b *testing.B) {
-			store := benchmarkV3WorkstreamTailStore(b, 256<<10, tailFrames)
-			state, err := store.ReadCurrent(context.Background())
-			if err != nil {
-				b.Fatal(err)
-			}
-			target := state.List("workstream")[0].ID
+	for _, tc := range []struct {
+		name   string
+		frames int
+		closed bool
+	}{{"tail_128", 128, false}, {"tail_255", 255, false}, {"closed_tail_128", 128, true}} {
+		b.Run(tc.name, func(b *testing.B) {
+			store, target := benchmarkV3WorkstreamTailStore(b, 256<<10, tc.frames, tc.closed)
 			b.ReportAllocs()
 			b.ResetTimer()
 			for index := 0; index < b.N; index++ {
@@ -346,7 +355,7 @@ func BenchmarkTaskStorageWorkstreamContextTail(b *testing.B) {
 					b.Fatal("unexpected context scope")
 				}
 			}
-			b.ReportMetric(float64(tailFrames), "tail-frames")
+			b.ReportMetric(float64(tc.frames), "tail-frames")
 			b.ReportMetric(256, "body-KiB")
 		})
 	}
@@ -514,12 +523,13 @@ func benchmarkV3LargeExportHistoryStore(tb testing.TB, frames, payloadBytes int)
 	}
 	padding := strings.Repeat("x", payloadBytes)
 	previousRevision := state.Revision
+	workstreamID := state.List("workstream")[0].ID
 	for index := 0; index < frames; index++ {
 		requestID := ID()
 		fingerprint := fmt.Sprintf("large-export-%06d", index)
 		event := Event{
 			ID: ID(), Sequence: previousRevision + 1, At: stamp(), RequestID: requestID,
-			Action: "workstream.edited", Target: "workstream-00",
+			Action: "workstream.edited", Target: workstreamID,
 			Data: Object{"patches": []Object{}, "reason": padding},
 		}
 		receipt := newReceiptCoordination(requestID, fingerprint, "", Object{

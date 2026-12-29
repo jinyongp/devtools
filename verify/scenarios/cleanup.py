@@ -106,7 +106,10 @@ shutil.rmtree(ghost)
 plan=api("cleanup","preview","--profile","gone")
 item=next(i for i in plan["items"] if i["kind"]=="missing_instance")
 with socket.socket() as s:
+    # Connections another scenario closed on this port must not block the listener.
+    s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
     s.bind(("127.0.0.1",allocated["port"]))
+    s.listen()
     assert api("cleanup","apply",plan["id"],"--item",item["id"],"--request-id",str(uuid.uuid4()),expected=3)["code"]=="revision_conflict"
 plan=api("cleanup","preview","--profile","gone");item=next(i for i in plan["items"] if i["kind"]=="missing_instance")
 api("cleanup","apply",plan["id"],"--item",item["id"],"--request-id",str(uuid.uuid4()))

@@ -30,6 +30,10 @@ func (s *State) checkEdit(r Request) *protocol.Error {
 		owner = s.validationWorkstream(s.Items[id])
 	}
 	switch r.Action {
+	case "task.hold", "task.unhold", "task.cancel", "task.reopen", "workstream.cancel", "workstream.reopen", "workstream.activate", "workstream.close":
+		if s.transitionChanged(id, r.Action) {
+			return editConflict()
+		}
 	case "workstream.update", "task.update", "validation.update":
 		if s.editedFields(owner, id, r.Body) {
 			return editConflict()

@@ -722,6 +722,11 @@ func (s *State) prepare(r Request, contexts ContextLookup) ([]Event, Object, str
 				return fail(e)
 			}
 		case "workstream.activate":
+			for _, t := range s.workstreamTasks(i.ID) {
+				if s.Current(t.ID) != nil {
+					return fail(conflict("transition_conflict", []string{t.ID}))
+				}
+			}
 			if i.State != "draft" {
 				return fail(conflict("transition_conflict", []string{target}))
 			}

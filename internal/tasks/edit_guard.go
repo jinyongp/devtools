@@ -38,9 +38,30 @@ func (s *State) checkEdit(r Request) *protocol.Error {
 		if s.edits.changed(id, "spec", "spec.keys") {
 			return editConflict()
 		}
+		for _, a := range objects(objectValue(s.Items[id].Props["spec"]), "acceptance") {
+			key := str(a, "key")
+			if keyed(objects(r.Body, "acceptance"), key) == nil && s.edits.changed(id, "use:acceptance:"+key) {
+				return editConflict()
+			}
+		}
 	case "plan.set":
 		if s.edits.changed(id, "plan", "members") {
 			return editConflict()
+		}
+	case "task.depends", "workstream.depends":
+		if s.edgesChanged(id, r.Body) {
+			return editConflict()
+		}
+	case "task.attach", "task.detach":
+		destination := str(r.Body, "workstream_id")
+		if s.edits.changed(id, "depends_on", "incoming", "run", "state", "validations", "acceptance_keys") ||
+			s.edits.changed(owner, "state") || s.unstableItem(destination) || s.edits.changed(destination, "state") {
+			return editConflict()
+		}
+		for _, v := range s.List("validation") {
+			if str(v.Props, "task_id") == id && s.edits.changed(v.ID, "acceptance_keys", "included") {
+				return editConflict()
+			}
 		}
 	case "workstream.edited":
 		ops, e := editOperations(r.Body)
@@ -59,7 +80,24 @@ func (s *State) checkEdit(r Request) *protocol.Error {
 }
 
 func (s *State) unstableItem(id string) bool {
+	if i := s.Items[id]; i != nil && i.Kind == "validation" && s.edits.changed(str(i.Props, "task_id"), "workstream_id", "included") {
+		return true
+	}
 	return s.edits.changed(id, "created", "workstream_id", "included")
+}
+
+func (s *State) edgesChanged(id string, body Object) bool {
+	if s.edits.changed(id, "depends_on") {
+		return true
+	}
+	for _, dep := range arr(body, "depends_on") {
+		if s.unstableItem(dep) {
+			return true
+		}
+	}
+	// The evaluator checks the resulting graph for cycles, including paths
+	// formed by a concurrent change to an otherwise independent edge.
+	return false
 }
 
 func (s *State) editedFields(owner, id string, value Object) bool {
@@ -84,6 +122,19 @@ func (s *State) operationChanged(owner string, op editOperation) bool {
 	}
 	kind, _, _ := strings.Cut(op.Name, ".")
 	switch op.Name {
+	case "task.depends.set", "workstream.depends.set":
+		if kind == "workstream" {
+			id = owner
+		}
+		return s.edgesChanged(id, op.Body)
+	case "task.remove", "task.restore", "validation.remove", "validation.restore":
+		return s.edits.changed(id, "incoming", "depends_on", "validations", "acceptance_keys", "state", "run", "evidence", "definition", "title")
+	case "task.move":
+		anchor, side := str(op.Body, "before_id"), "prev"
+		if anchor == "" {
+			anchor, side = str(op.Body, "after_id"), "next"
+		}
+		return s.unstableItem(anchor) || s.edits.changed(id, "prev", "next") || s.edits.changed(anchor, side)
 	case "task.update", "validation.update":
 		return s.editedFields(owner, id, value)
 	case "task.add", "validation.add":
@@ -102,6 +153,12 @@ func (s *State) operationChanged(owner string, op editOperation) bool {
 			if s.edits.changed(owner, "requirement:"+ref) {
 				return true
 			}
+		}
+		if op.Name == "acceptance.remove" && s.edits.changed(owner, "use:acceptance:"+key) {
+			return true
+		}
+		if op.Name == "requirement.remove" && s.edits.changed(owner, "use:requirement:"+key) {
+			return true
 		}
 		return s.edits.changed(owner, kind+":"+key)
 	}

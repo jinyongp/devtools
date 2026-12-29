@@ -123,6 +123,12 @@ func (s *State) watchEvent(e Event, completions []string) func() {
 			}
 			plan := objectValue(i.Props["plan"])
 			fields["members"] = []any{plan["task_ids"], plan["validation_ids"]}
+			for _, ac := range objects(objectValue(i.Props["spec"]), "acceptance") {
+				for _, key := range arr(ac, "requirement_keys") {
+					k := "use:requirement:" + key
+					fields[k] = append(arr(fields, k), str(ac, "key"))
+				}
+			}
 		}
 		return image{fields, owner, i.Depends, append([]string{}, b.Order...)}
 	}
@@ -147,6 +153,19 @@ func (s *State) watchEvent(e Event, completions []string) func() {
 			if old.owner != next.owner || w.last[id]["included"] == e.Sequence {
 				w.mark(old.owner, e.Sequence, "members")
 				w.mark(next.owner, e.Sequence, "members")
+				w.mark(str(next.fields, "task_id"), e.Sequence, "validations")
+			}
+			if old.owner != next.owner || w.last[id]["acceptance_keys"] == e.Sequence || w.last[id]["included"] == e.Sequence {
+				for _, img := range []image{old, next} {
+					for _, key := range arr(img.fields, "acceptance_keys") {
+						w.mark(img.owner, e.Sequence, "use:acceptance:"+key)
+					}
+				}
+			}
+			for k := range old.fields {
+				if strings.HasPrefix(k, "use:requirement:") && next.fields[k] == nil {
+					w.mark(id, e.Sequence, k)
+				}
 			}
 			if !sameJSON(old.deps, next.deps) {
 				for _, dep := range append(append([]string{}, old.deps...), next.deps...) {

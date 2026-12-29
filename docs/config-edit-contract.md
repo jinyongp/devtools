@@ -164,7 +164,9 @@ dry-run은 apply와 같은 evaluator·writer를 실행해 후보를 만들지만
 결과의 changed는 false, would_change는 원문과 후보 bytes가 다른지 여부다.
 preview의 previous_revision과 revision은 모두 관찰 revision이다.
 candidate_digest는 후보 bytes의 SHA-256이다. apply 전에는 새 파일 identity가 없으므로 다음 revision을 예측해 반환하지 않는다.
-실제 apply는 이전 revision을 다시 검증하며, 미리보기 결과를 최신 파일에 자동 병합하지 않는다.
+미리보기의 next_actions는 `--if-match`에 `apply_token`을 넣은 적용 명령을 제안한다. 무관한 선언이
+바뀌면 최신 파일에서 같은 작업을 다시 평가하고, 입력이나 영향이 바뀌면 거절한다.
+미리보기에 `--revision`을 지정했으면 적용 명령도 전체 리비전과 후보 digest를 고정한다.
 
 config migrate의 apply_digest는 다음 입력에 묶는다.
 `SHA256(UTF8("config-migrate-v1") || NUL || UTF8(revision) || NUL || UTF8("10") || NUL || UTF8("registry-v1") || NUL || candidate_bytes)`.

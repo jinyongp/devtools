@@ -69,10 +69,22 @@ func previewApplyAction(c Command, r Request, out map[string]any) protocol.Remed
 	appendValue := func(name, value string) { argv = append(argv, "--"+name, value); added[name] = true }
 	// These are the reviewed public selectors of the preview-capable commands.
 	public := map[string]bool{"all": true, "as": true, "dir": true, "file": true, "key": true, "listener": true, "owner": true, "profile": true, "remove-ca": true, "replace": true, "revision": true, "route-ref": true}
+	// The token binds the reviewed input and impact, so independent changes
+	// survive. An explicit whole revision or candidate digest stays strict.
+	match := ""
+	if r.Options["revision"] == "" {
+		match, _ = out["apply_token"].(string)
+	}
 	for _, option := range c.Options {
 		name := option.Name
 		if name == "request-id" {
 			appendValue(name, protocol.NewRequestID())
+			continue
+		}
+		if name == "if-match" {
+			if match != "" {
+				appendValue(name, match)
+			}
 			continue
 		}
 		if name == "dry-run" || name == "apply" || name == "check" || name == "isolated-root" || name == "preview-digest" {
@@ -137,14 +149,14 @@ func previewApplyAction(c Command, r Request, out map[string]any) protocol.Remed
 				appendValue("dir", filepath.Dir(path))
 			}
 		}
-		if !added["revision"] {
+		if !added["revision"] && !added["if-match"] {
 			if option.Name == "revision" {
 				if revision, ok := out["revision"].(string); ok && revision != "" {
 					appendValue("revision", revision)
 				}
 			}
 		}
-		if option.Name == "preview-digest" {
+		if option.Name == "preview-digest" && (!added["if-match"] || r.Options["preview-digest"] != "") {
 			if digest, ok := out["candidate_digest"].(string); ok && digest != "" {
 				appendValue("preview-digest", digest)
 			}

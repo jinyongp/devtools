@@ -544,7 +544,7 @@ func EvaluateEdit(before *State, target string, body Object, allocations map[int
 			}
 			a := s.Assessment(id)
 			if a.ExecutionStatus == "stale" {
-				next = append(next, protocol.Remedy{Relation: protocol.SameStoreAction, Effect: "value_write", Argv: []string{"devtools", "task", "sync", id}, RequiredInputs: []string{"profile", "context", "if-revision", "request-id", "reason"}, Message: "Review the changed definition before syncing this run."})
+				next = append(next, protocol.Remedy{Relation: protocol.SameStoreAction, Effect: "value_write", Argv: []string{"devtools", "task", "sync", id}, RequiredInputs: []string{"profile", "context", "if-match", "request-id", "reason"}, Message: "Review the changed definition before syncing this run."})
 			} else if a.ExecutionStatus == "removed" {
 				next = append(next, protocol.Remedy{Relation: protocol.SameStoreAction, Effect: "value_write", Argv: []string{"devtools", "task", "release", s.Current(id).ID}, RequiredInputs: []string{"profile", "context", "request-id"}, Message: "Checkpoint and release excluded work when its execution is finished."})
 			} else if a.Ready {

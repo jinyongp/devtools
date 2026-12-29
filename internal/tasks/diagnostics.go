@@ -114,7 +114,7 @@ func (s *State) explain(r Request, e *protocol.Error, profile string) *protocol.
 			}
 		}
 		if i.Kind == "task" && a.ExecutionStatus == "stale" {
-			remedies = append(remedies, protocol.Remedy{Relation: protocol.SameStoreAction, Effect: "value_write", Argv: []string{"devtools", "task", "sync", i.ID, "--profile", profile}, RequiredInputs: []string{"context", "if-revision", "request-id", "reason"}, Message: "Review the changed definition, then sync with the current execution context."})
+			remedies = append(remedies, protocol.Remedy{Relation: protocol.SameStoreAction, Effect: "value_write", Argv: []string{"devtools", "task", "sync", i.ID, "--profile", profile}, RequiredInputs: []string{"context", "if-match", "request-id", "reason"}, Message: "Review the changed definition, then sync with the current execution context."})
 		}
 	}
 	if len(remedies) == 0 {

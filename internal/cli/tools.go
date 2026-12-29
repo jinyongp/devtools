@@ -139,13 +139,8 @@ func (a *App) registerTools() {
 			if guarded {
 				return store.Apply(ctx, values.Change{Action: "env." + action, Env: request.Args[0], Revision: request.Options["revision"], RequestID: request.Options["request-id"]})
 			}
-			changed, err := store.Update(ctx, func(state *values.Editor) (bool, *protocol.Error) {
-				if action == "create" {
-					return state.CreateEnv(request.Args[0])
-				}
-				return state.RemoveEnv(request.Args[0])
-			})
-			return changedResult(store.Profile, changed), err
+			result, err := store.Mutate(ctx, values.Change{Action: "env." + action, Env: request.Args[0]}, nil)
+			return changedResult(store.Profile, result.Changed), err
 		}
 		a.commands = append(a.commands, command)
 	}
@@ -192,14 +187,12 @@ func (a *App) valueCommand(ctx context.Context, streams IO, request Request, kin
 			return nil, argumentError("Select exactly one secret input: --file or --stdin.", "")
 		}
 	}
+	var initial *values.Observation
 	if action == "set" && !literal {
 		// Check scope before consuming a potentially blocking input stream.
 		if !guarded {
-			state, err := store.Read(ctx)
+			initial, err = store.Observe(ctx, env)
 			if err != nil {
-				return nil, err
-			}
-			if err := state.CheckEnv(env); err != nil {
 				return nil, err
 			}
 		}
@@ -220,13 +213,12 @@ func (a *App) valueCommand(ctx context.Context, streams IO, request Request, kin
 		}
 		return store.Apply(ctx, change)
 	}
-	changed, err := store.Update(ctx, func(state *values.Editor) (bool, *protocol.Error) {
-		if action == "set" {
-			return state.Set(kind, request.Args[0], env, value)
-		}
-		return state.Unset(kind, request.Args[0], env)
-	})
-	result := changedResult(store.Profile, changed)
+	change := values.Change{Action: string(kind) + "." + action, Key: request.Args[0], Env: env}
+	if action == "set" {
+		change.Value = &value
+	}
+	out, err := store.Mutate(ctx, change, initial)
+	result := changedResult(store.Profile, out.Changed)
 	if err == nil && action == "set" && kind == values.Secret {
 		if warning := values.FrontendSecretWarning(request.Args[0]); warning != nil {
 			result["warnings"] = []values.Warning{*warning}

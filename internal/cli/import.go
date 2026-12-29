@@ -35,12 +35,10 @@ func (a *App) importCommand(ctx context.Context, streams IO, request Request) (a
 		return nil, err
 	}
 	env := request.Options["env"]
+	var initial *values.Observation
 	if !guarded {
-		state, err := store.Read(ctx)
+		initial, err = store.Observe(ctx, env)
 		if err != nil {
-			return nil, err
-		}
-		if err := state.CheckEnv(env); err != nil {
 			return nil, err
 		}
 	}
@@ -84,12 +82,8 @@ func (a *App) importCommand(ctx context.Context, streams IO, request Request) (a
 	} else if dryRun {
 		items, applicable, err = store.PlanImport(ctx, parsed, request.ListOptions["var"], env, overwrite)
 	} else {
-		changed, err = store.Update(ctx, func(current *values.Editor) (bool, *protocol.Error) {
-			var updated bool
-			var failure *protocol.Error
-			items, updated, failure = current.Import(parsed, request.ListOptions["var"], env, overwrite)
-			return updated, failure
-		})
+		result, e := store.Mutate(ctx, values.Change{Action: "import", Env: env, Import: &values.BatchImport{LayerOnly: true, Content: input, Variables: request.ListOptions["var"], Overwrite: overwrite}}, initial)
+		items, changed, err = result.Items, result.Changed, e
 	}
 	if err != nil {
 		return nil, err

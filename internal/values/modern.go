@@ -237,6 +237,10 @@ func (s ModernStore) publishHeld(ctx context.Context, p *vault.Profile, key, mas
 var errUnchanged = errors.New("mutation unchanged")
 
 func (s ModernStore) Update(ctx context.Context, change func(*Editor) (bool, *protocol.Error)) (resultChanged bool, condition *protocol.Error) {
+	return s.updateOnce(ctx, change, nil, nil)
+}
+
+func (s ModernStore) updateOnce(ctx context.Context, change func(*Editor) (bool, *protocol.Error), check func(*vault.Profile, bool) bool, retry *bool) (resultChanged bool, condition *protocol.Error) {
 	defer func() { Recover(condition, s.root(), s.Profile, s.Invocation.Env, "", s.Invocation) }()
 	if !project.ValidProfile(s.Profile) {
 		return false, protocol.NewError("invalid_argument", "Invalid profile identifier.", 2, nil)
@@ -253,6 +257,9 @@ func (s ModernStore) Update(ctx context.Context, change func(*Editor) (bool, *pr
 	}
 	defer key.Destroy()
 	defer clear(base.original)
+	if check != nil && !check(p, base.exists) {
+		return false, failure("revision_conflict", "The selected value or environment changed. Review it before saving.")
+	}
 	var editor *Editor
 	defer func() {
 		if editor != nil && editor.promoted {
@@ -299,12 +306,18 @@ func (s ModernStore) Update(ctx context.Context, change func(*Editor) (bool, *pr
 	if failure := profilekey.CheckStorageAddress(ctx, s.root(), s.Profile); failure != nil {
 		return false, failure
 	}
-	_, currentKey, currentExists, err := s.readHeld(ctx, master, vaultID)
+	current, currentKey, currentExists, err := s.readHeld(ctx, master, vaultID)
 	if err != nil {
 		return false, VaultError(ctx, err)
 	}
 	currentKey.Destroy()
+	if check != nil && !check(current, currentExists) {
+		return false, failure("revision_conflict", "The selected value or environment changed. Review it before saving.")
+	}
 	if e := s.checkBase(base, currentExists); e != nil {
+		if retry != nil && e.Code == "revision_conflict" {
+			*retry = true
+		}
 		return false, e
 	}
 	if !changed {

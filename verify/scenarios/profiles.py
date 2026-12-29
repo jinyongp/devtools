@@ -87,6 +87,8 @@ mutate('workstream plan set', workstream, {
 }, guarded=True)
 mutate('workstream activate', workstream, guarded=True)
 expected_workstream = api(source, 'task', 'workstream', 'export', workstream, '--profile', 'portable')
+assert 'edit_token' not in json.dumps(expected_workstream)
+source_token = api(source, 'task', 'show', task, '--profile', 'portable')['edit_token']
 summary = api(source, 'profile', 'list')['items']
 assert len(summary) == 1 and summary[0]['profile'] == 'portable'
 assert summary[0]['values'] and summary[0]['tasks'] and summary[0]['env_count'] == 1
@@ -135,6 +137,9 @@ assert all(item['changed'] and item['diff'] == preview['diff'] for item in resul
 assert api(target, *apply, input=passphrase_input)['replayed']
 api(target, *apply, '--as', 'changed-target', input=passphrase_input, error='request_conflict')
 assert api(target, 'task', 'show', task, '--profile', 'portable')['item']['id'] == task
+api(target, 'task', 'update', task, '--profile', 'portable', '--title', 'not transferred',
+    '--if-match', source_token, error='revision_conflict')
+target_token = api(target, 'task', 'show', task, '--profile', 'portable')['edit_token']
 assert api(target, 'task', 'workstream', 'export', workstream, '--profile', 'portable') == expected_workstream
 assert api(target, 'var', 'get', 'MODE', '--profile', 'portable', '--env', 'local')['value'] == 'override'
 # Compare a synthetic secret inside the child without printing either value.
@@ -157,6 +162,8 @@ assert not preview['diff']['different'], 'value-only difference must not be expo
 replace = [*base, '--replace', '--apply', preview['digest'], '--request-id', str(uuid.uuid4())]
 replaced = api(target, *replace, input=passphrase_input)
 assert replaced['changed'] and replaced['safety_backup']
+api(target, 'task', 'update', task, '--profile', 'portable', '--title', 'superseded',
+    '--if-match', target_token, error='revision_conflict')
 safety = Path(replaced['safety_backup'])
 assert safety.is_relative_to(Path(target['HOME'])) and safety.name.startswith('before-import-')
 assert stat.S_IMODE(safety.stat().st_mode) == 0o600

@@ -90,6 +90,9 @@ for profile in profiles:
 names = [item["profile"] for item in api("profile", "list")["items"]]
 assert all(name in names for name in profiles + [legacy_profile])
 assert names.count(legacy_profile) == 1
+slot = api("values", "revision", "--key", "AFTER", "--profile", legacy_profile)["edit_token"]
+api("var", "set", "AFTER", "--value", "migration", "--profile", legacy_profile, "--if-match", slot)
+assert api("var", "get", "AFTER", "--profile", legacy_profile)["value"] == "migration"
 
 # A second real legacy state cannot coexist with its canonical counterpart.
 marker = legacy_values.read_bytes()

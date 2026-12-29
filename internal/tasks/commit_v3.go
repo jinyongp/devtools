@@ -3,6 +3,7 @@ package tasks
 import (
 	"errors"
 	"os"
+	"path/filepath"
 )
 
 func buildMutationFrame(events []Event, previousRevision int, requestID, fingerprint string, receipt receiptCoordination, contexts []contextCoordination) walFrame {
@@ -51,7 +52,17 @@ func commitActiveV3(resolution v3Resolution, state *State, events []Event, previ
 	}
 	pendingContextPayloadsSorted(contexts)
 	frame := buildMutationFrame(events, previousRevision, requestID, fingerprint, receipt, contexts)
-	temp := frameTempPath(resolution)
+	// A killed process cannot run defers. Keep staging in the request
+	// directory so recovery reclaims the frame with its pending payloads,
+	// including a crash before the manifest has been published.
+	if _, err := ensurePrivateDirectory(resolution.Root, "pending"); err != nil {
+		return err
+	}
+	staging, err := ensurePrivateDirectory(pendingRootPath(resolution), requestID)
+	if err != nil {
+		return err
+	}
+	temp := filepath.Join(staging, "frame")
 	digest, _, err := writeFrameFile(temp, frame)
 	if err != nil {
 		return err

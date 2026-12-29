@@ -16,6 +16,7 @@ import (
 )
 
 const crashProfile = "profiles/61.json"
+const crashCatalog = "profiles/vault-catalog.json"
 const crashReceipt = "backup-receipts/values-61-00000000-0000-4000-8000-000000000001.json"
 
 // Test-only subprocess driver: production code has no environment failpoint.
@@ -43,6 +44,10 @@ func TestValueReceiptTransactionCrashHelper(t *testing.T) {
 		if err != nil || string(body) != want {
 			t.Fatal("profile recovery disagreed with durable commit", err)
 		}
+		body, err = Read(filepath.Join(root, crashCatalog), 1024)
+		if err != nil || string(body) != strings.Replace(want, "profile", "catalog", 1) {
+			t.Fatal("catalog and profile recovered different transactions", err)
+		}
 		body, err = Read(filepath.Join(root, crashReceipt), 1024)
 		if committed {
 			if err != nil || string(body) != "saved-result-new" {
@@ -59,7 +64,7 @@ func TestValueReceiptTransactionCrashHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	files := map[string][]byte{crashProfile: []byte("profile-new"), crashReceipt: []byte("saved-result-new")}
+	files := map[string][]byte{crashProfile: []byte("profile-new"), crashReceipt: []byte("saved-result-new"), crashCatalog: []byte("catalog-new")}
 	if mode == "response" {
 		if err := Replace(root, files); err != nil {
 			t.Fatal(err)
@@ -74,6 +79,10 @@ func TestValueReceiptTransactionCrashHelper(t *testing.T) {
 		case "first-replacement":
 			// Use the same replacement function on the first sorted target.
 			if err := applyReplacement(root, map[string][]byte{crashReceipt: files[crashReceipt]}); err != nil {
+				t.Fatal(err)
+			}
+		case "before-catalog":
+			if err := applyReplacement(root, map[string][]byte{crashReceipt: files[crashReceipt], crashProfile: files[crashProfile]}); err != nil {
 				t.Fatal(err)
 			}
 		case "all-replacements", "durable-commit":
@@ -104,7 +113,7 @@ func TestValueReceiptTransactionSurvivesRealProcessKill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, phase := range []string{"candidate", "prepared", "first-replacement", "all-replacements", "durable-commit", "response"} {
+	for _, phase := range []string{"candidate", "prepared", "first-replacement", "before-catalog", "all-replacements", "durable-commit", "response"} {
 		t.Run(phase, func(t *testing.T) {
 			root := privateTempDir(t)
 			release, err := AcquireExclusive(context.Background(), root)
@@ -112,6 +121,9 @@ func TestValueReceiptTransactionSurvivesRealProcessKill(t *testing.T) {
 				t.Fatal(err)
 			}
 			err = Write(filepath.Join(root, crashProfile), []byte("profile-old"))
+			if err == nil {
+				err = Write(filepath.Join(root, crashCatalog), []byte("catalog-old"))
+			}
 			release()
 			if err != nil {
 				t.Fatal(err)

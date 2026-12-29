@@ -39,6 +39,7 @@ created=api("task","add","--title","Completed fixture","--request-id",str(uuid.u
 tid=created["item"]["id"]
 api("task","cancel",tid,"--reason","Fixture complete","--if-revision",str(created["revision"]),"--request-id",str(uuid.uuid4()))
 exported=api("task","export",tid)
+assert "edit_token" not in json.dumps(exported)
 history=exported["history"]
 for sequence,event in enumerate(history,start=1):
     event["sequence"]=sequence

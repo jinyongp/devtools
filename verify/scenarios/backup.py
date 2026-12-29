@@ -67,7 +67,11 @@ result = api(*args,'--apply',plan['digest'],'--request-id',request)
 assert result['applied'] and result['changed'] and not result['replayed']
 assert api(*args,'--apply',plan['digest'],'--request-id',request) == {**result, 'replayed': True}
 assert api('var','get','MODE','--profile','recovered')['value'] == 'development'
-assert api('task','claim',task['item']['id'],'--profile','recovered','--request-id',str(uuid.uuid4()))['context_valid']
+scope = ['--profile', 'recovered']
+claim = api('task','claim',task['item']['id'],*scope,'--request-id',str(uuid.uuid4()))
+assert claim['context_valid']
+token = api('task', 'show', task['item']['id'], *scope)['edit_token']
+slot = api('values', 'revision', '--key', 'MODE', *scope)['edit_token']
 replace = [*args,'--replace']
 plan = api(*replace)
 api('var','set','MODE','--profile','recovered','--value','changed')
@@ -75,6 +79,13 @@ api(*replace,'--apply',plan['digest'],'--request-id',str(uuid.uuid4()),error='re
 plan = api(*replace)
 result = api(*replace,'--apply',plan['digest'],'--request-id',str(uuid.uuid4()))
 assert result['safety_backup']
+api('task', 'update', task['item']['id'], '--title', 'stale', *scope, '--if-match', token, error='revision_conflict')
+api('var', 'set', 'MODE', '--value', 'stale', *scope, '--if-match', slot, error='revision_conflict')
+env['DEVTOOLS_TASK_CONTEXT'] = claim['context']
+api('task', 'checkpoint', claim['run']['id'], '--summary', 'stale', *scope, error='context_invalid')
+del env['DEVTOOLS_TASK_CONTEXT']
+assert api('var', 'get', 'MODE', *scope)['value'] == 'development'
+assert not api('task', 'show', task['item']['id'], *scope)['item']['running']
 api('backup','inspect','--file',result['safety_backup'],'--identity-file',identity)
 damaged = home / 'damaged.age'
 data = bytearray(Path(archive).read_bytes()); data[-1] ^= 1; damaged.write_bytes(data); damaged.chmod(0o600)

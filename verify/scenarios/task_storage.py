@@ -72,10 +72,13 @@ wal = generation / "wal"
 snapshot = generation / "snapshot.json"
 assert wal.is_file() and snapshot.is_file()
 
-# Public CLI claim produces a live context after migration. Zero-event
-# receipt replay is covered by the package-level v3 storage recovery tests.
+# Public CLI claim produces a live context after migration.
 task_id = created["item"]["id"]
 claim = api("task", "claim", task_id, "--profile", legacy_profile, "--request-id", str(uuid.uuid4()))
+empty = ["task", "claim", "--profile", legacy_profile, "--request-id", str(uuid.uuid4())]
+assert not api(*empty)["claimed"]
+snapshot.unlink()
+assert api("task", "show", task_id, "--profile", legacy_profile)["item"]["current_run"]["id"] == claim["run"]["id"]
 
 # A crash-truncated WAL tail is discarded by the next committed mutation.
 with wal.open("ab") as handle:
@@ -100,5 +103,11 @@ wal.chmod(0o600)
 assert len(api("task", "list", "--profile", legacy_profile)["items"]) == 2
 
 # The live context remains usable after the storage transitions above.
-assert claim["context_valid"]
+assert snapshot.is_file() and claim["context_valid"]
+assert api(*empty)["replayed"] and not api(*empty)["claimed"]
+env["DEVTOOLS_TASK_CONTEXT"] = claim["context"]
+api("task", "checkpoint", claim["run"]["id"], "--summary", "recovered", "--profile", legacy_profile)
+api("task", "release", claim["run"]["id"], "--summary", "done", "--profile", legacy_profile)
+del env["DEVTOOLS_TASK_CONTEXT"]
+assert not api("task", "show", task_id, "--profile", legacy_profile)["item"]["running"]
 print("Installed explicit task v3 upgrade, live-context continuity, WAL-tail repair and corruption rejection verified")

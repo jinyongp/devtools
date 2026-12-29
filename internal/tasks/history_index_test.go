@@ -34,7 +34,7 @@ func TestHistoryIndexIsOptionalAndBoundToSource(t *testing.T) {
 	}
 	path := filepath.Join(v.Root, historyIndexName)
 	write := func(b []byte) {
-		if err := os.WriteFile(path, b, 0600); err != nil {
+		if err := writePrivateFixture(path, b, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}

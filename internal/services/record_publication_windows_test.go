@@ -21,7 +21,9 @@ func TestWindowsConcurrentRecordPublication(t *testing.T) {
 	if err := writePrivate(path, record); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// Only a hang should end this: 200 flushed publications took longer than 30
+	// seconds on a runner with a slow disk.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	done := make(chan struct{})
 	failures := make(chan error, 3)

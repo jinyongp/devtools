@@ -60,6 +60,21 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// endVaultDaemon retires an owned daemon so it removes its own endpoint, and
+// kills one that cannot be reached.
+func endVaultDaemon(daemon *exec.Cmd, directory string) {
+	if daemon.ProcessState != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	client, err := vault.OpenSessionClient(directory)
+	if err != nil || client.Retire(ctx) != nil {
+		_ = daemon.Process.Kill()
+	}
+	_ = daemon.Wait()
+}
+
 func TestInputWatchRealProcessRecoversLostHintsAndKeyDaemonReplacement(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
@@ -79,14 +94,12 @@ func TestInputWatchRealProcessRecoversLostHintsAndKeyDaemonReplacement(t *testin
 		t.Fatal(err)
 	}
 	var daemons []*exec.Cmd
-	t.Cleanup(func() {
+	// Runs before the deferred cancel, which kills a daemon that is still alive.
+	defer func() {
 		for _, cmd := range daemons {
-			if cmd.ProcessState == nil {
-				cmd.Process.Kill()
-				cmd.Wait()
-			}
+			endVaultDaemon(cmd, filepath.Join(root, "vault"))
 		}
-	})
+	}()
 	startDaemon := func() (*exec.Cmd, *vault.SessionClient) {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, exe, "__vault-session", filepath.Join(root, "vault"))

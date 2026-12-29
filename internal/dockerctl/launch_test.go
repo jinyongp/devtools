@@ -24,6 +24,14 @@ var (
 	launcherErr  error
 )
 
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if launcherPath != "" {
+		_ = os.RemoveAll(filepath.Dir(launcherPath))
+	}
+	os.Exit(code)
+}
+
 // testLauncher builds the Devtools binary the way the image ships it.
 func testLauncher(t *testing.T) string {
 	t.Helper()

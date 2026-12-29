@@ -8,6 +8,7 @@ import (
 	"flag"
 	"os"
 	"os/signal"
+	"syscall"
 
 	"github.com/jinyongp/devtools/internal/runnerengine"
 	"github.com/jinyongp/devtools/internal/valuehandoff"
@@ -22,7 +23,9 @@ func main() {
 	lookup := flag.String("lookup-job", "", "Read a durable engine result without starting a receiver or job.")
 	initialize := flag.Bool("init-ledger", false, "Explicitly initialize a new caller ledger, then exit. Never use to recover lost history.")
 	flag.Parse()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// Service managers stop a receiver with SIGTERM. Ending through the context
+	// removes its private endpoint.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	engine := &runnerengine.Engine{Directory: *ledger, Program: *program, Arguments: flag.Args()}
 	if *initialize {

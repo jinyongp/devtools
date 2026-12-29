@@ -65,7 +65,7 @@ func TestManagedMutationRealProcessResponseLossAndCandidateKill(t *testing.T) {
 			if err := daemon.Start(); err != nil {
 				t.Fatal(err)
 			}
-			defer func() { cancel(); _ = daemon.Process.Kill(); _ = daemon.Wait() }()
+			defer endVaultDaemon(daemon, directory)
 			var client *vault.SessionClient
 			for {
 				client, err = vault.OpenSessionClient(directory)

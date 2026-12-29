@@ -105,7 +105,7 @@ func TestPausedLargeHistoryLetsOtherRequestsFinish(t *testing.T) {
 					t.Fatal("stopped history reported a result", e)
 				}
 			} else if e != nil || num(out, "revision") != revision || len(out["items"].([]any)) != 5 {
-				t.Fatal("history left its observed revision", e)
+				t.Fatalf("history left its observed revision: %#v", e)
 			}
 			current, e := s.ReadCurrent(others)
 			if e != nil || current.Revision != revision+i+1 {

@@ -110,7 +110,12 @@ func TestScopedWorkstreamQueriesMatchFullAssessmentAcrossCompletionAndEdit(t *te
 		if err != nil {
 			t.Fatal(err)
 		}
-		expected, _ := json.Marshal(state.View(state.Items[workstream]))
+		currentView := func(i *Item) Object {
+			v := state.View(i)
+			v["edit_token"] = state.editTokenAt(i.ID, state.Revision)
+			return v
+		}
+		expected, _ := json.Marshal(currentView(state.Items[workstream]))
 		rows, err := store.Query(context.Background(), Query{Command: "workstream list", Options: map[string]string{"state": "active"}})
 		if err != nil || len(rows["items"].([]any)) != 1 {
 			t.Fatal("filtered list changed scope", rows, err)
@@ -137,7 +142,7 @@ func TestScopedWorkstreamQueriesMatchFullAssessmentAcrossCompletionAndEdit(t *te
 			if command == "workstream context" {
 				for _, view := range result["tasks"].([]any) {
 					item := state.Items[str(objectValue(view), "id")]
-					want, _ := json.Marshal(state.View(item))
+					want, _ := json.Marshal(currentView(item))
 					got, _ := json.Marshal(view)
 					if string(want) != string(got) {
 						t.Fatal("context changed task assessment")

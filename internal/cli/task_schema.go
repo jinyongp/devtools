@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/tasks"
 	"strings"
 )
@@ -85,6 +86,14 @@ func taskQueryOutput(name string) map[string]any {
 	return output
 }
 
+func editConditionOption() Option {
+	return Option{Name: "if-match", Pattern: protocol.EditTokenPattern, Description: "Use the target edit_token or the reviewed preview apply_token. Independent changes are preserved."}
+}
+
+func editTokenSchema() map[string]any {
+	return map[string]any{"type": "string", "pattern": protocol.EditTokenPattern}
+}
+
 func taskOutput(mutation bool) map[string]any {
 	str := stringSchema()
 	integer := map[string]any{"type": "integer", "minimum": 0}
@@ -93,6 +102,8 @@ func taskOutput(mutation bool) map[string]any {
 	item := map[string]any{"type": []string{"object", "null"}, "properties": map[string]any{"id": str, "kind": str, "title": str, "description": str, "state": str, "running": boolean, "ready": boolean, "workstream_id": nullable, "definition_revision": integer, "created_at": str, "updated_at": str}}
 	props := map[string]any{"profile": str, "revision": integer, "item": item, "items": map[string]any{"type": "array"}, "next_cursor": nullable, "cursor": nullable, "valid": boolean, "issues": map[string]any{"type": "array"}, "target_ids": map[string]any{"type": "array"}, "affected_ids": map[string]any{"type": "array"}, "affected_task_ids": map[string]any{"type": "array"}, "affected_workstream_ids": map[string]any{"type": "array"}, "running_ids": map[string]any{"type": "array"}, "completed_ids": map[string]any{"type": "array"}, "allowed": boolean, "blockers": map[string]any{"type": "array"}, "nodes": map[string]any{"type": "array", "items": item}, "edges": map[string]any{"type": "array", "items": object(map[string]any{"from": str, "to": str}, "from", "to")}, "roots": map[string]any{"type": "array"}, "truncated": boolean, "continuations": map[string]any{"type": "array"}, "documents": map[string]any{"type": "object"}, "tasks": map[string]any{"type": "array"}, "validations": map[string]any{"type": "array"}, "history": map[string]any{"type": "array"}, "omitted_ids": map[string]any{"type": "array"}, "bases": map[string]any{"type": []string{"object", "null"}}, "records": map[string]any{"type": []string{"array", "null"}}, "reason": str}
 	props["proposed_changes"] = map[string]any{"type": "object"}
+	props["edit_token"], props["apply_token"] = editTokenSchema(), editTokenSchema()
+	item["properties"].(map[string]any)["edit_token"] = editTokenSchema()
 	for _, key := range []string{"dry_run", "would_change", "applicable", "closable", "execution_ready"} {
 		props[key] = boolean
 	}

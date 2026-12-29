@@ -13,6 +13,75 @@ import (
 	"github.com/jinyongp/devtools/internal/tasks"
 )
 
+func TestTaskScopedCLI(t *testing.T) {
+	a := New("test", "test")
+	dir := privateTempDir(t)
+	a.dataDirectory = func() (string, *protocol.Error) { return filepath.Join(dir, "profiles"), nil }
+	for _, def := range tasks.Definitions {
+		found := false
+		for _, c := range a.commands {
+			if c.Name != "task "+def.Command {
+				continue
+			}
+			found = true
+			condition := ""
+			for _, rule := range optionRules(&c) {
+				if strings.HasSuffix(rule.id, ".edit-condition") {
+					condition = rule.kind
+				}
+			}
+			want := ""
+			if def.Revision {
+				want = "one"
+			} else if def.Action == "validation.basis" {
+				want = "forbid"
+			}
+			if condition != want {
+				t.Errorf("%s condition %q, want %q", c.Name, condition, want)
+			}
+		}
+		if !found {
+			t.Fatal(def.Command)
+		}
+	}
+	call := func(want int, body string, args ...string) map[string]any {
+		t.Helper()
+		code, out, diag := invoke(t, a, body, append(append([]string{"task"}, args...), "--profile", "test")...)
+		if code != want {
+			t.Fatalf("%v exit %d %s", args, code, diag)
+		}
+		if code != 0 {
+			return nil
+		}
+		var env map[string]any
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		return env["data"].(map[string]any)
+	}
+	id := call(0, "", "add", "--title", "first")["item"].(map[string]any)["id"].(string)
+	current := call(0, "", "show", id)
+	token := current["edit_token"].(string)
+	if current["item"].(map[string]any)["edit_token"] != token || call(0, "", "list")["items"].([]any)[0].(map[string]any)["edit_token"] != token {
+		t.Fatal("inconsistent tokens")
+	}
+	call(0, "", "add", "--title", "second")
+	call(2, "", "update", id, "--title", "third")
+	call(2, "", "update", id, "--title", "third", "--if-revision", "1", "--if-match", token)
+	call(0, "", "update", id[:8], "--title", "third", "--if-match", token)
+	body := `{"description":"independent"}`
+	res := call(0, body, "update", id, "--stdin", "--if-match", token)
+	if res["item"].(map[string]any)["title"] != "third" {
+		t.Fatal("lost title")
+	}
+	call(3, "", "update", id, "--title", "stale", "--if-match", token)
+	ws := call(0, "", "workstream", "create", "--title", "group")["item"].(map[string]any)["id"].(string)
+	plan := call(0, "", "workstream", "plan", "show", ws)
+	if plan["edit_token"] == nil || call(0, "", "workstream", "plan", "show", ws, "--at-revision", fmt.Sprint(plan["revision"]))["edit_token"] != nil {
+		t.Fatal("historical edit condition")
+	}
+}
+
 func TestTaskEditCLI(t *testing.T) {
 	a := New("test", "test")
 	dir := privateTempDir(t)

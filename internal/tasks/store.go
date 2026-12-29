@@ -261,7 +261,7 @@ func (s Store) execute(ctx context.Context, r Request, exclusive bool) (Object, 
 	if def == nil {
 		return nil, failure("invalid_argument", "Unknown task action.")
 	}
-	if r.Options["if-match"] != "" && !def.Revision && r.Action != "validation.basis" {
+	if r.Options["if-match"] != "" && !def.SupportsEditCondition() {
 		return nil, failure("invalid_argument", "This action does not accept --if-match.")
 	}
 	if def.Target && r.Target == "" {

@@ -125,6 +125,10 @@ type Definition struct {
 	ContextOwner   bool
 }
 
+// SupportsEditCondition includes validation bases, whose requirement depends
+// on the owner. A task-owned basis still requires its execution context.
+func (d Definition) SupportsEditCondition() bool { return d.Revision || d.Action == "validation.basis" }
+
 var Definitions = []Definition{
 	{Action: "run.synced", Command: "sync", Kind: "task", Target: true, Fields: []string{"reason"}, Required: []string{"reason"}, Revision: true, Context: true},
 	{Action: "workstream.edited", Command: "workstream edit", Kind: "workstream", Target: true, Fields: []string{"reason", "operations"}, Required: []string{"reason", "operations"}, Revision: true},

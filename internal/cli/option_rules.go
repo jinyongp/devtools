@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/jinyongp/devtools/internal/protocol"
+	"github.com/jinyongp/devtools/internal/tasks"
 )
 
 // These predicates describe only static CLI inputs. They neither interpret a
@@ -267,6 +268,13 @@ func optionRules(c *Command) []staticOptionRule {
 		}
 	}
 	if strings.HasPrefix(c.Name, "task ") && c.BodySchema != nil {
+		if d := tasks.Find(c.CompletionAction); d != nil && d.SupportsEditCondition() {
+			if d.Revision {
+				add("one", "edit-condition", "Choose --if-match for the reviewed change or --if-revision for the whole profile.", supplied("if-match"), supplied("if-revision"))
+			} else {
+				add("forbid", "edit-condition", "Workstream validation requires either --if-match or --if-revision. Do not combine them.", supplied("if-match"), supplied("if-revision"))
+			}
+		}
 		add("forbid", "body-source", "Choose JSON file or stdin.", supplied("file"), activated("stdin"))
 		fields := c.BodySchema["properties"].(map[string]any)
 		for _, option := range c.Options {

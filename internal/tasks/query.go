@@ -42,7 +42,7 @@ func contextResponseSize(data Object) (int, error) {
 
 func compactContextItem(item Object) Object {
 	compact := Object{}
-	for _, key := range []string{"id", "kind", "title", "description", "state", "running", "ready", "workstream_id", "definition_revision", "created_at", "updated_at"} {
+	for _, key := range []string{"id", "kind", "title", "description", "state", "running", "ready", "workstream_id", "definition_revision", "created_at", "updated_at", "edit_token"} {
 		if value, ok := item[key]; ok {
 			compact[key] = value
 		}
@@ -324,10 +324,26 @@ func (store Store) query(ctx context.Context, q Query) (Object, *protocol.Error)
 	if item != nil && kind == "workstream" && contains([]string{"show", "plan show", "context", "check"}, cmd) {
 		s.assessments = s.assessTargets([]string{item.ID})
 	}
+	// Tokens belong to an observed current read, never to stored mutation
+	// receipts, exported history or a historical projection.
+	view := func(i *Item) Object {
+		v := s.View(i)
+		if cmd != "export" && q.Options["at-revision"] == "" {
+			if token := s.editTokenAt(i.ID, s.Revision); token != "" {
+				v["edit_token"] = token
+			}
+		}
+		return v
+	}
+	if item != nil && q.Options["at-revision"] == "" && contains([]string{"show", "context", "spec show", "plan show", "check", "impact"}, cmd) {
+		if token := s.editTokenAt(item.ID, s.Revision); token != "" {
+			out["edit_token"] = token
+		}
+	}
 	items := []any{}
 	switch cmd {
 	case "show":
-		out["item"] = s.View(item)
+		out["item"] = view(item)
 		if kind == "validation" {
 			out["bases"] = item.Props["bases"]
 			out["records"] = item.Props["records"]
@@ -354,7 +370,7 @@ func (store Store) query(ctx context.Context, q Query) (Object, *protocol.Error)
 			members := []Object{}
 			for _, t := range s.List("task") {
 				if t.Workstream == item.ID && s.Included(t) {
-					members = append(members, s.View(t))
+					members = append(members, view(t))
 				}
 			}
 			out["tasks"] = members
@@ -465,14 +481,14 @@ func (store Store) query(ctx context.Context, q Query) (Object, *protocol.Error)
 				continue
 			}
 			if s.CanClaim(t.ID) {
-				out["item"] = s.View(t)
+				out["item"] = view(t)
 				out["reason"] = "Oldest ready task."
 				break
 			}
 		}
 		return out, nil
 	case "context", "export":
-		itemView := s.View(item)
+		itemView := view(item)
 		out["item"] = itemView
 		out["documents"] = Object{}
 		out["tasks"] = []any{}
@@ -490,13 +506,13 @@ func (store Store) query(ctx context.Context, q Query) (Object, *protocol.Error)
 		ts, vs := []any{}, []any{}
 		for _, t := range s.List("task") {
 			if t.ID == item.ID || item.Kind == "workstream" && t.Workstream == item.ID {
-				ts = append(ts, s.View(t))
+				ts = append(ts, view(t))
 				ids[t.ID] = true
 			}
 		}
 		for _, v := range s.List("validation") {
 			if owner := s.owner(v); owner != nil && ids[owner.ID] {
-				vs = append(vs, s.View(v))
+				vs = append(vs, view(v))
 				ids[v.ID] = true
 			}
 		}
@@ -658,7 +674,7 @@ func (store Store) query(ctx context.Context, q Query) (Object, *protocol.Error)
 			if len(states) == 0 && completion == "" && scope == "" && (i.State == "done" && status != "stale" || i.State == "canceled") {
 				continue
 			}
-			items = append(items, s.View(i))
+			items = append(items, view(i))
 		}
 	default:
 		return nil, failure("invalid_argument", "Unknown task query.")

@@ -229,11 +229,8 @@ func (a *App) registerTasks() {
 		if def.Action == "workstream.edited" {
 			opts = append(opts, Option{Name: "dry-run", Boolean: true, Description: "Preview the edit without saving or consuming a request ID."})
 		}
-		if def.Action == "validation.basis" {
-			opts = append(opts, Option{Name: "if-revision", Pattern: positiveIntegerPattern, Description: "Observed positive profile revision; required for workstream validation."})
-		}
-		if def.Revision {
-			opts = append(opts, Option{Name: "if-revision", Required: true, Pattern: positiveIntegerPattern, Description: "Latest positive profile revision."})
+		if def.SupportsEditCondition() {
+			opts = append(opts, Option{Name: "if-revision", Pattern: positiveIntegerPattern, Description: "Require the entire observed profile revision to remain current."}, editConditionOption())
 		}
 		contextCapable := def.Context || def.ContextGuard || def.ContextOwner
 		if contextCapable {

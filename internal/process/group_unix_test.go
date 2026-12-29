@@ -98,7 +98,9 @@ func TestOwnedGroupHelper(t *testing.T) {
 	if role == "child" {
 		interrupt := make(chan os.Signal, 1)
 		signal.Notify(interrupt, syscall.SIGTERM)
-		if os.WriteFile(filepath.Join(dir, "ready"), []byte(strconv.Itoa(os.Getpid())), 0600) != nil {
+		// The observer may kill this process as soon as the name appears.
+		pending, ready := filepath.Join(dir, "ready.pending"), filepath.Join(dir, "ready")
+		if os.WriteFile(pending, []byte(strconv.Itoa(os.Getpid())), 0600) != nil || os.Rename(pending, ready) != nil {
 			os.Exit(91)
 		}
 		<-interrupt

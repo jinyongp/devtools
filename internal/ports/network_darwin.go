@@ -5,6 +5,7 @@ package ports
 import (
 	"context"
 	"net"
+	"os"
 	"strconv"
 	"syscall"
 )
@@ -82,4 +83,33 @@ func localProbeAddresses() ([]probeAddress, error) {
 		}
 	}
 	return targets, nil
+}
+
+// ListenTCP refuses a wildcard address that another program already serves.
+// Darwin would open it next to an IPv4 wildcard or loopback listener, which
+// keeps receiving the requests while this one looks ready.
+func ListenTCP(ctx context.Context, network, address string) (net.Listener, error) {
+	host, port, err := net.SplitHostPort(address)
+	if ip := net.ParseIP(host); err == nil && port != "0" && (host == "" || ip != nil && ip.IsUnspecified()) && servedElsewhere(ctx, port) {
+		return nil, &net.OpError{Op: "listen", Net: network, Err: os.NewSyscallError("bind", syscall.EADDRINUSE)}
+	}
+	return (&net.ListenConfig{}).Listen(ctx, network, address)
+}
+
+// servedElsewhere requires an answer as well as an occupied port: connections
+// that a stopped listener leaves behind also occupy it for a while.
+func servedElsewhere(ctx context.Context, port string) bool {
+	number, err := strconv.Atoi(port)
+	if err != nil {
+		return false
+	}
+	for _, target := range []probeAddress{{"tcp4", "0.0.0.0"}, {"tcp6", "::"}} {
+		probe, err := listenExclusiveAvailability(target, port)
+		if err == nil {
+			probe.Close()
+		} else if BindAddressInUse(err) {
+			return Reachable(ctx, number)
+		}
+	}
+	return false
 }

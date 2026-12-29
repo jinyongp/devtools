@@ -301,7 +301,7 @@ func TestBindsStayInTheProject(t *testing.T) {
 			delete(s["api"], "develop")
 			s["api"]["volumes"] = volumes
 		})
-		m.Directory, m.lexical = root, root
+		m.Directory = root
 		p := shopContext(map[string]string{"api": "api", "db": "db"})
 		if out := m.Check(p); len(out) > 0 {
 			return nil, out
@@ -567,13 +567,19 @@ secrets:
 		cmd.Env = append(os.Environ(), "COMPOSE_PROJECT_NAME=")
 		return cmd.Output()
 	}
-	// Compose prints resolved paths, so a linked project directory must
-	// still place the watch path inside the project.
-	link := filepath.Join(t.TempDir(), "checkout")
-	if err := os.Symlink(dir, link); err != nil {
+	// Compose resolves only the first link of a watch path, so a checkout
+	// linked below another link must still place it inside the project.
+	links := t.TempDir()
+	if err := os.Mkdir(filepath.Join(links, "home"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	m, err := Load(context.Background(), run, link, "")
+	if err := os.Symlink("home", filepath.Join(links, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dir, filepath.Join(links, "home", "checkout")); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Load(context.Background(), run, filepath.Join(links, "alias", "checkout"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -660,6 +666,43 @@ func TestWatchPathFollowsLinks(t *testing.T) {
 		joined := strings.Join(lines, "\n")
 		if tc.want == "" && joined != "" || tc.want != "" && !strings.Contains(joined, tc.want) {
 			t.Fatalf("%s: want %q, got %q", tc.path, tc.want, joined)
+		}
+	}
+}
+
+// TestInsideRecognizesEverySpellingOfTheProject covers a checkout reached
+// through two links. Compose prints it as given, physical, or with only the
+// first link resolved.
+func TestInsideRecognizesEverySpellingOfTheProject(t *testing.T) {
+	root := realPath(t.TempDir())
+	for _, dir := range []string{"disk/project/app", "disk/other", "home"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{
+		"alias":                "home",
+		"home/checkout":        filepath.Join(root, "disk", "project"),
+		"disk/project/escape":  filepath.Join(root, "disk", "other"),
+		"disk/project/current": "app",
+	} {
+		if err := os.Symlink(target, filepath.Join(root, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, err := Parse([]byte(model), filepath.Join(root, "alias", "checkout"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(root, "disk", "project"); m.Directory != want {
+		t.Fatalf("directory %s, want %s", m.Directory, want)
+	}
+	for _, project := range []string{"alias/checkout", "home/checkout", "disk/project"} {
+		for path, want := range map[string]string{".": ".", "app": "app", "app/missing": "app/missing", "current": "current", "escape": "", "escape/missing": "", "../other": "", "..": ""} {
+			relative, inside := m.inside(filepath.Join(root, project, path))
+			if inside != (want != "") || inside && filepath.ToSlash(relative) != want {
+				t.Errorf("%s from %s: %q %v, want %q", path, project, relative, inside, want)
+			}
 		}
 	}
 }

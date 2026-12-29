@@ -53,14 +53,10 @@ type Model struct {
 	Name      string
 	Hash      string
 	Directory string
-	// lexical is the directory before resolving links. Compose on Linux
-	// prints paths under the resolved directory; on other hosts it may keep
-	// the directory as given.
-	lexical  string
-	services map[string]map[string]json.RawMessage
-	volumes  map[string]topVolume
-	networks map[string]topNetwork
-	secrets  map[string]topSecret
+	services  map[string]map[string]json.RawMessage
+	volumes   map[string]topVolume
+	networks  map[string]topNetwork
+	secrets   map[string]topSecret
 }
 
 type topVolume struct {
@@ -99,7 +95,7 @@ func Parse(data []byte, projectDirectory string) (*Model, error) {
 		return nil, fmt.Errorf("Compose config output has no project name")
 	}
 	sum := sha256.Sum256(data)
-	return &Model{Name: raw.Name, Hash: "sha256:" + hex.EncodeToString(sum[:]), Directory: realPath(projectDirectory), lexical: absolute(projectDirectory), services: raw.Services, volumes: raw.Volumes, networks: raw.Networks, secrets: raw.Secrets}, nil
+	return &Model{Name: raw.Name, Hash: "sha256:" + hex.EncodeToString(sum[:]), Directory: realPath(projectDirectory), services: raw.Services, volumes: raw.Volumes, networks: raw.Networks, secrets: raw.Secrets}, nil
 }
 
 func absolute(path string) string {
@@ -109,8 +105,8 @@ func absolute(path string) string {
 	return filepath.Clean(path)
 }
 
-// realPath resolves symbolic links and relative forms the way Compose does
-// for the paths it prints. A path that does not exist stays lexical.
+// realPath resolves symbolic links and relative forms. A path that does not
+// exist stays lexical.
 func realPath(path string) string { return resolveWithin(path, 40) }
 
 // resolveWithin resolves at most depth links. A missing leaf still resolves
@@ -636,14 +632,20 @@ func (m *Model) decode(name string, targets map[string]string, p project.Context
 }
 
 // inside returns path relative to the project when neither the path nor what
-// it links to leaves it.
+// it links to leaves it. Compose keeps the directory as given in most paths
+// and resolves only the first link of a watch path, so the project can appear
+// under any spelling; it is the ancestor that resolves to the directory.
 func (m *Model) inside(path string) (string, bool) {
 	path = absolute(path)
 	relative, inside := within(m.Directory, path)
-	if !inside {
-		relative, inside = within(m.lexical, path)
+	for ancestor := path; !inside; ancestor = filepath.Dir(ancestor) {
+		if at, same := within(m.Directory, realPath(ancestor)); same && at == "." {
+			relative, inside = within(ancestor, path)
+		} else if ancestor == filepath.Dir(ancestor) {
+			return "", false
+		}
 	}
-	if resolved := realPath(path); inside && resolved != path {
+	if resolved := realPath(path); resolved != path {
 		_, inside = within(m.Directory, resolved)
 	}
 	return relative, inside

@@ -303,8 +303,8 @@ func (s ModernStore) Apply(ctx context.Context, c Change) (outResult ChangeResul
 	if _, e := protocol.ParseEditCondition(c.Revision, c.IfMatch); e != nil {
 		return out, e
 	}
-	if !project.ValidProfile(s.Profile) || !modernRequestID.MatchString(c.RequestID) || c.Revision == "" {
-		return out, protocol.NewError("invalid_argument", "Provide profile, revision and request UUID.", 2, nil)
+	if !project.ValidProfile(s.Profile) || !modernRequestID.MatchString(c.RequestID) || c.Revision == "" && c.IfMatch == "" {
+		return out, protocol.NewError("invalid_argument", "Provide a profile, an edit condition and a request UUID.", 2, nil)
 	}
 	if c.CreateOnly && (c.Action != "variable.set" && c.Action != "secret.set" || c.Bundle != nil || c.Import != nil) {
 		return out, protocol.NewError("invalid_argument", "Create-only requires a value set action.", 2, nil)
@@ -312,6 +312,48 @@ func (s ModernStore) Apply(ctx context.Context, c Change) (outResult ChangeResul
 	if c.Generate != nil && c.Action != "secret.generate" || c.Action == "secret.generate" && (c.Generate == nil || c.Value != nil || c.Import != nil || c.Bundle != nil || c.CreateOnly) {
 		return out, protocol.NewError("invalid_argument", "Provide generation options only for a secret generation action.", 2, nil)
 	}
+	if c.IfMatch != "" {
+		unlock, e := s.lockWriter(ctx)
+		if e != nil {
+			return out, e
+		}
+		defer unlock()
+	}
+	if c.Generate != nil {
+		input := &generationInput{source: s.generateReader}
+		defer clear(input.seed[:])
+		s.generateReader = input
+	}
+	for attempt := 0; ; attempt++ {
+		retry := false
+		result, e := s.applyOnce(ctx, c, &retry)
+		if !retry || c.IfMatch == "" || attempt >= 2 {
+			return result, e
+		}
+		s.beforeCommit = nil
+	}
+}
+
+func (s ModernStore) matchesChange(c Change, p *vault.Profile, exists bool) bool {
+	if c.IfMatch == "" {
+		return c.Revision == editRevision(s.Profile, p, exists)
+	}
+	if c.Import != nil || c.Bundle != nil {
+		return false
+	}
+	m := s.editScope(p, exists, time.Now())
+	if c.IfMatch == m.singleToken(c, true) {
+		return true
+	}
+	if exists {
+		absent := s.editScope(nil, false, time.Time{})
+		return c.IfMatch == absent.singleToken(c, true) && absent.sameSelection(m, c, nil)
+	}
+	return false
+}
+
+func (s ModernStore) applyOnce(ctx context.Context, c Change, retry *bool) (ChangeResult, *protocol.Error) {
+	out := ChangeResult{Profile: s.Profile}
 	master, vaultID, validate, err := s.writeScope(ctx)
 	if err != nil {
 		return out, VaultError(ctx, err)
@@ -344,9 +386,10 @@ func (s ModernStore) Apply(ctx context.Context, c Change) (outResult ChangeResul
 		return replay, nil
 	}
 	if baseErr != nil {
+		*retry = baseErr.Code == "revision_conflict"
 		return out, baseErr
 	}
-	if c.Revision != editRevision(s.Profile, p, base.exists) {
+	if !s.matchesChange(c, p, base.exists) {
 		return out, failure("revision_conflict", "Profile changed; reload before editing.")
 	}
 	var editor *Editor
@@ -420,10 +463,14 @@ func (s ModernStore) Apply(ctx context.Context, c Change) (outResult ChangeResul
 		return replay, nil
 	}
 	if e := s.checkBase(base, currentExists); e != nil {
+		*retry = e.Code == "revision_conflict"
 		return out, e
 	}
 	if c.Generate != nil && c.Generate.Replace && editor.expiredExactSlot(c.Key, c.Env) {
 		return out, failure("value_expired", "The selected layer has expired.")
+	}
+	if c.IfMatch != "" && !s.matchesChange(c, current, currentExists) {
+		return out, failure("revision_conflict", "The selected layer changed or expired. Review it before saving.")
 	}
 	out.Revision = editRevision(s.Profile, p, true)
 	var fingerprintKey *vault.Material

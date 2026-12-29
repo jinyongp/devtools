@@ -10,6 +10,30 @@ import (
 	"github.com/jinyongp/devtools/internal/vault"
 )
 
+// A single managed request may be prepared again before publication. Draw
+// only after all generation checks pass, then reuse and erase these bytes.
+type generationInput struct {
+	source io.Reader
+	seed   [32]byte
+	ready  bool
+}
+
+func (g *generationInput) Read(dst []byte) (int, error) {
+	if len(dst) != len(g.seed) {
+		return 0, io.ErrShortBuffer
+	}
+	if !g.ready {
+		if g.source == nil {
+			g.source = rand.Reader
+		}
+		if _, err := io.ReadFull(g.source, g.seed[:]); err != nil {
+			return 0, err
+		}
+		g.ready = true
+	}
+	return copy(dst, g.seed[:]), nil
+}
+
 func (e *Editor) generateSecret(name, env string, replace bool, reader io.Reader) (bool, *protocol.Error) {
 	if !keyPattern.MatchString(name) {
 		return false, protocol.NewError("invalid_argument", "Provide a valid secret key.", 2, nil)

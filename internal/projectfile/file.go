@@ -119,6 +119,14 @@ func ioReason(err error) string {
 	}
 	return "io_failure"
 }
+
+// CanRefresh permits re-evaluating an edit against changed source in the
+// original directory, with unchanged permissions. Replacing identical bytes
+// is an identity change and must be reviewed.
+func (s *Snapshot) CanRefresh(now *Snapshot) bool {
+	return s.Path == now.Path && os.SameFile(s.parent, now.parent) && s.security == now.security && !bytes.Equal(s.Bytes, now.Bytes)
+}
+
 func (s *Snapshot) Recheck() *protocol.Error {
 	now, e := Read(s.Path)
 	if e != nil {

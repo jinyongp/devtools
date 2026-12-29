@@ -146,7 +146,22 @@ func validateOperations(operations []Operation) *protocol.Error {
 }
 func stringIndex(i int) string { b, _ := json.Marshal(i); return string(b) }
 
-func Evaluate(ctx context.Context, path string, in Input) (out any, editErr *protocol.Error) {
+func Evaluate(ctx context.Context, path string, in Input) (any, *protocol.Error) {
+	var attempt editAttempt
+	for n := 0; ; n++ {
+		out, e := attempt.evaluate(ctx, path, in)
+		if e == nil || n >= 2 || e.Code != "config_revision_conflict" || e.Details["reason"] != "target_changed" || in.Revision != "" || in.PreviewDigest != "" || in.Format || in.Migrate || in.DryRun {
+			return out, e
+		}
+	}
+}
+
+type editAttempt struct {
+	previous *projectfile.Snapshot
+	deadline time.Time
+}
+
+func (a *editAttempt) evaluate(ctx context.Context, path string, in Input) (out any, editErr *protocol.Error) {
 	var observed *project.Document
 	defer func() {
 		if editErr == nil {
@@ -203,27 +218,14 @@ func Evaluate(ctx context.Context, path string, in Input) (out any, editErr *pro
 	if in.Revision != "" && len(configcontract.Validate("Revision", in.Revision)) > 0 {
 		return nil, failure("invalid_argument", "invalid_revision", nil)
 	}
-	if !in.DryRun && in.Runtime != "" {
-		lockCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
-		key := lockKey(path)
-		sum := sha256.Sum256([]byte(key))
-		release, err := maintenance.LockExclusive(lockCtx, filepath.Join(in.Runtime, "config-edit", hex.EncodeToString(sum[:])+".lock"))
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, protocol.ContextError(ctx.Err())
-			}
-			if lockCtx.Err() != nil {
-				return nil, failure("config_busy", "writer_busy", nil)
-			}
-			return nil, projectfile.Error("io_error", "lock_failed", err)
-		}
-		defer release()
-	}
 	snapshot, e := projectfile.Read(path)
 	if e != nil {
 		return nil, e
 	}
+	if a.previous != nil && !a.previous.CanRefresh(snapshot) {
+		return nil, failure("config_revision_conflict", "file_replaced", nil)
+	}
+	a.previous = snapshot
 	if in.Revision != "" && snapshot.Revision != in.Revision {
 		return nil, failure("config_revision_conflict", "revision_mismatch", nil)
 	}
@@ -389,6 +391,33 @@ func Evaluate(ctx context.Context, path string, in Input) (out any, editErr *pro
 	applyDigest := sha256.Sum256(append([]byte("config-migrate-v1\x00"+snapshot.Revision+"\x0010\x00registry-v1\x00"), candidate...))
 	if in.Migrate && in.ApplyDigest != "" && in.ApplyDigest != hex.EncodeToString(applyDigest[:]) {
 		return nil, failure("config_migration_conflict", "digest_mismatch", nil)
+	}
+	// Parsing, patching, rendering and execution-impact validation are done
+	// before admission. Only recheck and atomic publication need this lease.
+	if !in.DryRun && in.Runtime != "" {
+		if a.deadline.IsZero() {
+			a.deadline = time.Now().Add(2 * time.Second)
+		}
+		lockCtx, cancel := context.WithDeadline(ctx, a.deadline)
+		defer cancel()
+		key := lockKey(path)
+		sum := sha256.Sum256([]byte(key))
+		release, err := maintenance.LockExclusive(lockCtx, filepath.Join(in.Runtime, "config-edit", hex.EncodeToString(sum[:])+".lock"))
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, protocol.ContextError(ctx.Err())
+			}
+			if lockCtx.Err() != nil {
+				return nil, failure("config_busy", "writer_busy", nil)
+			}
+			return nil, projectfile.Error("io_error", "lock_failed", err)
+		}
+		defer release()
+	}
+	if !in.DryRun {
+		if e := snapshot.Recheck(); e != nil {
+			return nil, e
+		}
 	}
 	if result.WouldChange && !in.DryRun {
 		now, e := projectfile.Publish(ctx, snapshot, candidate)

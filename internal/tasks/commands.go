@@ -412,7 +412,11 @@ func (s *State) prepare(r Request, contexts ContextLookup) ([]Event, Object, str
 	if e := validateBody(def, r.Body); e != nil {
 		return nil, nil, "", e
 	}
-	if def.Revision || r.Options["if-revision"] != "" {
+	if r.Options["if-match"] != "" {
+		if e := s.checkEdit(r); e != nil {
+			return nil, nil, "", e
+		}
+	} else if def.Revision || r.Options["if-revision"] != "" {
 		rev, e := strconv.Atoi(r.Options["if-revision"])
 		if e != nil || rev < 0 {
 			return nil, nil, "", failure("invalid_argument", "Provide if-revision from the latest read.")

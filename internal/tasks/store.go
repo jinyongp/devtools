@@ -305,7 +305,8 @@ func (s Store) execute(ctx context.Context, r Request, exclusive bool) (Object, 
 	}
 	preview := r.Action == "workstream.edited" && r.Options["dry-run"] == "true"
 	if preview {
-		state, e := s.ReadCurrent(ctx)
+		c, _ := protocol.ParseEditCondition("", r.Options["if-match"])
+		state, e := s.readSince(ctx, false, maintenance.ProfileQuery, c.Position)
 		if e != nil {
 			return nil, e
 		}
@@ -314,7 +315,11 @@ func (s Store) execute(ctx context.Context, r Request, exclusive bool) (Object, 
 				return nil, e
 			}
 		}
-		if r.Options["if-revision"] != fmt.Sprint(state.Revision) {
+		if c.Match != "" {
+			if e := state.checkEdit(r); e != nil {
+				return nil, state.explain(r, e, s.Profile)
+			}
+		} else if r.Options["if-revision"] != fmt.Sprint(state.Revision) {
 			return nil, state.explain(r, failure("revision_conflict", "Profile changed; read the latest revision."), s.Profile)
 		}
 		evaluation, e := EvaluateEdit(state, r.Target, r.Body, nil)

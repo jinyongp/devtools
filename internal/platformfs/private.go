@@ -153,6 +153,15 @@ func (r *Root) ReadFile(name string, limit int64) (body []byte, err error) {
 // replace=false never overwrites an existing target. Callers still own their
 // journal's before-image and phase transitions; directory durability differs by OS.
 func (r *Root) WriteFile(ctx context.Context, name string, body []byte, replace bool) (err error) {
+	return r.WriteStream(ctx, name, replace, func(w io.WriteSeeker) error {
+		_, err := w.Write(body)
+		return err
+	})
+}
+
+// WriteStream publishes a private file only after the entire callback and
+// flush succeed. The writer is valid only for the duration of the callback.
+func (r *Root) WriteStream(ctx context.Context, name string, replace bool, write func(io.WriteSeeker) error) (err error) {
 	defer func() { err = fsError("write_file", name, "", err) }()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -177,7 +186,7 @@ func (r *Root) WriteFile(ctx context.Context, name string, body []byte, replace 
 	}
 	tempPath := f.Name()
 	defer os.Remove(tempPath)
-	_, err = f.Write(body)
+	err = write(f)
 	err = fsError("write_file", path, "", err)
 	if err == nil {
 		err = fsError("sync_file", path, "", f.Sync())

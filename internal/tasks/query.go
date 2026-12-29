@@ -250,7 +250,7 @@ func (store Store) Query(ctx context.Context, q Query) (Object, *protocol.Error)
 		}
 	}
 
-	historyRequired := q.Options["at-revision"] != "" || cmd == "export" || cmd == "history" || cmd == "checkpoint list"
+	historyRequired := q.Options["at-revision"] != "" || cmd == "export"
 	s, e := store.readState(ctx, historyRequired, maintenance.ProfileQuery)
 	if e != nil {
 		return nil, e
@@ -559,11 +559,9 @@ func (store Store) Query(ctx context.Context, q Query) (Object, *protocol.Error)
 		if s.Runs[q.Target] == nil {
 			return nil, failure("not_found", "Run does not exist.")
 		}
-		for _, ev := range s.Events {
-			if str(ev.Data, "run_id") == q.Target && contains([]string{"run.synced", "run.checkpointed", "run.released", "task.completed"}, ev.Action) {
-				items = append(items, ev)
-			}
-		}
+		return store.historyPage(ctx, q, out, s, limit, func(row historyRow) bool {
+			return row.Run == q.Target && contains([]string{"run.synced", "run.checkpointed", "run.released", "task.completed"}, row.Action)
+		})
 	case "history":
 		ids := map[string]bool{q.Target: true}
 		workstreamIDs := map[string]bool{}
@@ -596,11 +594,9 @@ func (store Store) Query(ctx context.Context, q Query) (Object, *protocol.Error)
 				}
 			}
 		}
-		for _, ev := range s.Events {
-			if (q.Target == "" || eventTouches(ev, ids)) && (len(workstreamIDs) == 0 || eventTouches(ev, workstreamIDs)) {
-				items = append(items, ev)
-			}
-		}
+		return store.historyPage(ctx, q, out, s, limit, func(row historyRow) bool {
+			return (q.Target == "" || row.touches(ids)) && (len(workstreamIDs) == 0 || row.touches(workstreamIDs))
+		})
 	case "list":
 		states := queryStates(q)
 		scope, completion := q.Options["scope"], q.Options["completion"]
@@ -669,6 +665,13 @@ func (s Store) page(q Query, out Object, items []any, limit int) (Object, *proto
 }
 
 func (s Store) pageWithContext(ctx context.Context, q Query, out Object, items []any, limit int) (Object, *protocol.Error) {
+	return s.pageSource(ctx, q, out, items[:min(limit, len(items))], len(items), func(start, end int) ([]any, error) { return items[start:end], nil })
+}
+
+func (s Store) pageSource(ctx context.Context, q Query, out Object, first []any, total int, source pageSource) (Object, *protocol.Error) {
+	if e := protocol.ContextError(ctx.Err()); e != nil {
+		return nil, e
+	}
 	if q.Options["cursor"] != "" {
 		return nil, failure("cursor_invalid", "Start a new query.")
 	}
@@ -678,19 +681,16 @@ func (s Store) pageWithContext(ctx context.Context, q Query, out Object, items [
 	if dir == "" {
 		dir = filepath.Join(s.Directory, "cache")
 	}
-	snapshot := Snapshot{Projection: ProjectionVersion, Fingerprint: fp, Expires: time.Now().Add(retention.QuerySnapshotTTL), Revision: num(out, "revision"), Items: items}
-	end := limit
-	if end > len(items) {
-		end = len(items)
-	}
-	out["items"] = items[:end]
+	snapshot := Snapshot{Projection: ProjectionVersion, Fingerprint: fp, Expires: time.Now().Add(retention.QuerySnapshotTTL), Revision: num(out, "revision")}
+	end := len(first)
+	out["items"] = first
 	out["next_cursor"] = nil
-	if end < len(items) {
+	if end < total {
 		if e := s.prepareQueryCache(); e != nil {
 			return nil, s.queryCacheError(q, "create_query_cache", e)
 		}
 		token := ID()
-		if e := writeQueryCache(filepath.Join(dir, token+".json"), name, snapshot); e != nil {
+		if e := streamQueryCache(ctx, filepath.Join(dir, token+".json"), name, snapshot, total, source); e != nil {
 			return nil, s.queryCacheError(q, "write_query_cache", e)
 		}
 		s.pruneQueryCaches(ctx)

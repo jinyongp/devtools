@@ -144,7 +144,8 @@ func String(row any, path string) string {
 	return fmt.Sprint(v)
 }
 
-func matches(row any, d Definition, q Query) bool {
+// Matches applies the parsed predicates to one public row without sorting it.
+func Matches(row any, d Definition, q Query) bool {
 	for name, values := range q.Filters {
 		actual := String(row, d.Filters[name])
 		found := false
@@ -230,7 +231,7 @@ func compare(a, b any) int {
 func Select(rows []any, d Definition, q Query) []any {
 	items := make([]any, 0, len(rows))
 	for _, row := range rows {
-		if matches(row, d, q) {
+		if Matches(row, d, q) {
 			items = append(items, row)
 		}
 	}

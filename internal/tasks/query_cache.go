@@ -56,14 +56,20 @@ func decodeQueryCache(body []byte, value any) error {
 }
 
 func writeQueryCache(path, profile string, snapshot Snapshot) error {
-	if len(snapshot.Items) == 0 || snapshot.Expires.IsZero() {
+	return streamQueryCache(context.Background(), path, profile, snapshot, len(snapshot.Items), func(start, end int) ([]any, error) { return snapshot.Items[start:end], nil })
+}
+
+type pageSource func(start, end int) ([]any, error)
+
+func streamQueryCache(ctx context.Context, path, profile string, snapshot Snapshot, total int, source pageSource) error {
+	if total <= 0 || snapshot.Expires.IsZero() {
 		return errors.New("invalid query snapshot")
 	}
 	token := strings.TrimSuffix(filepath.Base(path), ".json")
 	if !validID(token) {
 		return errors.New("invalid query token")
 	}
-	h := queryCacheHeaderV2{token, 2, profile, snapshot.Projection, snapshot.Fingerprint, snapshot.Revision, snapshot.Expires, len(snapshot.Items), queryCacheChunk, queryCacheIndex}
+	h := queryCacheHeaderV2{token, 2, profile, snapshot.Projection, snapshot.Fingerprint, snapshot.Revision, snapshot.Expires, total, queryCacheChunk, queryCacheIndex}
 	header, err := json.Marshal(h)
 	if err != nil {
 		return err
@@ -71,32 +77,55 @@ func writeQueryCache(path, profile string, snapshot Snapshot) error {
 	if len(header) > queryCacheHeader {
 		return errors.New("query header too large")
 	}
-	chunks := (len(snapshot.Items) + queryCacheChunk - 1) / queryCacheChunk
+	chunks := (total + queryCacheChunk - 1) / queryCacheChunk
 	body := make([]byte, queryCacheIndex+16*chunks)
 	copy(body, queryCacheMagic)
 	binary.LittleEndian.PutUint64(body[8:16], uint64(len(header)))
 	copy(body[16:], header)
-	for n := 0; n < chunks; n++ {
-		start := n * queryCacheChunk
-		end := min(start+queryCacheChunk, len(snapshot.Items))
-		part, err := json.Marshal(queryCachePart{token, snapshot.Fingerprint, snapshot.Revision, start, snapshot.Items[start:end]})
-		if err != nil {
-			return err
-		}
-		if len(part) > queryCacheChunkBytes {
-			return errors.New("query chunk too large")
-		}
-		entry := body[queryCacheIndex+16*n : queryCacheIndex+16*(n+1)]
-		binary.LittleEndian.PutUint64(entry, uint64(len(body)))
-		binary.LittleEndian.PutUint64(entry[8:], uint64(len(part)))
-		body = append(body, part...)
-	}
 	r, err := platformfs.OpenRoot(filepath.Dir(path), false)
 	if err != nil {
 		return err
 	}
 	defer r.Close()
-	return r.WriteFile(context.Background(), filepath.Base(path), body, false)
+	return r.WriteStream(ctx, filepath.Base(path), false, func(w io.WriteSeeker) error {
+		offset := len(body)
+		if _, err := w.Write(body); err != nil {
+			return err
+		}
+		for n := 0; n < chunks; n++ {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			start := n * queryCacheChunk
+			end := min(start+queryCacheChunk, total)
+			items, err := source(start, end)
+			if err != nil {
+				return err
+			}
+			if len(items) != end-start {
+				return errors.New("incomplete query chunk")
+			}
+			part, err := json.Marshal(queryCachePart{token, snapshot.Fingerprint, snapshot.Revision, start, items})
+			if err != nil {
+				return err
+			}
+			if len(part) > queryCacheChunkBytes {
+				return errors.New("query chunk too large")
+			}
+			entry := body[queryCacheIndex+16*n : queryCacheIndex+16*(n+1)]
+			binary.LittleEndian.PutUint64(entry, uint64(offset))
+			binary.LittleEndian.PutUint64(entry[8:], uint64(len(part)))
+			if _, err := w.Write(part); err != nil {
+				return err
+			}
+			offset += len(part)
+		}
+		if _, err := w.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		_, err := w.Write(body)
+		return err
+	})
 }
 
 func queryHeader(f *platformfs.File) (queryCacheHeaderV2, int64, error) {

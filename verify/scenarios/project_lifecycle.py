@@ -16,9 +16,9 @@ root.mkdir()
 other.mkdir()
 
 
-def api(*args, directory=root, error=None):
-    result = subprocess.run([str(binary), *args], cwd=directory, text=True,
-                            capture_output=True, timeout=35)
+def api(*args, directory=root, error=None, env=None, input=None):
+    result = subprocess.run([str(binary), *args], cwd=directory, env=env, input=input,
+                            text=True, capture_output=True, timeout=35)
     assert (result.returncode != 0) == bool(error), (args, result.returncode, result.stderr)
     assert not (result.stdout and result.stderr), 'mixed JSON streams'
     envelope = json.loads(result.stderr if error else result.stdout)
@@ -151,3 +151,54 @@ finally:
     for record in records:
         if record['ended_at'] is None and record['state'] != 'interrupted':
             api('process', 'stop', record['id'], '--request-id', str(uuid.uuid4()))
+
+# A home reached through a symlink selects the same storage as its physical path.
+physical, alias = home / 'physical-home', home / 'linked-home'
+checkout = physical / 'project'
+checkout.mkdir(parents=True, mode=0o700)
+alias.symlink_to(physical.name)
+(checkout / 'devtools.toml').write_text('''profile="linked-home"
+[commands.check]
+exec=["python3","-c","import os; assert os.environ['TOKEN']=='linked-secret'; print('checked')"]
+inject=true
+[commands.server]
+exec=["python3","-c","import time; time.sleep(300)"]
+''')
+
+
+def selected(root):
+    values = {key: value for key, value in os.environ.items() if not key.startswith('XDG_')}
+    return dict(values, HOME=str(root), XDG_DATA_HOME=str(root / 'data'),
+                XDG_CONFIG_HOME=str(root / 'config'), XDG_CACHE_HOME=str(root / 'cache'))
+
+
+def linked(*args, root=alias, **kwargs):
+    return api(*args, directory=checkout, env=selected(root), **kwargs)
+
+
+server = None
+try:
+    linked('vault', 'init', '--backend', 'passphrase', '--passphrase-stdin', input='synthetic-linked-passphrase\n')
+    linked('secret', 'set', 'TOKEN', '--stdin', input='linked-secret')
+    executed = subprocess.run([str(binary), 'run', 'check'], cwd=checkout, env=selected(alias),
+                              text=True, capture_output=True, timeout=35)
+    assert (executed.returncode, executed.stdout) == (0, 'checked\n'), executed
+    titles = ['first', 'second']
+    for title in titles:
+        linked('task', 'add', '--title', title)
+    # Each selection reads what the other wrote, including its paged snapshot.
+    page = linked('task', 'list', '--limit', '1')
+    rest = linked('task', 'list', '--limit', '1', '--cursor', page['next_cursor'], root=physical)
+    assert sorted(item['title'] for item in page['items'] + rest['items']) == titles, (page, rest)
+    server = linked('process', 'start', 'server')['item']['id']
+    assert linked('process', 'status', server, root=physical)['item']['state'] == 'running'
+    linked('process', 'stop', server, root=physical)
+    assert linked('process', 'status', server)['item']['ended_at']
+    server = None
+    paths = [linked('project', 'inspect', root=root)['paths'] for root in (alias, physical)]
+    assert paths[0] == paths[1] and Path(paths[0]['data']).is_relative_to(physical), paths
+    print('Installed storage through a linked home passed')
+finally:
+    if server:
+        linked('process', 'stop', server)
+    linked('vault', 'lock')

@@ -27,6 +27,10 @@ CLI가 명세·계획의 Markdown 본문, 구조화된 참조, action 이력과 
 | Linux·WSL | `$XDG_DATA_HOME/devtools`, 기본값 `~/.local/share/devtools` |
 | Windows | Known Folder LocalAppData 아래 `devtools/data` |
 
+macOS·Linux·WSL에서 이 경로가 심볼릭 링크를 지나면 실제 위치를 한 번 해석해 사용한다.
+별칭과 실제 경로로 실행해도 같은 저장소다. 데이터 디렉터리 아래에 생긴 링크와
+`--query-cache-dir`에 준 링크는 계속 거절한다.
+
 Windows AppContainer는 일반 PowerShell과 다른 Known Folder를 사용할 수 있다.
 실제 경로와 저장 제약은 [Windows 안내](windows.md#storage-and-processes)를 따른다.
 

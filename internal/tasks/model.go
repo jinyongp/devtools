@@ -69,6 +69,7 @@ type State struct {
 	replayDefinitionSignature string
 	replaySignatures          map[int]string
 	checkpoint                *checkpointBasis
+	observation               *readPoint
 }
 
 func (r Run) MarshalJSON() ([]byte, error) {

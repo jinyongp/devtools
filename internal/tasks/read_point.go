@@ -200,6 +200,7 @@ func (s Store) readState(ctx context.Context, history bool, access maintenance.P
 			}
 			return nil, storageErrorAt("load_current", "task_wal", err)
 		}
+		state.observation = p
 		return state, nil
 	}
 	return nil, failure("revision_conflict", "Task storage was replaced while reading. Retry the query.")

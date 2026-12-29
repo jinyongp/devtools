@@ -9,6 +9,7 @@ import (
 // boundary. Flush the WAL itself before the head/marker transaction; Windows
 // does not claim a directory fsync or survival of power failure.
 func generationDurable(resolution v3Resolution) error {
+	indexNewGeneration(resolution)
 	file, err := platformfs.OpenPrivate(resolution.WAL, os.O_RDWR, 0)
 	if err != nil {
 		return err

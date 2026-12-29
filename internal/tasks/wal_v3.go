@@ -52,6 +52,7 @@ type coordinationRef struct {
 }
 
 type walFrame struct {
+	eventRanges []eventRange
 	Meta        walFrameMeta
 	Events      []Event
 	Receipt     *coordinationRef
@@ -293,8 +294,10 @@ func readSubrecord(reader io.Reader, max int, value any) error {
 	return nil
 }
 
-func parseFrameBody(reader io.Reader) (walFrame, error) {
+func parseFrameBody(input io.Reader) (walFrame, error) {
 	var frame walFrame
+	const maxBytes = int64(1<<63 - 1)
+	reader := &io.LimitedReader{R: input, N: maxBytes}
 	if err := readSubrecord(reader, walMetaMaxBytes, &frame.Meta); err != nil {
 		return frame, err
 	}
@@ -304,9 +307,11 @@ func parseFrameBody(reader io.Reader) (walFrame, error) {
 	frame.Events = []Event{}
 	for i := 0; i < frame.Meta.EventCount; i++ {
 		var event Event
+		start := maxBytes - reader.N + 4
 		if err := readSubrecord(reader, walEventMaxBytes, &event); err != nil {
 			return frame, err
 		}
+		frame.eventRanges = append(frame.eventRanges, eventRange{start, maxBytes - reader.N - start})
 		frame.Events = append(frame.Events, event)
 	}
 	if frame.Meta.HasReceipt {

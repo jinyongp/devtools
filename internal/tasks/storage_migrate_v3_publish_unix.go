@@ -7,6 +7,7 @@ import (
 )
 
 func generationDurable(resolution v3Resolution) error {
+	indexNewGeneration(resolution)
 	if err := syncPrivateDirectory(resolution.Root); err != nil {
 		return err
 	}

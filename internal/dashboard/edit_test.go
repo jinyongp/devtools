@@ -73,6 +73,18 @@ func TestManagementEditPreviewAndExecutionBoundary(t *testing.T) {
 	}
 	delete(req.Options, "dry-run")
 	req.Options["request-id"] = tasks.ID()
+	other, err := store.Execute(context.Background(), tasks.Request{
+		Action: "task.add", Body: tasks.Object{"title": "Independent CLI request"},
+		Options: map[string]string{"request-id": tasks.ID()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := call(); out.Code != 409 || !strings.Contains(out.Body.String(), `"code":"revision_conflict"`) {
+		t.Fatalf("strict revision accepted stale preview: %d", out.Code)
+	}
+	req.Options["if-revision"] = fmt.Sprint(other["revision"])
+	req.Options["request-id"] = tasks.ID()
 	if out := call(); out.Code != 200 {
 		t.Fatal(out.Code, out.Body)
 	}

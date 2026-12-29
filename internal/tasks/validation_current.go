@@ -42,7 +42,8 @@ func (s *State) evidenceCurrent(v *Item, signature, run string) bool {
 	return str(latest, "result") == "pass" && (run == "" || str(latest, "run_id") == run)
 }
 
-func (s *State) validationActionCurrent(v *Item, action string, b Object, opts map[string]string, run *Run) *protocol.Error {
+func (s *State) validationActionCurrent(v *Item, req Request, run *Run) *protocol.Error {
+	action, b, opts := req.Action, req.Body, req.Options
 	o := s.owner(v)
 	if o == nil {
 		return failure("not_found", "Validation owner is missing.")
@@ -73,7 +74,7 @@ func (s *State) validationActionCurrent(v *Item, action string, b Object, opts m
 		if o.Kind == "task" && run.Signature != signature {
 			return failure("validation_required", "Sync the current run before creating a new basis.")
 		}
-		b["basis_id"] = ID()
+		b["basis_id"] = req.allocate(-1)
 		b["definition_version"] = 2
 		b["fingerprint"] = s.fingerprintFor(v, signature)
 		b["definition_signature"] = signature
@@ -132,7 +133,7 @@ func (s *State) validationActionCurrent(v *Item, action string, b Object, opts m
 	if !contains([]string{"pass", "fail", "blocked", "skipped"}, str(b, "result")) {
 		return failure("invalid_argument", "Use pass, fail, blocked, or skipped.")
 	}
-	b["record_id"] = ID()
+	b["record_id"] = req.allocate(-1)
 	b["applicable"] = applicable
 	if run != nil {
 		b["run_id"] = run.ID

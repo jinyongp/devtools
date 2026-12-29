@@ -233,12 +233,26 @@ type Request struct {
 	Body               Object
 	Options            map[string]string
 	CLIReferenceFields bool
+	allocations        map[int]string
+}
+
+// Negative positions are for a command's single generated identity. Edit
+// operations use their zero-based indices, stable across preparation attempts.
+func (r Request) allocate(position int) string {
+	if r.allocations == nil {
+		return ID()
+	}
+	if r.allocations[position] == "" {
+		r.allocations[position] = ID()
+	}
+	return r.allocations[position]
 }
 
 func (s Store) Execute(ctx context.Context, r Request) (Object, *protocol.Error) {
 	if _, e := protocol.ParseEditCondition(r.Options["if-revision"], r.Options["if-match"]); e != nil {
 		return nil, e
 	}
+	r.allocations = map[int]string{}
 	return s.execute(ctx, r, false)
 }
 
@@ -334,6 +348,10 @@ func (s Store) execute(ctx context.Context, r Request, exclusive bool) (Object, 
 	} else {
 		candidate = s.prepareWrite(ctx, r)
 	}
+	return s.publish(ctx, r, def, abbreviated, access, candidate, 0)
+}
+
+func (s Store) publish(ctx context.Context, r Request, def *Definition, abbreviated bool, access maintenance.ProfileAccess, candidate *preparedWrite, retries int) (Object, *protocol.Error) {
 	releaseGate, gateErr := maintenance.AcquireProfile(ctx, maintenance.Root(s.Directory), s.path()+".lock", access)
 	if gateErr != nil {
 		return nil, s.queryGateError(ctx, gateErr)
@@ -356,8 +374,13 @@ func (s Store) execute(ctx context.Context, r Request, exclusive bool) (Object, 
 	var snapshot materializedState
 	var snapshotState *State
 	var snapshotErr error
-	if !candidate.current(probed) {
+	if valid, changed := candidate.refresh(ctx, probed); !valid {
 		candidate = nil
+	} else if changed && retries < 2 {
+		releaseGate()
+		releaseGate = nil
+		candidate = prepareOn(ctx, r, candidate.base)
+		return s.publish(ctx, r, def, abbreviated, access, candidate, retries+1)
 	}
 	if probed.V3 != nil && candidate == nil {
 		// One validated snapshot belongs to this exclusive-lock transaction.
@@ -403,7 +426,7 @@ func (s Store) execute(ctx context.Context, r Request, exclusive bool) (Object, 
 		if err != nil {
 			return nil, err
 		}
-		if !exclusive {
+		if access != maintenance.ProfileMaintenance {
 			releaseGate()
 			releaseGate = nil
 			return s.execute(ctx, r, true)
@@ -541,8 +564,8 @@ func (s Store) execute(ctx context.Context, r Request, exclusive bool) (Object, 
 	var events []Event
 	var result Object
 	var credential string
-	if candidate != nil && candidate.run == contextRunID {
-		events, result, credential = candidate.events, candidate.result, candidate.credential
+	if candidate != nil && candidate.ready && candidate.run == contextRunID {
+		events, result, credential, err = candidate.events, candidate.result, candidate.credential, candidate.condition
 	} else {
 		events, result, credential, err = prepared.prepare(r, contextLookup)
 	}

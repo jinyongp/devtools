@@ -42,10 +42,11 @@ func (s *State) basis(v *Item, id string) Object {
 	b, _ := all[id].(map[string]any)
 	return b
 }
-func (s *State) validationAction(v *Item, action string, b Object, opts map[string]string, run *Run) *protocol.Error {
+func (s *State) validationAction(v *Item, req Request, run *Run) *protocol.Error {
 	if s.Version == JournalVersion {
-		return s.validationActionCurrent(v, action, b, opts, run)
+		return s.validationActionCurrent(v, req, run)
 	}
+	action, b := req.Action, req.Body
 	o := s.owner(v)
 	if o == nil {
 		return failure("not_found", "Validation owner is missing.")
@@ -67,7 +68,7 @@ func (s *State) validationAction(v *Item, action string, b Object, opts map[stri
 		return nil
 	}
 	if action == "validation.basis" {
-		b["basis_id"] = ID()
+		b["basis_id"] = req.allocate(-1)
 		b["fingerprint"] = s.basisFingerprint(v)
 		return nil
 	}
@@ -106,7 +107,7 @@ func (s *State) validationAction(v *Item, action string, b Object, opts map[stri
 	if !contains([]string{"pass", "fail", "blocked", "skipped"}, str(b, "result")) {
 		return failure("invalid_argument", "Use pass, fail, blocked, or skipped.")
 	}
-	b["record_id"] = ID()
+	b["record_id"] = req.allocate(-1)
 	if run != nil {
 		b["run_id"] = run.ID
 	}

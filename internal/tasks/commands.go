@@ -497,7 +497,7 @@ func (s *State) prepare(r Request, contexts ContextLookup) ([]Event, Object, str
 		allocations := map[int]string{}
 		for _, op := range ops {
 			if op.Name == "task.add" || op.Name == "validation.add" {
-				allocations[op.Index] = ID()
+				allocations[op.Index] = r.allocate(op.Index)
 			}
 		}
 		evaluation, e := EvaluateEdit(s, target, b, allocations)
@@ -509,7 +509,7 @@ func (s *State) prepare(r Request, contexts ContextLookup) ([]Event, Object, str
 		}
 		return []Event{evaluation.Event}, evaluation.Result, "", nil
 	case "task.add", "workstream.create", "validation.add":
-		target = ID()
+		target = r.allocate(-1)
 		if r.Action == "task.add" {
 			if ws := str(b, "workstream_id"); ws != "" {
 				w, e := s.Get(ws, "workstream")
@@ -591,7 +591,7 @@ func (s *State) prepare(r Request, contexts ContextLookup) ([]Event, Object, str
 			prefixEvents = append(prefixEvents, Event{Action: "task.reopen", Target: target, Data: Object{"reason": "Execute against the changed definition.", "cause": "definition_changed"}})
 		}
 		b["definition_signature"] = s.Assessment(i.ID).Signature
-		b["run_id"] = ID()
+		b["run_id"] = r.allocate(-1)
 		b["directory"] = r.Options["dir"]
 		credential = secret()
 		result["claimed"] = true
@@ -807,7 +807,7 @@ func (s *State) prepare(r Request, contexts ContextLookup) ([]Event, Object, str
 			}
 		}
 	case "validation.update", "validation.basis", "validation.record", "validation.accept", "validation.waive", "validation.unwaive":
-		if e := s.validationAction(i, r.Action, b, r.Options, contextRun); e != nil {
+		if e := s.validationAction(i, r, contextRun); e != nil {
 			return fail(e)
 		}
 	}

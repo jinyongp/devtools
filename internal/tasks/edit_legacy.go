@@ -121,7 +121,7 @@ func (s *State) legacyEdit(r Request) (*EditEvaluation, bool, *protocol.Error) {
 	alloc := map[int]string{}
 	for n, op := range ops {
 		if str(op, "op") == "task.add" || str(op, "op") == "validation.add" {
-			alloc[n] = ID()
+			alloc[n] = r.allocate(n)
 		}
 	}
 	evaluation, e := EvaluateEdit(s, ws, body, alloc)

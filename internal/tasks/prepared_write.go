@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/jinyongp/devtools/internal/progress"
+	"github.com/jinyongp/devtools/internal/protocol"
 )
 
 // A speculative transition is usable only for the exact observed WAL and
@@ -15,6 +16,8 @@ type preparedWrite struct {
 	events     []Event
 	result     Object
 	credential string
+	ready      bool
+	condition  *protocol.Error
 }
 
 func (s Store) prepareWrite(ctx context.Context, r Request) *preparedWrite {
@@ -23,6 +26,10 @@ func (s Store) prepareWrite(ctx context.Context, r Request) *preparedWrite {
 	if e != nil || state.Version != JournalVersion || !state.historyComplete || state.checkpoint == nil {
 		return nil
 	}
+	return prepareOn(ctx, r, state)
+}
+
+func prepareOn(ctx context.Context, r Request, state *State) *preparedWrite {
 	p := state.observation
 	if p == nil || p.info.V3 == nil || p.incomplete {
 		return nil
@@ -57,28 +64,43 @@ func (s Store) prepareWrite(ctx context.Context, r Request) *preparedWrite {
 			return nil
 		}
 	}
-	candidate.events, candidate.result, candidate.credential, e = state.prepare(r, lookup)
-	if e != nil {
-		return nil
-	}
+	candidate.events, candidate.result, candidate.credential, candidate.condition = state.prepare(r, lookup)
+	candidate.ready = true
 	return candidate
 }
 
-func (w *preparedWrite) current(info taskStorageInfo) bool {
+// Only an append to the observed file is eligible for incremental replay.
+// Recovery, replacement and incomplete frames use the normal mutation loader.
+func (w *preparedWrite) refresh(ctx context.Context, info taskStorageInfo) (valid, changed bool) {
 	if w == nil || info.V3 == nil {
-		return false
+		return false, false
 	}
 	p := w.base.observation
 	if !sameTaskStorageResolution(p.info, info) {
-		return false
+		return false, false
 	}
 	now, err := readInfo(info.V3.WAL)
-	if err != nil || !os.SameFile(now, p.wal) || now.Size() != p.wal.Size() || !now.ModTime().Equal(p.wal.ModTime()) {
-		return false
+	if err != nil || !os.SameFile(now, p.wal) || now.Size() < p.wal.Size() {
+		return false, false
 	}
 	if _, pending, err := readPendingManifest(*info.V3); err != nil || pending {
-		return false
+		return false, false
 	}
 	snapshot, err := readInfo(info.V3.Snapshot)
-	return err == nil && os.SameFile(snapshot, p.snapshot) && snapshot.Size() == p.snapshot.Size() && snapshot.ModTime().Equal(p.snapshot.ModTime())
+	if err != nil || !os.SameFile(snapshot, p.snapshot) || snapshot.Size() != p.snapshot.Size() || !snapshot.ModTime().Equal(p.snapshot.ModTime()) {
+		return false, false
+	}
+	if now.Size() == p.wal.Size() {
+		return now.ModTime().Equal(p.wal.ModTime()), false
+	}
+	tail, err := scanWAL(info.V3.WAL, p.wal.Size(), true)
+	if err != nil || tail.IncompleteTail || tail.ValidOffset != now.Size() {
+		return false, false
+	}
+	if _, _, err := applyReadFrames(ctx, *info.V3, w.base, tail.Frames, w.base.Revision, readFrameReceipt); err != nil {
+		return false, false
+	}
+	p.wal, p.frames = now, p.frames+len(tail.Frames)
+	w.ready = false
+	return true, true
 }

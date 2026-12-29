@@ -3,8 +3,11 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
+import sys
 import tempfile
 import subprocess
+import threading
 import time
 import unittest
 from types import SimpleNamespace
@@ -146,6 +149,42 @@ class ScenarioTimeoutTest(unittest.TestCase):
             self.assertFalse(next_marker.exists())
             with self.assertRaises(ProcessLookupError):
                 os.kill(int(pid_file.read_text()), 0)
+
+
+@unittest.skipIf(os.name == "nt", "installed scenarios run on Unix")
+class ScenarioProxyCleanupTest(unittest.TestCase):
+    def daemon(self, home, root):
+        """A process that looks like the installed proxy daemon of one data root."""
+        process = subprocess.Popen(
+            [str(home / ".local/bin/devtools"), "-c", "import time; print('up', flush=True); time.sleep(60)",
+             "__proxy-serve", str(root), "attempt"],
+            executable=sys.executable, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        self.assertEqual(process.stdout.readline(), "up\n")
+        return process
+
+    def test_daemon_of_another_data_root_is_ended_and_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home, sibling = Path(directory) / "home", Path(directory) / "home-2"
+            isolated = self.daemon(home, home / "isolated/data")
+            outside = self.daemon(home, Path(directory) / "elsewhere/data")
+            unrelated = self.daemon(sibling, sibling / "isolated/data")
+            # The fixture's parent must reap it before ps stops listing it.
+            reapers = [threading.Thread(target=process.wait) for process in (isolated, outside)]
+            for reaper in reapers:
+                reaper.start()
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors):
+                self.assertFalse(run.cleanup_managed_processes(home, {}))
+            for reaper in reapers:
+                reaper.join(5)
+            self.assertEqual([isolated.returncode, outside.returncode], [-signal.SIGTERM] * 2)
+            self.assertIsNone(unrelated.poll())
+            self.assertIn(str(home / "isolated/data"), errors.getvalue())
+            self.assertNotIn(str(sibling), errors.getvalue())
+            self.assertTrue(run.cleanup_managed_processes(home, {}))
 
 
 if __name__ == "__main__":

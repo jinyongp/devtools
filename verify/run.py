@@ -1,9 +1,11 @@
 """Run installed-release scenarios with isolated user data and working directories."""
 
 import argparse
+import contextlib
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import time
@@ -63,10 +65,37 @@ def package_test_releases(repository: Path, releases: Path) -> None:
     subprocess.run(["sh", "scripts/package-skill.sh"], cwd=repository, env=env, check=True)
 
 
+def owned_proxies(home: Path):
+    """Map each proxy daemon started from this HOME's CLI to its command line."""
+    listed = subprocess.run(["ps", "-axww", "-o", "pid=,command="], check=True,
+                            text=True, capture_output=True, timeout=10)
+    owned = {}
+    for line in listed.stdout.splitlines():
+        pid, _, command = line.strip().partition(" ")
+        command = command.strip()
+        if command.startswith(f"{home}{os.sep}") and " __proxy-serve " in command:
+            owned[int(pid)] = command
+    return owned
+
+
+def retire_owned_proxies(home: Path) -> bool:
+    """End and report daemons a scenario left behind, whichever data root they use."""
+    left = owned_proxies(home)
+    for pid, command in left.items():
+        print(f"Proxy daemon still running: {command}", file=sys.stderr, flush=True)
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGTERM)
+    # A daemon records its end in the data root, so wait before removing the root.
+    deadline = time.monotonic() + 10
+    while left and owned_proxies(home) and time.monotonic() < deadline:
+        time.sleep(.05)
+    return not left
+
+
 def cleanup_managed_processes(home: Path, env) -> bool:
     binary = home / ".local/bin/devtools"
     if not binary.is_file():
-        return True
+        return retire_owned_proxies(home)
 
     def run(*args):
         try:
@@ -82,16 +111,17 @@ def cleanup_managed_processes(home: Path, env) -> bool:
             return None
 
     clean = True
-    run("proxy", "stop", "--request-id", str(uuid.uuid4()))
-    proxy_status = run("proxy", "status")
+    run("proxy", "stop", "--all", "--request-id", str(uuid.uuid4()))
+    proxy_status = run("proxy", "status", "--all")
     if proxy_status is None or proxy_status.returncode != 0:
         clean = False
     else:
         try:
-            if json.loads(proxy_status.stdout)["data"]["item"]["running"]:
+            if any(item["running"] for item in json.loads(proxy_status.stdout)["data"]["items"]):
                 clean = False
         except (KeyError, TypeError, json.JSONDecodeError):
             clean = False
+    clean = retire_owned_proxies(home) and clean
 
     profiles = set()
     listed = run("profile", "list")

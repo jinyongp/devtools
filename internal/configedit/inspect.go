@@ -24,7 +24,11 @@ func Inspect(path string) (map[string]any, *protocol.Error) {
 			return nil, e
 		}
 	}
-	return map[string]any{"config_path": path, "revision": s.Revision, "format": d.Format, "document": document}, nil
+	out := map[string]any{"config_path": path, "revision": s.Revision, "format": d.Format, "document": document}
+	if d.Format != "legacy" {
+		out["edit_tokens"] = newScope(document).tokens(fileScope(s))
+	}
+	return out, nil
 }
 
 func Check(path string) (map[string]any, *protocol.Error) {

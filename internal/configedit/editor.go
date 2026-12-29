@@ -38,6 +38,7 @@ type Impact struct {
 	RunningProcesses string   `json:"running_processes"`
 }
 type Result struct {
+	ApplyToken       string   `json:"apply_token,omitempty"`
 	DryRun           bool     `json:"dry_run"`
 	ConfigPath       string   `json:"config_path"`
 	PreviousRevision string   `json:"previous_revision"`
@@ -176,7 +177,8 @@ func Evaluate(ctx context.Context, path string, in Input) (out any, editErr *pro
 		}
 		editErr.Details["target"] = target
 	}()
-	if _, e := protocol.ParseEditCondition(in.Revision, in.IfMatch); e != nil {
+	condition, e := protocol.ParseEditCondition(in.Revision, in.IfMatch)
+	if e != nil {
 		return nil, e
 	}
 	if in.IfMatch != "" && (in.Migrate || in.Format) {
@@ -189,7 +191,7 @@ func Evaluate(ctx context.Context, path string, in Input) (out any, editErr *pro
 		return nil, failure("invalid_argument", "missing_migration_approval", nil)
 	}
 	for _, op := range in.Operations {
-		if !strings.HasSuffix(op.Op, ".add") && in.Revision == "" {
+		if !strings.HasSuffix(op.Op, ".add") && in.Revision == "" && in.IfMatch == "" && !in.DryRun {
 			return nil, failure("invalid_argument", "missing_revision", nil)
 		}
 	}
@@ -230,6 +232,16 @@ func Evaluate(ctx context.Context, path string, in Input) (out any, editErr *pro
 		return nil, e
 	}
 	observed = doc
+	file := fileScope(snapshot)
+	var scope *configScope
+	if in.IfMatch != "" || in.DryRun && !in.Format && !in.Migrate {
+		scope = newScope(doc.Raw)
+	}
+	if in.IfMatch != "" && !condition.Preview {
+		if len(in.Operations) != 1 || !file.matches(condition, scope.declaration(resource(in.Operations[0]))) {
+			return nil, failure("config_revision_conflict", "declaration_changed", nil)
+		}
+	}
 	if e := projectfile.CheckWritable(snapshot); e != nil {
 		return nil, e
 	}
@@ -362,6 +374,15 @@ func Evaluate(ctx context.Context, path string, in Input) (out any, editErr *pro
 	}
 	digest := sha256.Sum256(candidate)
 	result := Result{DryRun: in.DryRun, ConfigPath: path, PreviousRevision: snapshot.Revision, Revision: snapshot.Revision, WouldChange: !bytes.Equal(candidate, doc.Bytes), CandidateDigest: hex.EncodeToString(digest[:]), Changes: changes, Impact: impact(doc.Context, next.Context), Format: doc.Format, CandidateFormat: next.Format}
+	if scope != nil && !in.Format && !in.Migrate {
+		facts := scope.review(newScope(next.Raw), in.Operations, result.Impact)
+		if condition.Preview && !file.matches(condition, facts) {
+			return nil, failure("config_revision_conflict", "preview_changed", nil)
+		}
+		if in.DryRun {
+			result.ApplyToken = file.token(true, facts)
+		}
+	}
 	if in.PreviewDigest != "" && in.PreviewDigest != result.CandidateDigest {
 		return nil, protocol.NewError("preview_changed", "The supplied input produces a different candidate. Run a new preview before applying it.", 3, map[string]any{"reason": "preview_digest_mismatch", "effects": "none"})
 	}

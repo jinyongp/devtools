@@ -424,6 +424,9 @@ func (store Store) query(ctx context.Context, q Query) (Object, *protocol.Error)
 				impact["allowed"] = false
 			}
 			out["proposed_changes"] = q.Body
+			if action := impactAction(kind, q.Body); action != "" && impact["allowed"] == true && s.observation != nil {
+				out["apply_token"] = s.previewToken(Request{Action: action, Target: item.ID, Body: q.Body}, s.Revision, impact)
+			}
 		}
 		for k, v := range impact {
 			out[k] = v

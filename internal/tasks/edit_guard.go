@@ -15,6 +15,12 @@ func (s *State) checkEdit(r Request) *protocol.Error {
 	if e != nil {
 		return e
 	}
+	if c.Preview {
+		if !s.verifyPreview(r, c) {
+			return editConflict()
+		}
+		c.Match = s.editTokenAt(r.Target, c.Position)
+	}
 	if !s.observed(r.Target, c) {
 		return editConflict()
 	}

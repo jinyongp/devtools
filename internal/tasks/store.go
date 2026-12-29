@@ -327,6 +327,11 @@ func (s Store) execute(ctx context.Context, r Request, exclusive bool) (Object, 
 			return nil, state.explain(r, e, s.Profile)
 		}
 		out := evaluation.Result
+		// Bind to the point actually shown, even if the edit token supplied
+		// to open the preview was older.
+		current := *state
+		current.edits = nil
+		out["apply_token"] = current.previewToken(r, state.Revision, out)
 		delete(out, "target_id")
 		out["profile"] = s.Profile
 		out["previous_revision"] = state.Revision

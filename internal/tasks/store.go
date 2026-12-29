@@ -146,12 +146,7 @@ func safeApply(s *State, e Event) (err error) {
 	return nil
 }
 func (s Store) Read(ctx context.Context) (*State, *protocol.Error) {
-	release, e := maintenance.AcquireProfile(ctx, maintenance.Root(s.Directory), s.path()+".lock", maintenance.ProfileRead)
-	if e != nil {
-		return nil, gateError(ctx, e)
-	}
-	defer release()
-	return s.loadHistory()
+	return s.readState(ctx, true, maintenance.ProfileRead)
 }
 
 // ReadHeld requires the caller to hold the data-root maintenance gate and adds

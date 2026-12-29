@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"context"
 	"errors"
 	"os"
 
@@ -21,6 +22,10 @@ type checkpointBasis struct {
 }
 
 func applyCurrentFrames(resolution v3Resolution, state *State, frames []walFrame, expectedRevision int) (*State, int, error) {
+	return applyReadFrames(context.Background(), resolution, state, frames, expectedRevision, readFrameReceipt)
+}
+
+func applyReadFrames(ctx context.Context, resolution v3Resolution, state *State, frames []walFrame, expectedRevision int, readReceipt func(v3Resolution, walFrame) (receiptCoordination, bool, error)) (*State, int, error) {
 	for _, frame := range frames {
 		if frame.Meta.PreviousRevision != expectedRevision {
 			return nil, expectedRevision, errors.New("WAL revision discontinuity")
@@ -29,12 +34,15 @@ func applyCurrentFrames(resolution v3Resolution, state *State, frames []walFrame
 		hasReceipt := false
 		if frameNeedsDefinitionSignature(frame) && frame.Receipt != nil {
 			var err error
-			receipt, hasReceipt, err = readFrameReceipt(resolution, frame)
+			receipt, hasReceipt, err = readReceipt(resolution, frame)
 			if err != nil {
 				return nil, expectedRevision, err
 			}
 		}
 		for _, event := range frame.Events {
+			if err := ctx.Err(); err != nil {
+				return nil, expectedRevision, err
+			}
 			if event.Sequence != state.Revision+1 {
 				return nil, expectedRevision, errors.New("WAL event sequence mismatch")
 			}

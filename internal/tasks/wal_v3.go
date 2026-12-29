@@ -347,10 +347,20 @@ func scanWAL(path string, startOffset int64, collect bool) (walScan, error) {
 	if _, err := file.Seek(startOffset, io.SeekStart); err != nil {
 		return result, err
 	}
+	return scanWALStream(file, startOffset, info.Size(), collect, nil)
+}
+
+// scanWALStream consumes only the captured range, even if another writer
+// appends to the underlying file while the reader is decoding it.
+func scanWALStream(file io.Reader, startOffset, size int64, collect bool, visit func(walFrame) error) (walScan, error) {
+	var result walScan
+	if startOffset < 0 || startOffset > size {
+		return result, errors.New("invalid WAL range")
+	}
 	offset := startOffset
 	result.ValidOffset = startOffset
-	for offset < info.Size() {
-		remaining := info.Size() - offset
+	for offset < size {
+		remaining := size - offset
 		if remaining < walHeaderSize {
 			result.IncompleteTail = true
 			return result, nil
@@ -366,7 +376,7 @@ func scanWAL(path string, startOffset int64, collect bool) (walScan, error) {
 		if bodyLength <= 0 {
 			return result, storageerr.Wrap("validate_wal_length", "task_wal", "invalid_storage", errors.New("invalid WAL frame length"))
 		}
-		if bodyLength > info.Size()-(offset+walHeaderSize) {
+		if bodyLength > size-(offset+walHeaderSize) {
 			result.IncompleteTail = true
 			return result, nil
 		}
@@ -393,6 +403,11 @@ func scanWAL(path string, startOffset int64, collect bool) (walScan, error) {
 		frame.Digest = hex.EncodeToString(frameHash.Sum(nil))
 		frame.StartOffset = offset
 		frame.EndOffset = end
+		if visit != nil {
+			if err := visit(frame); err != nil {
+				return result, err
+			}
+		}
 		if collect {
 			result.Frames = append(result.Frames, frame)
 		}

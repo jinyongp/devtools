@@ -99,7 +99,11 @@ func decodeOnePrivate(path string, value any) error {
 	if err := platformfs.CheckFile(file.File); err != nil {
 		return errors.New("private file required")
 	}
-	decoder := json.NewDecoder(file)
+	return decodeStoredDocument(file, value)
+}
+
+func decodeStoredDocument(reader io.Reader, value any) error {
+	decoder := json.NewDecoder(reader)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(value); err != nil {
 		return err

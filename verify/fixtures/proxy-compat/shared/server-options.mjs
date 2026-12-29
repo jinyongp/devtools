@@ -5,7 +5,7 @@ export const serverOptions = {
   port: Number(process.env.PROXY_COMPAT_PORT),
   strictPort: true,
   allowedHosts: [publicOrigin.hostname],
-  hmr: {
+  ws: {
     protocol: publicOrigin.protocol === 'https:' ? 'wss' : 'ws',
     host: publicOrigin.hostname,
     clientPort: Number(publicOrigin.port || (publicOrigin.protocol === 'https:' ? 443 : 80)),

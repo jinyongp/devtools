@@ -82,15 +82,22 @@ WSL2에서 실행한 뒤 기존 Windows browser DNS·trust 경계를 검증한�
 현재 commit의 native 실행 결과가 있어야 해당 플랫폼의 통과로 인정한다.
 
 Host 정책은 `check:proxy-compat`로 실제 개발 서버·브라우저를 연결해 검사한다.
-Node 22.23.5, pnpm 12.30.1, root의 Playwright 1.66.1과 fixture lockfile이 필요하다.
+Node 22.24.0, pnpm 12.31.0, root의 Playwright 1.66.1과 fixture lockfile이 필요하다.
 직접 의존성 버전은 [fixture manifest](fixtures/proxy-compat/package.json)에 고정되어 있다.
 pnpm 12의 fixture 설치 정책은 [pnpm-workspace.yaml](fixtures/proxy-compat/pnpm-workspace.yaml)에 있다.
 esbuild는 잠긴 플랫폼 바이너리를 사용하며 설치 스크립트를 실행하지 않는다.
+Nuxt의 전이 의존성 `@mapbox/node-pre-gyp@2.0.3`에는 [tar 8 지원 패치](https://github.com/mapbox/node-pre-gyp/pull/1032)를 적용한다.
+`tar` 버전만 올리면 압축 생성과 설치가 실패한다. 지원 버전이 정식 배포되면 패치와 해당 override를
+함께 제거하고 `package`, `testpackage`, `install`을 확인한다.
+
 설치된 candidate archive를 풀어 `--binary`로 지정한다. baseline은 공식 v0.31.0 archive의
 checksum을 검증한 뒤 사용한다. 비교 결과에는 CLI identity·binary/lock hash를 기록한다.
 
 Linux의 DNS·CA 신뢰는 일회용 브라우저 컨테이너에 준비한다. 개발 호스트의 trust store나
 hosts 파일은 변경하지 않는다. HTTPS 검증을 끄는 옵션은 사용하지 않는다.
+같은 호스트에서 `check:all` 등 Docker 네트워크를 생성하고 삭제하는 검사를 병렬로 실행하면
+Chromium이 `ERR_NETWORK_CHANGED`로 스크립트 로드를 중단할 수 있다. 이 오류가 나면
+네트워크를 변경하는 검사가 끝난 뒤 실패한 조합을 같은 설정으로 다시 실행한다.
 
 ```sh
 corepack pnpm install --frozen-lockfile --ignore-scripts
@@ -128,12 +135,12 @@ devtools run check:proxy-compat --binary /absolute/candidate/devtools --case nux
 devtools run check:proxy-compat --binary /absolute/candidate/devtools --case nuxt --case ws --case socketio --scheme https --provider lan --live --auth-mode basic --client-mode docker
 ```
 
-`--auth-mode none`은 명시 no-auth control이다. Cloudflared 2026.11.2를 미리 준비한 뒤
+`--auth-mode none`은 명시 no-auth control이다. Cloudflared 2026.12.2를 미리 준비한 뒤
 `--provider cloudflared --live`로 실제 공개 ingress를 검사한다. Quick Tunnel SSE는 미지원으로
 제외한다. 공개 URL의 DNS·edge readiness도 실제 클라이언트의 검증된 HTTP 응답으로 확인한다.
 실패한 기능 검사를 자동 재시도하지 않는다.
 
-Tailscale은 host와 준비된 두 번째 tailnet 장치 모두 1.104.7이어야 한다.
+Tailscale은 host와 준비된 두 번째 tailnet 장치 모두 1.106.6이어야 한다.
 `--provider tailscale --live --peer-network container:tailscale-peer`를 사용한다.
 두 장치 IP가 같거나 로그인·HTTPS·전용 Serve 포트 8443/8444가 준비되지 않았으면 실패한다.
 Serve 설정의 전후 일치와 소유 handler 정리를 검사한다. 모의 LocalAPI 검사를 실제 tailnet
@@ -354,7 +361,7 @@ Actions에서 검증하며, Unix의 verify/run.py·HOME/XDG 격리·POSIX shell 
   새로운 push/PR은 이전 CI를 취소하지만 release 실행은 취소하지 않는다.
 
 PowerShell 크래시의 반복 재현은 수동 `focus=powershell`/`installer` 진단에서만 요청한다.
-ARM64 위 x64 portable 검증 런타임은 공식 PowerShell 7.6.10 ZIP과 SHA-256으로 고정한다.
+ARM64 위 x64 portable 검증 런타임은 공식 PowerShell 7.6.11 ZIP과 SHA-256으로 고정한다.
 일반 full 실행은 기존 installer 시나리오를 엔진당 1회 실행하며 startup·stdio 반복 probe는 0회다.
 `installer_repetitions`(1–20), `powershell_startup_probes`(0–1000),
 `powershell_stdio_probes`(0–2000)를 지정해 반복하고 `installer_package_commit`으로

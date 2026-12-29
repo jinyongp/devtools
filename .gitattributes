@@ -6,3 +6,6 @@
 
 # Embedded assets, including the checksum-pinned vendored bundle, keep exact bytes.
 /internal/dashboard/assets/* text eol=lf
+
+# Keep pnpm patch bytes stable on Windows and Unix.
+/verify/fixtures/proxy-compat/patches/*.patch text eol=lf

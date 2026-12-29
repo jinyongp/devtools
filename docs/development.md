@@ -134,7 +134,7 @@ artifact에서 확인한다.
 - `devtools run check:skill-release`: 공식 검증, archive 구성·checksum·소스 일치·잘못된 fixture 거절.
 - `devtools run test:installed proxies`: Unix에서 실제 배포 archive를 설치해 HTTP·WebSocket·동적 port·daemon 재시작·reservation 검증.
 
-저장소는 pnpm 12.30.1과 `skills` 1.12.2를 정확히 고정한다. `pnpm install --frozen-lockfile` 후
+저장소는 pnpm 12.31.0과 `skills` 1.12.2를 정확히 고정한다. `pnpm install --frozen-lockfile` 후
 `devtools run check:skill-discovery`로 로컬 발견을 확인한다.
 `check:skill-discovery-public`은 공개 `jinyongp/devtools`를 확인하므로 현재 checkout 검증과 구분한다.
 CI의 uv는 공식 Skill 검증에만 사용하며 Python dependency manifest가 없어 setup-uv cache는 비활성화한다.

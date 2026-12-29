@@ -1,3 +1,10 @@
 # Fixtures use the locked platform binary; keep the install script disabled.
 allowBuilds:
   esbuild@0.28.2: false
+
+# Backport https://github.com/mapbox/node-pre-gyp/pull/1032 for tar 8's async API.
+# Remove both entries and the patch when node-pre-gyp ships tar 8 support.
+overrides:
+  '@mapbox/node-pre-gyp@2.0.3>tar': 8.2.3
+patchedDependencies:
+  '@mapbox/node-pre-gyp@2.0.3': patches/@mapbox__node-pre-gyp@2.0.3.patch

@@ -57,7 +57,7 @@ def main():
         image = temporary / "ubuntu.rootfs.tar.gz"
         download("https://cloud-images.ubuntu.com/wsl/releases/24.04/current/ubuntu-noble-wsl-amd64-24.04lts.rootfs.tar.gz", image, "2a790896740b14d637dbdc583cce1ba081ac53b9e9cdb46dc09a2f73abbd9934")
         node = temporary / "node.tar.xz"
-        download("https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-x64.tar.xz", node, "cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8")
+        download("https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-x64.tar.xz", node, "d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2")
         source = temporary / "source.tar"
         subprocess.run(["git", "archive", "--format=tar", "-o", str(source), "HEAD"], cwd=repository, check=True, timeout=30)
         attempted = True

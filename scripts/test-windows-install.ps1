@@ -152,9 +152,9 @@ try {
     $emulatedShell = $null
     if ($Arch -eq 'arm64' -and $Engine -in @('all', 'x64')) {
         # Pinned official portable test fixture; no system installation or PATH change.
-        $archive = Join-Path $root 'PowerShell-7.6.10-win-x64.zip'
-        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/PowerShell/PowerShell/releases/download/v7.6.10/PowerShell-7.6.10-win-x64.zip' -OutFile $archive -TimeoutSec 120
-        Require ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ceq '7d871531806eb1646264e4bbabd9f0c30c23355591bc756bb9909448c29ae166') 'Official x64 PowerShell fixture checksum mismatch.'
+        $archive = Join-Path $root 'PowerShell-7.6.11-win-x64.zip'
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/PowerShell/PowerShell/releases/download/v7.6.11/PowerShell-7.6.11-win-x64.zip' -OutFile $archive -TimeoutSec 120
+        Require ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ceq '6be9b24d7675e053209e4c7a388f01524d95c8eb083523b45ee40523d91a463a') 'Official x64 PowerShell fixture checksum mismatch.'
         $portable = Join-Path $root 'powershell-x64'
         Expand-Archive -LiteralPath $archive -DestinationPath $portable
         $emulatedShell = Join-Path $portable 'pwsh.exe'

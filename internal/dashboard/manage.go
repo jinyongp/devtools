@@ -354,13 +354,17 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request) {
 		result, err = s.valueStore(req.Profile).Apply(r.Context(), *req.Change)
 	case "task":
 		preview := req.Action == "workstream.edited" && req.Options["dry-run"] == "true"
-		if req.Process != nil || req.Change != nil || !managementTaskAction(req.Action) || (!preview && req.Options["request-id"] == "") || req.Options["if-revision"] == "" {
+		create := req.Action == "task.add" || req.Action == "workstream.create"
+		revision, hasRevision := req.Options["if-revision"]
+		match, hasMatch := req.Options["if-match"]
+		validCondition := !hasRevision && !hasMatch && create || hasRevision && revision != "" && !hasMatch || hasMatch && match != "" && !hasRevision && !create
+		if req.Process != nil || req.Change != nil || !managementTaskAction(req.Action) || (!preview && req.Options["request-id"] == "") || !validCondition {
 			s.invalidAction(w)
 			return
 		}
 		for k := range req.Options {
 			switch k {
-			case "request-id", "if-revision", "expected-run":
+			case "request-id", "if-revision", "if-match", "expected-run":
 			case "dry-run":
 				if req.Action != "workstream.edited" || (req.Options[k] != "true" && req.Options[k] != "false") {
 					s.invalidAction(w)

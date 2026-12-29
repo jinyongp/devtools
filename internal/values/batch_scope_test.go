@@ -71,6 +71,27 @@ func TestBatchScopePreservesIndependentChangesAndRejectsPartialImport(t *testing
 	}
 }
 
+func TestDashboardReclassificationNeedsANewPreview(t *testing.T) {
+	root, _, master, _ := vaultSnapshotFixture(t, 0)
+	s := ModernStore{Directory: filepath.Join(root, "profiles"), Profile: "app", Master: snapshotMaster(master, &atomic.Int32{})}
+	first := previewBatch(t, s, Change{Action: "import", Import: &BatchImport{Content: "WEB=public"}})
+	first.Import.Variables = []string{"WEB"}
+	if _, e := s.Apply(context.Background(), first); e == nil || e.Code != "revision_conflict" {
+		t.Fatal("published changed classification", e)
+	}
+	second := previewBatch(t, s, first)
+	if second.IfMatch == first.IfMatch {
+		t.Fatal("classification missing")
+	}
+	if r, e := s.Apply(context.Background(), second); e != nil || !r.Changed {
+		t.Fatal(e)
+	}
+	first.Import.Preview = true
+	if _, e := s.Apply(context.Background(), first); e == nil || e.Code != "revision_conflict" {
+		t.Fatal("stale preview", e)
+	}
+}
+
 func TestBatchScopeDoesNotCommitToSecretContent(t *testing.T) {
 	root, _, master, _ := vaultSnapshotFixture(t, 0)
 	s := ModernStore{Directory: filepath.Join(root, "profiles"), Profile: "app", Master: snapshotMaster(master, &atomic.Int32{})}

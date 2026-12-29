@@ -481,7 +481,22 @@ func (s *Server) serveOrigin(w http.ResponseWriter, r *http.Request, origin stri
 			}
 		}
 		if r.URL.Path == "/api/values" {
-			result, e := s.valueStore(r.URL.Query().Get("profile")).Inspect(r.Context(), r.URL.Query().Get("env"))
+			q := r.URL.Query()
+			store := s.valueStore(q.Get("profile"))
+			if q.Has("key") || q.Has("target-env") || q.Has("bundle") {
+				target, e := store.InspectTarget(r.Context(), q.Get("env"), q.Get("key"), q.Get("target-env"), q.Get("bundle"))
+				if e != nil {
+					s.apiError(w, e)
+					return
+				}
+				if target.EditToken == "" {
+					s.invalidAction(w)
+					return
+				}
+				reply(map[string]any{"profile": profileName, "edit_token": target.EditToken, "exists": target.TargetExists, "integrity_verified": false})
+				return
+			}
+			result, e := store.Inspect(r.Context(), q.Get("env"))
 			if e != nil {
 				s.apiError(w, e)
 				return

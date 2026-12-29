@@ -64,8 +64,14 @@ func TestManagementEditPreviewAndExecutionBoundary(t *testing.T) {
 		s.ServeHTTP(out, r)
 		return out
 	}
-	if out := call(); out.Code != 200 {
-		t.Fatal(out.Code, out.Body)
+	preview := call()
+	var envelope struct {
+		Data struct {
+			ApplyToken string `json:"apply_token"`
+		}
+	}
+	if preview.Code != 200 || json.Unmarshal(preview.Body.Bytes(), &envelope) != nil || envelope.Data.ApplyToken == "" {
+		t.Fatal(preview.Code, preview.Body)
 	}
 	after, _ := store.Read(context.Background())
 	if after.Revision != state.Revision {
@@ -73,7 +79,7 @@ func TestManagementEditPreviewAndExecutionBoundary(t *testing.T) {
 	}
 	delete(req.Options, "dry-run")
 	req.Options["request-id"] = tasks.ID()
-	other, err := store.Execute(context.Background(), tasks.Request{
+	_, err := store.Execute(context.Background(), tasks.Request{
 		Action: "task.add", Body: tasks.Object{"title": "Independent CLI request"},
 		Options: map[string]string{"request-id": tasks.ID()},
 	})
@@ -83,12 +89,20 @@ func TestManagementEditPreviewAndExecutionBoundary(t *testing.T) {
 	if out := call(); out.Code != 409 || !strings.Contains(out.Body.String(), `"code":"revision_conflict"`) {
 		t.Fatalf("strict revision accepted stale preview: %d", out.Code)
 	}
-	req.Options["if-revision"] = fmt.Sprint(other["revision"])
+	delete(req.Options, "if-revision")
+	req.Options["if-match"] = envelope.Data.ApplyToken
 	req.Options["request-id"] = tasks.ID()
 	if out := call(); out.Code != 200 {
 		t.Fatal(out.Code, out.Body)
 	}
+	if out := call(); out.Code != 200 || !strings.Contains(out.Body.String(), `"replayed":true`) {
+		t.Fatal("missing preview receipt", out.Code, out.Body)
+	}
 	state, _ = store.Read(context.Background())
+	seen, e := store.Query(context.Background(), tasks.Query{Command: "workstream context", Target: w})
+	if e != nil {
+		t.Fatal(e)
+	}
 	req = actionRequest{Domain: "task", Profile: store.Profile, Action: "workstream.update", Target: w, Body: tasks.Object{"title": "Updated metadata"}, Options: map[string]string{"if-revision": fmt.Sprint(state.Revision), "request-id": tasks.ID()}}
 	if out := call(); out.Code != 200 {
 		t.Fatal("management metadata update", out.Code, out.Body)
@@ -97,7 +111,11 @@ func TestManagementEditPreviewAndExecutionBoundary(t *testing.T) {
 	if state.Items[w].Title != "Updated metadata" {
 		t.Fatal("management metadata was not saved")
 	}
-	req.Options["if-revision"] = fmt.Sprint(state.Revision)
+	req.Options = map[string]string{"if-match": seen["edit_token"].(string), "request-id": tasks.ID()}
+	if out := call(); out.Code != 409 || !strings.Contains(out.Body.String(), "revision_conflict") {
+		t.Fatal("stale field", out.Code, out.Body)
+	}
+	req.Options = map[string]string{"if-revision": fmt.Sprint(state.Revision)}
 	req.Options["request-id"] = tasks.ID()
 	if out := call(); out.Code != 409 || !strings.Contains(out.Body.String(), `"code":"no_change"`) || !strings.Contains(out.Body.String(), `"affected_count":0`) {
 		t.Fatal("no_change management response", out.Code, out.Body)
@@ -106,6 +124,16 @@ func TestManagementEditPreviewAndExecutionBoundary(t *testing.T) {
 		req.Action = action
 		if out := call(); out.Code != 400 {
 			t.Fatal("execution boundary", action, out.Code)
+		}
+	}
+	for _, action := range []string{"task.add", "workstream.create"} {
+		req = actionRequest{Domain: "task", Profile: store.Profile, Action: action, Body: tasks.Object{"title": "New"}, Options: map[string]string{"request-id": tasks.ID()}}
+		if out := call(); out.Code != 200 {
+			t.Fatal(action, out.Code, out.Body)
+		}
+		req.Options = map[string]string{"request-id": tasks.ID(), "if-revision": "0"}
+		if out := call(); out.Code != 409 {
+			t.Fatal("strict creation", out.Code, out.Body)
 		}
 	}
 }

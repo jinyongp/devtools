@@ -108,10 +108,13 @@ func (s ModernStore) InspectTarget(ctx context.Context, env, key, targetEnv, bun
 	out := ManagedView{Profile: s.Profile, Env: env, Revision: editRevision(s.Profile, p, exists)}
 	switch {
 	case key != "":
+		_, out.TargetExists = m.values[key].Slots[env]
 		out.EditToken = m.slot(key, env, true)
 	case targetEnv != "":
+		_, out.TargetExists = m.environments[targetEnv]
 		out.EditToken = m.environment(targetEnv)
 	case bundle != "":
+		_, out.TargetExists = m.bundles[bundle]
 		out.EditToken = m.bundle(bundle)
 	}
 	return out, nil

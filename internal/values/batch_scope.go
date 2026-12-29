@@ -48,6 +48,18 @@ func (m *valueScope) batchToken(c Change) string {
 }
 
 func (m *valueScope) matchesBatch(c Change) bool {
+	// The Dashboard first previews with all new keys secret. Reclassifying
+	// them may request another preview against that same observation. Only
+	// the resulting token can publish the selected public keys.
+	if c.Import != nil && c.Import.Preview && !c.Import.LayerOnly && len(c.Import.Variables) > 0 {
+		initial := *c.Import
+		initial.Variables = nil
+		before := c
+		before.Import = &initial
+		if m.matchesBatch(before) {
+			return true
+		}
+	}
 	if c.Bundle != nil && c.IfMatch == m.bundle(c.Bundle.Name) {
 		return true
 	}

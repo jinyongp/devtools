@@ -500,6 +500,11 @@ func (store Store) query(ctx context.Context, q Query) (Object, *protocol.Error)
 			w = s.Items[item.Workstream]
 		}
 		if w != nil {
+			if cmd == "context" && item.Kind == "task" {
+				if token := s.editTokenAt(w.ID, s.Revision); token != "" {
+					out["workstream_edit_token"] = token
+				}
+			}
 			out["documents"] = Object{"spec": w.Props["spec"], "plan": w.Props["plan"]}
 			ids[w.ID] = true
 		}

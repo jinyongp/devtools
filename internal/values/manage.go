@@ -27,6 +27,7 @@ type ManagedItem struct {
 	Value *string `json:"value,omitempty"`
 }
 type ManagedView struct {
+	TargetExists      bool              `json:"-"`
 	EditToken         string            `json:"edit_token,omitempty"`
 	EnvTokens         map[string]string `json:"env_tokens,omitempty"`
 	BundleTokens      map[string]string `json:"bundle_tokens,omitempty"`

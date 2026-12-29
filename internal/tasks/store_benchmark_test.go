@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jinyongp/devtools/internal/maintenance"
+	"github.com/jinyongp/devtools/internal/testfs"
 )
 
 func benchmarkV3HistoryStore(tb testing.TB, historyEvents int) (Store, string, int, int64) {
@@ -17,7 +18,7 @@ func benchmarkV3HistoryStore(tb testing.TB, historyEvents int) (Store, string, i
 	if historyEvents < 2 {
 		historyEvents = 2
 	}
-	root := filepath.Join(tb.TempDir(), "data")
+	root := filepath.Join(testfs.TempDir(tb), "data")
 	if err := PrivateDir(root); err != nil {
 		tb.Fatal(err)
 	}

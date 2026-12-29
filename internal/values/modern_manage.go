@@ -303,7 +303,7 @@ func (s ModernStore) Apply(ctx context.Context, c Change) (outResult ChangeResul
 	if _, e := protocol.ParseEditCondition(c.Revision, c.IfMatch); e != nil {
 		return out, e
 	}
-	if !project.ValidProfile(s.Profile) || !modernRequestID.MatchString(c.RequestID) || c.Revision == "" && c.IfMatch == "" {
+	if !project.ValidProfile(s.Profile) || (c.RequestID != "" || !c.preview()) && !modernRequestID.MatchString(c.RequestID) || !c.preview() && c.Revision == "" && c.IfMatch == "" {
 		return out, protocol.NewError("invalid_argument", "Provide a profile, an edit condition and a request UUID.", 2, nil)
 	}
 	if c.CreateOnly && (c.Action != "variable.set" && c.Action != "secret.set" || c.Bundle != nil || c.Import != nil) {
@@ -312,7 +312,7 @@ func (s ModernStore) Apply(ctx context.Context, c Change) (outResult ChangeResul
 	if c.Generate != nil && c.Action != "secret.generate" || c.Action == "secret.generate" && (c.Generate == nil || c.Value != nil || c.Import != nil || c.Bundle != nil || c.CreateOnly) {
 		return out, protocol.NewError("invalid_argument", "Provide generation options only for a secret generation action.", 2, nil)
 	}
-	if c.IfMatch != "" {
+	if c.IfMatch != "" && !c.preview() {
 		unlock, e := s.lockWriter(ctx)
 		if e != nil {
 			return out, e
@@ -336,12 +336,12 @@ func (s ModernStore) Apply(ctx context.Context, c Change) (outResult ChangeResul
 
 func (s ModernStore) matchesChange(c Change, p *vault.Profile, exists bool) bool {
 	if c.IfMatch == "" {
-		return c.Revision == editRevision(s.Profile, p, exists)
-	}
-	if c.Import != nil || c.Bundle != nil {
-		return false
+		return c.preview() && c.Revision == "" || c.Revision == editRevision(s.Profile, p, exists)
 	}
 	m := s.editScope(p, exists, time.Now())
+	if c.Import != nil || c.Bundle != nil {
+		return m.matchesBatch(c)
+	}
 	if c.IfMatch == m.singleToken(c, true) {
 		return true
 	}
@@ -375,7 +375,12 @@ func (s ModernStore) applyOnce(ctx context.Context, c Change, retry *bool) (Chan
 		releaseRead()
 		return out, VaultError(ctx, err)
 	}
-	replay, found, replayErr := s.replayHeld(ctx, c, current, currentKey, master, vaultID)
+	var replay ChangeResult
+	var found bool
+	var replayErr *protocol.Error
+	if c.RequestID != "" {
+		replay, found, replayErr = s.replayHeld(ctx, c, current, currentKey, master, vaultID)
+	}
 	currentKey.Destroy()
 	baseErr := s.checkBase(base, currentExists)
 	releaseRead()
@@ -391,6 +396,11 @@ func (s ModernStore) applyOnce(ctx context.Context, c Change, retry *bool) (Chan
 	}
 	if !s.matchesChange(c, p, base.exists) {
 		return out, failure("revision_conflict", "Profile changed; reload before editing.")
+	}
+	var token, observed string
+	if c.preview() {
+		observed = editRevision(s.Profile, p, base.exists)
+		token = s.editScope(p, base.exists, time.Now()).batchToken(c)
 	}
 	var editor *Editor
 	defer func() {
@@ -431,9 +441,9 @@ func (s ModernStore) applyOnce(ctx context.Context, c Change, retry *bool) (Chan
 		}
 		return out, VaultError(ctx, err)
 	}
-	if c.Bundle != nil && c.Bundle.Preview || c.Import != nil && c.Import.Preview {
+	if c.preview() {
 		out.Changed = false
-		out.Revision = c.Revision
+		out.Revision, out.ApplyToken = observed, token
 		return out, nil
 	}
 	if editor.promoted {

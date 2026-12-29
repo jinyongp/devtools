@@ -62,6 +62,7 @@ type GenerateChange struct {
 	Replace bool `json:"replace"`
 }
 type ChangeResult struct {
+	ApplyToken string       `json:"apply_token,omitempty"`
 	Bundle     string       `json:"bundle,omitempty"`
 	Warnings   []Warning    `json:"warnings,omitempty"`
 	Items      []ImportItem `json:"items,omitempty"`

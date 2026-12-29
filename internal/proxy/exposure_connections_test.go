@@ -49,6 +49,16 @@ func newExposureBackend(t *testing.T, handler http.HandlerFunc) *exposureBackend
 	return b
 }
 
+// keepIdleBackends leaves closing a pool to the code under test. Otherwise the
+// product's short idle limit hides a missing close, and closes a surviving pool
+// when a slow host needs longer than that limit. Call it before the daemon starts.
+func keepIdleBackends(t *testing.T) {
+	t.Helper()
+	limit := idleBackendLimit
+	idleBackendLimit = time.Hour
+	t.Cleanup(func() { idleBackendLimit = limit })
+}
+
 func (b *exposureBackend) waitOpen(t *testing.T, want int32) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
@@ -70,6 +80,7 @@ func TestExposureReusesAndClosesOnlyItsBackendPool(t *testing.T) {
 
 func testExposureBackendPools(t *testing.T, collision bool) {
 	t.Helper()
+	keepIdleBackends(t)
 	first, second := newExposureBackend(t, nil), newExposureBackend(t, nil)
 	listener := freeNetworkPort(t)
 	var attempts atomic.Int32
@@ -172,6 +183,7 @@ func (*failedExposureStop) Stop(context.Context) *protocol.Error {
 func TestExposureStopClosesBackendPoolOnFailure(t *testing.T) {
 	for _, failure := range []string{"storage", "provider", "daemon"} {
 		t.Run(failure, func(t *testing.T) {
+			keepIdleBackends(t)
 			backend := newExposureBackend(t, nil)
 			data := t.TempDir()
 			ref := network.RouteRef{Scope: "global", RouteID: tasks.ID()}

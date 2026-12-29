@@ -14,6 +14,7 @@ import (
 )
 
 func TestListenerStopAndRestartCloseOnlyOwnedBackendPool(t *testing.T) {
+	keepIdleBackends(t)
 	first, second := newExposureBackend(t, nil), newExposureBackend(t, nil)
 	m := liveNetworkManager(t)
 	ctx := context.Background()
@@ -77,6 +78,7 @@ func TestListenerStopAndRestartCloseOnlyOwnedBackendPool(t *testing.T) {
 }
 
 func TestLegacyProxyStopClosesBackendPool(t *testing.T) {
+	keepIdleBackends(t)
 	backend := newExposureBackend(t, nil)
 	m := testManager(t)
 	directory := t.TempDir()

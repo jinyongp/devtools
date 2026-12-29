@@ -56,6 +56,7 @@ func (s *fakeExposureSession) Stop(context.Context) *protocol.Error {
 }
 
 func TestExposureBridgeAuthPinsSourceRevocationAndSecretRedaction(t *testing.T) {
+	keepIdleBackends(t)
 	m := liveNetworkManager(t)
 	ctx := context.Background()
 	provider := &fakeExposureProvider{}

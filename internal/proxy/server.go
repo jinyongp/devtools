@@ -200,6 +200,11 @@ func projectHost(host string) bool {
 // with its own record of which backends are down.
 func loopbackTransport() *http.Transport { return upstreamTransport(newLoopbackDialer()) }
 
+// idleBackendLimit gives up an idle connection before a development server does
+// (Node and uvicorn default to 5s, gunicorn to 2s). A request with a body is not
+// retried when the backend closes the connection it is written to.
+var idleBackendLimit = time.Second
+
 func upstreamTransport(dialer *loopbackDialer) *http.Transport {
 	return &http.Transport{
 		Proxy:             nil,
@@ -209,9 +214,6 @@ func upstreamTransport(dialer *loopbackDialer) *http.Transport {
 		// burst instead of dialing each one again.
 		MaxIdleConns:        256,
 		MaxIdleConnsPerHost: 64,
-		// Give up an idle connection before a development server does (Node and
-		// uvicorn default to 5s, gunicorn to 2s). A request with a body is not
-		// retried when the backend closes the connection it is written to.
-		IdleConnTimeout: time.Second,
+		IdleConnTimeout:     idleBackendLimit,
 	}
 }

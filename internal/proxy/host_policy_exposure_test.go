@@ -158,6 +158,7 @@ func TestExposureBackendFailureTellsVisitorNothingInternal(t *testing.T) {
 }
 
 func TestHostPolicyChangeRevokesExposureAndRejectsOldRequest(t *testing.T) {
+	keepIdleBackends(t)
 	m := liveNetworkManager(t)
 	m.ExposureProviders["cloudflared"] = &fakeExposureProvider{}
 	ctx := context.Background()

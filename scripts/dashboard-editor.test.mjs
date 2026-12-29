@@ -105,7 +105,7 @@ for (const value of ['first\n두 번째\n', 'first\r\nsecond\rthird']) test(`inl
 test('override keeps the unchanged multiline value from the target environment', async () => {
   const b = browser(); const original = 'target\r\n한글\rline';
   b.context.api = async (path, body) => body ? {data: {}} :
-    {profile: 'app', revision: 2, env: 'local', items: [{key: 'TEXT', kind: 'variable', source: 'env', value: original}]};
+    {profile: 'app', revision: 2, env: 'local', items: [{key: 'TEXT', kind: 'variable', source: 'env', value: original, edit_token:'slot'}]};
   b.run(`overrideValue({key:'TEXT',kind:'variable',value:'common'}, {profile:'app',revision:1,envs:['local']}, 1)`);
   await b.submit();
   b.context.api = async (path, body) => { b.calls.push(body); return {data: {}}; };
@@ -136,7 +136,7 @@ test('adding a variable accepts multiple lines and leaves inputs editable after 
   kind.value = 'variable'; kind.onchange();
   const input = b.$('editor-fields').querySelector('textarea');
   input.value = 'first\n한글\n';
-  b.context.api = async (path, body) => { b.calls.push(body); const error = Error('invalid key'); error.responded = true; throw error; };
+  b.context.api = async (path, body) => { if (!body) return {edit_token:'absent',exists:false}; b.calls.push(body); const error = Error('invalid key'); error.responded = true; throw error; };
   await b.submit();
   assert.equal(b.calls[0].change.value, 'first\n한글\n');
   assert.equal(input.disabled, false);
@@ -165,6 +165,52 @@ for (const action of ['Dependencies', 'Restore excluded tasks', 'Cancel', 'Previ
     if (!closeNew) assert.equal(b.$('editor-fields').querySelector('input').value, 'keep me');
     assert.deepEqual(b.calls, []);
   });
+
+test("editor retries lost replies exactly and refreshes a confirmed conflict without losing input",async()=>{
+  const b=browser(), sent=[];
+  let id=0;
+  b.context.crypto.randomUUID=()=>String(++id);
+  b.context.api=async(path,body)=>{
+    if (!body) return {item:{title:"latest",state:"open"},edit_token:"current"};
+    sent.push(JSON.stringify(body));
+    if(sent.length===1) throw Error("lost");
+    if(sent.length===2) throw Object.assign(Error("conflict"),{responded:true,code:"revision_conflict"});
+    return {data:{}};
+  };
+  b.run(`edit("Edit", p=>{ const title=field(p,"Title","draft");return()=>({title:title.value}); }, body=>taskRequest("task.update","id",body,"old"))`);
+  await Promise.all([b.submit(),b.submit()]);
+  assert.equal(sent.length,1);
+  await b.submit();
+  assert.equal(sent[0],sent[1]);
+  assert.match(b.$("editor-error").textContent,/latest/);
+  assert.equal(b.$("editor-fields").querySelector("input").value,"draft");
+  await b.submit();
+  assert.equal(JSON.parse(sent[2]).options["if-match"],"current");
+  assert.notEqual(JSON.parse(sent[2]).options["request-id"],JSON.parse(sent[0]).options["request-id"]);
+});
+
+test("plan edits send only dirty fields and apply the preview condition",async()=>{
+  const b=browser(), sent=[];
+  b.context.api=async(path,body)=>{
+    sent.push(JSON.parse(JSON.stringify(body)));
+    return {data:{apply_token:"reviewed",changes:[],effects:[],issues:[],impact:{affected_ids:[]}}};
+  };
+  b.run(`itemActions({kind:"task",id:"child"},{item:{id:"child",state:"open",title:"before",description:"keep",workstream_id:"owner"},workstream_edit_token:"owner-token",edit_token:"child-token"},$("panel"))`);
+  b.$("panel").querySelectorAll("button").find(x=>x.textContent==="Edit").onclick();
+  b.$("editor-fields").querySelector("input").value="new";
+  await b.submit(); await b.submit();
+  assert.equal(sent[0].options["if-match"],"owner-token");
+  assert.deepEqual(sent[0].body.operations[0].value,{title:"new"});
+  assert.equal(sent[1].options["if-match"],"reviewed");
+  assert.equal(sent[1].options["dry-run"],undefined);
+});
+
+test("a selection uses its own consistent pages and restarts a mixed result once",async()=>{
+  const b=browser();
+  const pages=[{revision:7,next_cursor:"old",items:["old"]},{revision:8,items:["wrong"]},{revision:10,next_cursor:"next",items:["a"]},{revision:10,items:["b"]}];
+  b.context.api=async()=>pages.shift();
+  assert.deepEqual(Array.from(await b.run('taskChoices("app","list")')),["a","b"]);
+});
 
 test("unlock requests clear ephemeral passphrase after an uncertain response",async()=>{
   const b=browser();let sent;

@@ -9,7 +9,6 @@ let profile = "",
   nodes = [],
   selected = "",
   cursor = null,
-  revision = 0,
   generation = 0,
   detailGeneration = 0;
 let transform = d3.zoomIdentity,
@@ -130,7 +129,9 @@ async function api(path, body, signal, track = true) {
       details = storageFailureDetails(failure.details);
       message += storageFailureMessage(details);
     } catch {}
-    const error = Error(message); error.responded = true; error.code = code; error.details = details; throw error;
+    const error = Error(message);
+    error.responded = details?.effects !== "unknown" && (response.status < 500 || !!code);
+    error.code = code; error.details = details; throw error;
   }
   const data = await response.json();
   if (track && body === undefined && generation === readVersion && detailGeneration === readDetailVersion) rememberRefreshRead(path, data);
@@ -575,7 +576,6 @@ async function loadView(more = false) {
         kind: "profile",
         depends_on: [],
       }));
-    revision = 0;
     layout();
     renderList();
     fit();
@@ -596,7 +596,6 @@ async function loadView(more = false) {
     nodes.push(...incoming);
     loadedPages++;
     cursor = data.next_cursor;
-    revision = data.revision;
     layout();
     renderList();
     if (!more) {

@@ -1,6 +1,41 @@
 "use strict";
 const valueFilters = {search:"", kind:"all", source:"all"};
 
+async function observeNewValue({profile, change:c}) {
+  const selector = c.bundle ? {bundle:c.bundle.name} : c.action.startsWith("env.") ? {"target-env":c.env} : {key:c.key,env:c.env || ""};
+  const target = await api("/api/values?" + new URLSearchParams({profile,...selector}), undefined, undefined, false);
+  if (!target.edit_token || target.exists) {
+    throw Object.assign(Error("Choose an unused name or edit the existing entry."), {responded:true});
+  }
+  return target.edit_token;
+}
+
+async function previewImport({profile, change:c}, fresh = false) {
+  const change = {...c, request_id:crypto.randomUUID(), import:{...c.import,preview:true}};
+  if (fresh) delete change.if_match;
+  return (await api("/api/actions", {domain:"values",profile,change})).data;
+}
+
+async function currentValueEdit(req) {
+  const {profile, change:c} = req;
+  if (c.import) {
+    const preview = await previewImport(req, true);
+    return {token:preview.apply_token, message:preview.items.map(i => [i.key,i.kind,i.action].join(" ")).join(", ")};
+  }
+  const view = await api("/api/values?" + new URLSearchParams({profile,env:c.key ? c.env || "" : ""}), undefined, undefined, false);
+  if (c.bundle) {
+    const bundle = view.bundles.find(b => b.name === c.bundle.name);
+    if (!bundle) throw Error("Bundle removed");
+    const names = view.items.filter(i => bundle.value_ids.includes(i.value_id)).map(i => i.key);
+    return {token:view.bundle_tokens[bundle.name],message:"Current members: " + (names.join(", ") || "empty")};
+  }
+  if (!c.key) return {token:view.env_tokens?.[c.env],message:"Current environments: " + view.envs.join(", ")};
+  const item = view.items.find(i => i.key === c.key);
+  if (!item) return {token:await observeNewValue(req),message:"This key was removed."};
+  const value = item.kind === "variable" ? " = " + item.value : "";
+  return {token:item.edit_token, message:`Current ${item.kind}: ${item.key} (${item.source})${value}`};
+}
+
 function secretNameHint(parent,key,kind,view) {
   const hint=text("p","",parent);hint.className="value-warning";hint.setAttribute("role","status");
   const update=(name,type)=>{
@@ -73,6 +108,7 @@ function editValueBundle(view, reload, bundle = null) {
     text("p", "Use existing variable or secret names. Leave the list empty for an empty bundle. The environment is selected separately when running a command.", p);
     return () => {
       if (!validBundleName(name.value)) throw Error("Use a bundle name of 1–128 letters, digits, dots, underscores or hyphens. all and none are reserved.");
+      if (!bundle && view.bundles?.some(b => b.name === name.value)) throw Error("Choose an unused name or edit the existing bundle.");
       const names = members.value.trim() ? members.value.trim().split(/\s+/) : [];
       if (names.some(key => !available.has(key))) throw Error("Choose existing value names from this profile.");
       if (new Set(names).size !== names.length) throw Error("Include each value name once.");
@@ -144,7 +180,7 @@ function bulkValues(view, reload) {
         return {item, check};
       });
       return () => ({env:view.env, import:{...input, variables:controls.filter(row => row.check.checked).map(row => row.item.key), preview:false}});
-    }, body => valueRequest(view,"import",body), (_,current) => { input = null; return reload("Import .env",current); });
+    }, body => valueRequest(view,"import",body,result.apply_token), (_,current) => { input = null; return reload("Import .env",current); });
     $("editor-save").textContent = "Import values";
   });
   $("editor-save").textContent = "Preview import";
@@ -167,16 +203,26 @@ function inlineValue(cell, item, view, version) {
   const save = button(actions,saveLabel,()=>{}); save.type="submit";
   const cancel = button(actions,"Cancel",()=>load());
   const error = text("p","",form); error.setAttribute("role","alert");
-  let pending=null, busy=false;
+  let pending=null, busy=false, token=item.edit_token;
   form.onsubmit=async event=>{
     event.preventDefault(); if(busy)return;
-    pending ||= valueRequest(view,item.kind+".set",{key:item.key,value:input.value===displayed?original:input.value,env:view.env});
+    pending ||= valueRequest(view,item.kind+".set",{key:item.key,value:input.value===displayed?original:input.value,env:view.env},token);
     busy=true; input.disabled=save.disabled=cancel.disabled=true;
     try { await api("/api/actions",pending); input.value=""; pending=null; if(generation===version)load(); }
     catch(e){
+      if (generation !== version) return;
+      let latest = "";
+      if (e.responded && e.code === "revision_conflict") {
+        try {
+          const review = await currentValueEdit(pending);
+          token = review.token;
+          latest = " " + review.message + " Check your draft before saving.";
+        } catch { latest = " Could not refresh this key. Your draft is still open."; }
+        if (generation !== version) return;
+      }
       if(e.responded)pending=null;
-      error.textContent=e.message+(pending?" Retry sends the same change.":"");
-      input.disabled=!!pending; save.disabled=cancel.disabled=false; save.textContent=pending?"Retry":saveLabel;
+      error.textContent=e.message+(pending?" Retry sends the same change.":latest);
+      input.disabled=!!pending; save.disabled=cancel.disabled=false; save.textContent=pending?"Retry":latest?"Review and retry":saveLabel;
     } finally{busy=false;}
   };
   input.onkeydown=e=>{if(e.key==="Escape"&&!busy){e.preventDefault();load();}};
@@ -220,7 +266,7 @@ async function loadValues(version) {
         warn(key.value,kind.value);
       };
       return()=>({action:kind.value+".set",key:key.value,value:(kind.value==="secret"?secret:variable).value,env:view.env});
-    },body=>{const {action,...rest}=body;return valueRequest(view,action,rest);}));
+    },body=>{const {action,...rest}=body;return valueRequest(view,action,{...rest,create_only:true});}));
     const reload = (label, stillCurrent) => reloadValueAction(current,label,stillCurrent);
     mutationButton(toolbar,"Import .env",()=>bulkValues(view,reload));
     renderValueBundles(panel,view,mutationButton,reload);

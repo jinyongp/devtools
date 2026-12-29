@@ -76,13 +76,28 @@ test("dashboard login, value mutation and navigation survive reload", async ({ p
     await edit.click();
     const input = page.getByRole("textbox", { name: "New value for MESSAGE" });
     await input.fill("after");
+    const peer = await page.context().newPage();
+    try {
+      const invitation=JSON.parse(runCLI(["dashboard"],project,env)).data.item.url;
+      try { await peer.goto(invitation); } catch { throw Error("Second dashboard tab did not connect."); }
+      await peer.locator("#values-nav").click();
+      await peer.getByRole("button",{name:"Edit MESSAGE",exact:true}).click();
+      await peer.getByRole("textbox",{name:"New value for MESSAGE"}).fill("peer");
+      await submitAction(peer,()=>peer.getByRole("button",{name:"Save",exact:true}).click());
+      const conflict=await submitAction(page,()=>page.getByRole("button",{name:"Save",exact:true}).click(),{ok:false});
+      expect(conflict.error.code).toBe("revision_conflict");
+      await expect(page.locator(".inline-value [role=alert]")).toContainText("peer");
+      await expect(input).toHaveValue("after");
+      runCLI(["var","set","INDEPENDENT","--value","preserved"],project,env);
+    } finally { await peer.close(); }
     // A committed action can outlive the DOM assertion's five-second budget.
     await page.route("**/api/actions", async route => {
       const response = await route.fetch();
       await new Promise(resolve => setTimeout(resolve, 6000));
       await route.fulfill({ response });
     }, { times: 1 });
-    await submitAction(page, () => page.getByRole("button", { name: "Save", exact: true }).click());
+    await submitAction(page, () => page.getByRole("button", { name: "Review and retry", exact: true }).click());
+    expect(JSON.parse(runCLI(["var","get","INDEPENDENT"],project,env)).data.value).toBe("preserved");
     await expect(page.getByRole("button", { name: "Edit MESSAGE" })).toHaveText("after");
 
     await page.reload({ waitUntil: "domcontentloaded" });

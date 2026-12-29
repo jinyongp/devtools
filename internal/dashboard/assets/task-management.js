@@ -1,12 +1,22 @@
 "use strict";
 
 // Fetch all pages from one revision before presenting a definition editor.
-async function taskChoices(current, command, expectedRevision, extra = {}) {
+async function taskChoices(current, command, extra = {}, retry = true) {
   const items = [];
-  let cursor = "";
+  let cursor = "", revision;
   do {
-    const data = await api("/api/query?" + new URLSearchParams({profile:current, command, state:"all", limit:"200", ...extra, ...(cursor ? {cursor} : {})}));
-    if (data.revision !== expectedRevision) throw Error("The profile changed. Refresh the item before editing.");
+    let data;
+    try {
+      data = await api("/api/query?" + new URLSearchParams({profile:current, command, state:"all", limit:"200", ...extra, ...(cursor ? {cursor} : {})}));
+    } catch (error) {
+      if (cursor && retry && error.code === "cursor_invalid") return taskChoices(current, command, extra, false);
+      throw error;
+    }
+    revision ??= data.revision;
+    if (data.revision !== revision) {
+      if (retry) return taskChoices(current, command, extra, false);
+      throw Error("The selection changed while loading. Open the choices again.");
+    }
     items.push(...data.items);
     cursor = data.next_cursor;
   } while (cursor);
@@ -82,10 +92,21 @@ function specificationFields(parent, doc) {
   return () => ({body:body.value, requirements:requirementsList.map(row => ({key:row.key.value, text:row.value.value})), acceptance:acceptanceList.map(row => ({key:row.key.value, text:row.value.value, requirement_keys:[...row.selected].filter(key => requirementsList.some(row => row.key.value === key))}))});
 }
 
+function metadataChanges(title, description) {
+  const original = {title:title.value, description:description.value};
+  return () => {
+    const changes = {};
+    if (title.value !== original.title) changes.title = title.value;
+    if (description.value !== original.description) changes.description = description.value;
+    if (!Object.keys(changes).length) throw Error("Change the title or description before saving.");
+    return changes;
+  };
+}
+
 function itemActions(node, data, parent) {
-  const current = profile, rev = data.revision, item = data.item || node;
-  const send = (action, body, extra = {}) => taskRequest(action, node.id, body, rev, extra, current);
-  const editPlan = (reason, operations) => taskRequest("workstream.edited", node.kind === "workstream" ? node.id : item.workstream_id, {reason, operations}, rev, {}, current);
+  const current = profile, item = data.item || node;
+  const send = (action, body, extra = {}) => taskRequest(action, node.id, body, data.edit_token, extra, current);
+  const editPlan = (reason, operations) => taskRequest("workstream.edited", node.kind === "workstream" ? node.id : item.workstream_id, {reason, operations}, node.kind === "workstream" ? data.edit_token : data.workstream_edit_token, {}, current);
   const actions = text("div", "", parent); actions.className = "manage-toolbar";
   const terminal = ["done", "canceled"].includes(item.state);
   const run = item.current_run;
@@ -124,11 +145,11 @@ function itemActions(node, data, parent) {
   const secondary = text("div", "", menu); secondary.className = "manage-toolbar";
   if (node.kind === "workstream") button(secondary, "Edit", () => edit("Edit workstream metadata", p => {
     const title = field(p, "Title", item.title), description = field(p, "Description", item.description, "textarea"); title.required = true;
-    return () => ({title:title.value, description:description.value});
+    return metadataChanges(title, description);
   }, body => editPlan("Update workstream metadata", [{op:"workstream.update", value:body}])));
   if (node.kind === "task" && (item.workstream_id || (!run && !terminal))) button(secondary, "Edit", () => edit("Edit task", p => {
     const title = field(p, "Title", item.title), description = field(p, "Description", item.description, "textarea"); title.required = true;
-    return () => ({title:title.value, description:description.value});
+    return metadataChanges(title, description);
   }, body => item.workstream_id ? editPlan("Update task definition", [{op:"task.update", id:item.id, value:body}]) : send("task.update", body)));
   if (node.kind === "task" && item.workstream_id) button(secondary, item.scope === "removed" ? "Restore to plan" : "Remove from plan", () => edit("Change plan scope", p => {
     text("p", "History is retained. Related links and current completion checks will be shown in the preview.", p);
@@ -136,7 +157,7 @@ function itemActions(node, data, parent) {
     return () => ({reason:reason.value});
   }, body => editPlan(body.reason, [{op:item.scope === "removed" ? "task.restore" : "task.remove", id:item.id}])));
   if (node.kind === "workstream" || item.workstream_id) button(secondary, "Dependencies", () => prepare(async stillFresh => {
-    const candidates = await taskChoices(current, node.kind === "workstream" ? "workstream list" : "list", rev, item.workstream_id ? {workstream:item.workstream_id} : {});
+    const candidates = await taskChoices(current, node.kind === "workstream" ? "workstream list" : "list", item.workstream_id ? {workstream:item.workstream_id} : {});
     const successors = new Set([item.id]);
     let changed;
     do { changed = false; for (const candidate of candidates) if (!successors.has(candidate.id) && candidate.depends_on?.some(id => successors.has(id))) { successors.add(candidate.id); changed = true; } } while (changed);
@@ -162,7 +183,7 @@ function itemActions(node, data, parent) {
       }, body => editPlan("Update implementation plan", [{op:"plan.update", value:body}]));
     });
     button(secondary, "Restore excluded tasks", () => prepare(async stillFresh => {
-      const excluded = await taskChoices(current, "list", rev, {workstream:item.id, scope:"removed"});
+      const excluded = await taskChoices(current, "list", {workstream:item.id, scope:"removed"});
       if (!stillFresh()) return;
       edit("Restore excluded tasks", p => {
         const selected = choiceField(p, "Excluded tasks", excluded);
@@ -181,7 +202,6 @@ function itemActions(node, data, parent) {
   if (!run && !terminal) button(secondary, "Cancel", () => prepare(async stillFresh => {
     const impact = await api("/api/query?" + new URLSearchParams({profile:current, command:node.kind === "workstream" ? "workstream impact" : "impact", id:node.id}));
     if (!stillFresh()) return;
-    if (impact.revision !== rev) throw Error("The profile changed. Refresh the item before canceling.");
     if (impact.running_ids.length || impact.completed_ids.length) throw Error("Cancellation is blocked by active executions or completed dependent work. Review their status first.");
     if (data.truncated) throw Error("The context is too large to preview cancellation. Review it with the CLI.");
     const affected = node.kind === "workstream" ? (data.tasks || []).filter(task => task.state === "open") : [];

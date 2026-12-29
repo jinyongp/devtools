@@ -14,6 +14,7 @@ import (
 
 	"github.com/jinyongp/devtools/internal/expose"
 	"github.com/jinyongp/devtools/internal/network"
+	"github.com/jinyongp/devtools/internal/ports"
 	"github.com/jinyongp/devtools/internal/protocol"
 )
 
@@ -110,8 +111,15 @@ func (r *networkRuntime) exposure(ctx context.Context, q exposureRPCRequest) (ex
 			x.transport.CloseIdleConnections()
 		}
 	}()
+	// Nothing is reachable yet. The recorded reason lets the starting command
+	// remove the exposure instead of leaving its route pinned.
+	refuse := func(e *protocol.Error) (expose.Public, *protocol.Error) {
+		record.State, record.Reason = "recovery_required", e.Code
+		_ = store.Write(record)
+		return record.Public, e
+	}
 	if !x.valid() {
-		return record.Public, expose.Failure("exposure_identity_changed")
+		return refuse(expose.Failure("exposure_identity_changed"))
 	}
 	if record.Provider == "lan" {
 		for _, other := range r.exposures {
@@ -119,7 +127,7 @@ func (r *networkRuntime) exposure(ctx context.Context, q exposureRPCRequest) (ex
 			conflict := other.record.State == "active" && other.record.Host == record.Host && other.record.Listener == record.Listener
 			other.mu.Unlock()
 			if conflict {
-				return record.Public, expose.Failure("host_conflict")
+				return refuse(expose.Failure("host_conflict"))
 			}
 		}
 	} else {
@@ -131,12 +139,13 @@ func (r *networkRuntime) exposure(ctx context.Context, q exposureRPCRequest) (ex
 			provider = expose.Tailscale{Data: r.manager.Data}
 		}
 		if provider == nil {
-			return record.Public, expose.Failure("provider_not_installed")
+			return refuse(expose.Failure("provider_not_installed"))
 		}
-		socket, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", itoa(record.OriginPort)))
-		if err != nil {
-			return record.Public, expose.Failure("origin_bind_failed")
+		socket, e := r.bindOrigin(&record)
+		if e != nil {
+			return refuse(e)
 		}
+		x.record.OriginPort = record.OriginPort
 		x.bridge = &http.Server{Handler: http.HandlerFunc(x.serve), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute}
 		go func() { _ = x.bridge.Serve(socket) }()
 		session, e := provider.Start(r.ctx, record, "http://"+socket.Addr().String())
@@ -185,6 +194,78 @@ func (r *networkRuntime) exposure(ctx context.Context, q exposureRPCRequest) (ex
 	return activeRecord.Public, nil
 }
 func itoa(number int) string { return strconv.Itoa(number) }
+
+// bindOrigin opens the reserved origin port. The command that reserved it could
+// only observe that it was free, and another program may have taken it since.
+// The reservation then moves to a port this process already holds open.
+func (r *networkRuntime) bindOrigin(record *expose.Record) (net.Listener, *protocol.Error) {
+	listen := func(port int) (net.Listener, error) {
+		return net.Listen("tcp4", net.JoinHostPort("127.0.0.1", itoa(port)))
+	}
+	socket, err := listen(record.OriginPort)
+	if err == nil {
+		return socket, nil
+	}
+	if !ports.BindAddressInUse(err) {
+		return nil, expose.Failure("origin_bind_failed")
+	}
+	// Release accepts any reserved port while the record names none, so an
+	// interruption or failure between these writes cannot strand the reservation.
+	store := expose.Store{Data: r.manager.Data}
+	record.OriginPort = 0
+	if e := store.Write(*record); e != nil {
+		return nil, e
+	}
+	registry := r.manager.portStore()
+	e := registry.Update(r.ctx, func(st *ports.State) (bool, *protocol.Error) {
+		port, e := originPort(st, func(port int) (bool, *protocol.Error) {
+			if free, e := registry.Available(port); e != nil || !free {
+				return false, e
+			}
+			socket, err = listen(port)
+			if err != nil && !ports.BindAddressInUse(err) {
+				return false, expose.Failure("origin_bind_failed")
+			}
+			return err == nil, nil
+		})
+		if e != nil {
+			return false, e
+		}
+		record.OriginPort = port
+		return st.Reference(record.Reservation, port)
+	})
+	if e == nil {
+		e = store.Write(*record)
+	}
+	if e != nil {
+		if socket != nil {
+			_ = socket.Close()
+		}
+		record.OriginPort = 0
+		return nil, e
+	}
+	return socket, nil
+}
+
+// originPort returns the first unreserved origin port that take accepts.
+func originPort(st *ports.State, take func(int) (bool, *protocol.Error)) (int, *protocol.Error) {
+	used := map[int]bool{}
+	for _, a := range st.Assignments {
+		used[a.Port] = true
+	}
+	for _, r := range st.Reservations {
+		used[r.Port] = true
+	}
+	for port := 34000; port <= 39999; port++ {
+		if used[port] {
+			continue
+		}
+		if taken, e := take(port); e != nil || taken {
+			return port, e
+		}
+	}
+	return 0, proxyFailure("port_in_use")
+}
 
 func (x *exposureRuntime) valid() bool {
 	item, listener, digest, e := x.owner.manager.exposureIdentity(context.Background(), x.record.Route)

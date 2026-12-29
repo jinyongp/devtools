@@ -248,7 +248,8 @@ func (m Manager) ExposeStart(ctx context.Context, q ExposureRequest, p project.C
 				return nil, e
 			}
 		}
-		if existing, e := store.ReadContext(ctx, record.ID); e == nil {
+		existing, e := store.ReadContext(ctx, record.ID)
+		if e == nil {
 			if existing.Generation != record.Generation {
 				return nil, expose.Failure("request_conflict")
 			}
@@ -265,86 +266,11 @@ func (m Manager) ExposeStart(ctx context.Context, q ExposureRequest, p project.C
 		} else if e.Code != "exposure_not_found" {
 			return nil, e
 		}
-		if e := store.Write(record); e != nil {
-			return nil, e
-		}
-		if e := m.portStore().Update(ctx, func(st *ports.State) (bool, *protocol.Error) {
-			if st.Network == nil {
-				return false, proxyFailure("listener_not_found")
+		created := e != nil
+		if e := m.prepareExposure(ctx, j, &record); e != nil {
+			if created {
+				m.discardExposure(ctx, record)
 			}
-			for _, pin := range st.Network.Pins {
-				if pin.ID == record.ID {
-					if pin != record.Pin {
-						return false, proxyFailure("request_conflict")
-					}
-					return false, nil
-				}
-			}
-			if record.Reservation != "" {
-				if existing := st.Reservation(record.Reservation); existing != nil {
-					record.OriginPort = existing.Port
-				} else {
-					for number := 34000; number <= 39999; number++ {
-						used := false
-						for _, a := range st.Assignments {
-							used = used || a.Port == number
-						}
-						for _, r := range st.Reservations {
-							used = used || r.Port == number
-						}
-						if used {
-							continue
-						}
-						free, e := m.portStore().Available(number)
-						if e != nil {
-							return false, e
-						}
-						if !free {
-							continue
-						}
-						if _, e := st.Reference(record.Reservation, number); e != nil {
-							return false, e
-						}
-						record.OriginPort = number
-						break
-					}
-					if record.OriginPort == 0 {
-						return false, proxyFailure("port_in_use")
-					}
-				}
-			}
-			st.Network.Pins = append(st.Network.Pins, record.Pin)
-			return true, nil
-		}); e != nil {
-			return nil, e
-		}
-		if record.Reservation != "" {
-			st, e := m.portStore().Read()
-			if e != nil {
-				return nil, e
-			}
-			r := st.Reservation(record.Reservation)
-			if r == nil {
-				return nil, proxyFailure("port_not_found")
-			}
-			record.OriginPort = r.Port
-		}
-		record.State = "starting"
-		if e := store.Write(record); e != nil {
-			return nil, e
-		}
-		var listenerID string
-		known, e := j.Get("listener_request", &listenerID)
-		if e != nil {
-			return nil, e
-		}
-		if !known {
-			listenerID = tasks.ID()
-			if e := j.Set("listener_request", listenerID); e != nil {
-				return nil, e
-			}
-		}
-		if _, e := m.NetworkApply(ctx, "start", record.Listener, false, listenerID); e != nil {
 			return nil, e
 		}
 		active, e := m.exposureRPC(ctx, exposureRPCRequest{Action: "start", ID: record.ID, Generation: record.Generation, Auth: q.Auth})
@@ -358,6 +284,10 @@ func (m Manager) ExposeStart(ctx context.Context, q ExposureRequest, p project.C
 				if result, cleanupErr := m.finishFailedExposureStart(ctx, current, &failure); cleanupErr == nil {
 					return result, nil
 				}
+			} else if readErr == nil && current.Generation == record.Generation && current.Provider == "lan" && current.State == "recovery_required" && current.Reason == e.Code {
+				// The daemon refused before publishing. The same request may
+				// succeed once the conflicting exposure is gone.
+				m.discardExposure(ctx, current)
 			}
 			return nil, e
 		}
@@ -385,6 +315,87 @@ func (m Manager) ExposeStart(ctx context.Context, q ExposureRequest, p project.C
 		}
 	}
 	return result, nil
+}
+
+// prepareExposure records the exposure, pins its route, reserves the origin port
+// and starts the listener. The daemon has not been asked to publish anything.
+func (m Manager) prepareExposure(ctx context.Context, j *netops.Journal, record *expose.Record) *protocol.Error {
+	store := expose.Store{Data: m.Data}
+	if e := store.Write(*record); e != nil {
+		return e
+	}
+	if e := m.portStore().Update(ctx, func(st *ports.State) (bool, *protocol.Error) {
+		if st.Network == nil {
+			return false, proxyFailure("listener_not_found")
+		}
+		for _, pin := range st.Network.Pins {
+			if pin.ID == record.ID {
+				if pin != record.Pin {
+					return false, proxyFailure("request_conflict")
+				}
+				return false, nil
+			}
+		}
+		if record.Reservation != "" {
+			if existing := st.Reservation(record.Reservation); existing != nil {
+				record.OriginPort = existing.Port
+			} else {
+				port, e := originPort(st, m.portStore().Available)
+				if e != nil {
+					return false, e
+				}
+				if _, e := st.Reference(record.Reservation, port); e != nil {
+					return false, e
+				}
+				record.OriginPort = port
+			}
+		}
+		st.Network.Pins = append(st.Network.Pins, record.Pin)
+		return true, nil
+	}); e != nil {
+		return e
+	}
+	if record.Reservation != "" {
+		st, e := m.portStore().Read()
+		if e != nil {
+			return e
+		}
+		r := st.Reservation(record.Reservation)
+		if r == nil {
+			return proxyFailure("port_not_found")
+		}
+		record.OriginPort = r.Port
+	}
+	record.State = "starting"
+	if e := store.Write(*record); e != nil {
+		return e
+	}
+	var listenerID string
+	known, e := j.Get("listener_request", &listenerID)
+	if e != nil {
+		return e
+	}
+	if !known {
+		listenerID = tasks.ID()
+		if e := j.Set("listener_request", listenerID); e != nil {
+			return e
+		}
+	}
+	if _, e := m.NetworkApply(ctx, "start", record.Listener, false, listenerID); e != nil {
+		return e
+	}
+	return nil
+}
+
+// discardExposure undoes prepareExposure for an exposure that was never
+// published. No pin outlives the failed command, and the same request can
+// prepare it again.
+func (m Manager) discardExposure(ctx context.Context, record expose.Record) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	if _, e := m.releaseExposure(ctx, record); e == nil {
+		_ = os.Remove((expose.Store{Data: m.Data}).Path(record.ID))
+	}
 }
 
 func (m Manager) ExposureStatus(ctx context.Context, id string) (expose.Public, *protocol.Error) {

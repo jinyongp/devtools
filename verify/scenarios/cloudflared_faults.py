@@ -1,5 +1,7 @@
 """Packaged provider failure/recovery and WebSocket frames without public DNS."""
 
+from concurrent.futures import ThreadPoolExecutor
+import copy
 import json
 import os
 from pathlib import Path
@@ -137,3 +139,17 @@ with fixture.network():
     assert all(b"CLOUD_FAULT_AUTH_CANARY" not in path.read_bytes() for path in fixture.state.rglob("*") if path.is_file())
     fixture.mutate("proxy", "down", "app", "--global")  # Failed/crashed sessions released every pin.
     print("SIMULATED Cloudflared: packaged start-failure rollback, WebSocket isolation, provider/daemon SIGKILL cleanup/auth loss, route deletion/recreation and stale operation/pin isolation passed; public ingress remains separate")
+
+# Separate data directories cannot see each other's reservations, so commands
+# that start together choose the same origin port.
+peers = [copy.copy(fixture) for _ in range(3)]
+for number, peer in enumerate(peers):
+    peer.state = fixture.home / f"peer-{number}"
+with peers[0].network(), peers[1].network(), peers[2].network(), ThreadPoolExecutor(len(peers)) as pool:
+    for _ in range(3):
+        items = list(pool.map(lambda peer: peer.mutate("expose", "start", "app", "--global", "--provider", "cloudflared", "--no-auth")["item"], peers))
+        assert len({item["origin_port"] for item in items}) == len(peers), items
+        for peer, item in zip(peers, items):
+            assert item["state"] == "active" and peer.request(item)[0] == 200, item
+            peer.mutate("expose", "stop", item["id"])
+    print("SIMULATED Cloudflared: simultaneous starts from separate data directories each opened their own origin")

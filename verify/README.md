@@ -440,8 +440,10 @@ GitHub-hosted runner는 job마다 새 VM을 사용하므로 release 검증의 �
 `cloudflared_faults`는 가짜 provider 프로세스로 시작 실패 시 origin 정리, provider·daemon
 SIGKILL, 자식 프로세스 정리, 인증 유실과 실제 WebSocket frame의 선택 종료·다른 연결 보존을
 검증한다. 같은 이름의 global route 삭제·재생성 뒤 과거 UUID와 pin의 격리도 확인한다.
+데이터 폴더가 다른 세 프록시에서 동시에 공유를 시작해 origin 포트가 겹치지 않는지도 확인한다.
 `network_failures`는 두 번째 socket bind 실패 후 첫 socket 정리·같은 요청 재시도와
-다른 listener의 TLS·WebSocket 연결 보존을 확인한다.
+다른 listener의 TLS·WebSocket 연결 보존을 확인한다. alias 충돌이나 사용 중인 listener 포트로
+LAN 공유가 실패하면 기록과 pin이 남지 않고 같은 요청으로 다시 시작되는지도 확인한다.
 `http2_exposure`는 Go 표준 HTTP client와 실제 CLI TLS listener 사이에서
 HTTP/2 협상, stop·TOML·env 파일 변경에 따른 한 연결의 다중 stream 종료,
 SNI/authority 검사와 다른 route 연결의 새로운 heartbeat 수신을

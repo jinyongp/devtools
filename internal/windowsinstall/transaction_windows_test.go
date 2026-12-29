@@ -282,13 +282,15 @@ func TestWindowsInstallLockInteroperatesWithDotNetFileShareNone(t *testing.T) {
 	powershell := filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe")
 	command := `try { $f=[IO.File]::Open($env:DEVTOOLS_INSTALL_TEST_LOCK,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None);$f.Dispose();Write-Output 'acquired' } catch [IO.IOException] { Write-Output 'busy' }`
 	invoke := func() string {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		// Only a hang should end this: the first Windows PowerShell start on a
+		// runner can take longer than 15 seconds.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, powershell, "-NoProfile", "-NonInteractive", "-Command", command)
 		cmd.Env = append(os.Environ(), "DEVTOOLS_INSTALL_TEST_LOCK="+filepath.Join(directory, ".devtools-install.lock"))
 		output, err := cmd.Output()
 		if err != nil {
-			t.Fatal(err)
+			t.Fatal(err, ctx.Err())
 		}
 		return strings.TrimSpace(string(output))
 	}

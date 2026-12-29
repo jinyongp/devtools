@@ -8,6 +8,19 @@ import (
 func reviewedExampleWorkflow(c Command) []string {
 	joined := strings.Join(commandExamples(c), " ")
 	var steps []string
+	if strings.Contains(joined, "EDIT_TOKEN") {
+		switch {
+		case strings.HasPrefix(c.Name, "task "):
+			steps = append(steps, "Use edit_token from the current target query. Keep --if-revision for a whole-profile check.")
+		case strings.HasPrefix(c.Name, "config ") || strings.HasPrefix(c.Name, "command "):
+			steps = append(steps, "Use the declaration in edit_tokens from config inspect in the same directory.")
+		default:
+			steps = append(steps, "Read edit_token with values revision and --key [--env], --target-env or --bundle for the same target.")
+		}
+	}
+	if strings.Contains(joined, "APPLY_TOKEN") {
+		steps = append(steps, "Use apply_token from --dry-run with the same input. Reuse the same UUID and condition only to recover an uncertain result.")
+	}
 	if strings.Contains(joined, "REVISION") {
 		if strings.Contains(joined, "PROFILE_REVISION") {
 			steps = append(steps, "Read PROFILE_REVISION from the selected task/workstream query; it is a numeric profile revision.")

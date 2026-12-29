@@ -31,18 +31,18 @@ root의 기존 `--isolated-root` 선택과 표시용 `--format auto|text|json`�
 | config inspect | 없음 | --dir | InspectResult |
 | config check | 없음 | --dir | ValidationReport |
 | config fmt | 없음 | --dir, --check, --dry-run, 선택적 --revision | EditResult |
-| config edit | 없음 | --dir, --file 또는 --stdin, --revision 필수, --dry-run | Edit → EditResult |
+| config edit | 없음 | --dir, --file 또는 --stdin, 게시 조건 필수, --dry-run | Edit → EditResult |
 | config migrate | 없음 | --dir, --dry-run 또는 --apply DIGEST, apply에는 --revision 필수 | MigrationResult |
-| config tool add | NAME | --dir, --file 또는 --stdin, 선택적 --revision, --dry-run | Tool → EditResult |
-| config tool update | NAME | --dir, --file 또는 --stdin, --revision 필수, --dry-run | ToolPatch → EditResult |
-| config tool remove | NAME | --dir, --revision 필수, --dry-run | EditResult |
-| config preset add | NAME | --dir, --file 또는 --stdin, 선택적 --revision, --dry-run | Preset → EditResult |
-| config preset update | NAME | --dir, --file 또는 --stdin, --revision 필수, --dry-run | PresetPatch → EditResult |
-| config preset remove | NAME | --dir, --revision 필수, --dry-run | EditResult |
-| command add | NAME | --dir, JSON 입력 또는 -- PROGRAM ARG..., 선택적 --revision, --dry-run | Command → EditResult |
-| command update | NAME | --dir, --file 또는 --stdin, --revision 필수, --dry-run | CommandPatch → EditResult |
-| command remove | NAME | --dir, --revision 필수, --dry-run | EditResult |
-| command rename | NAME NEW_NAME | --dir, --revision 필수, --dry-run | EditResult |
+| config tool add | NAME | --dir, --file 또는 --stdin, 선택적 게시 조건, --dry-run | Tool → EditResult |
+| config tool update | NAME | --dir, --file 또는 --stdin, 게시 조건 필수, --dry-run | ToolPatch → EditResult |
+| config tool remove | NAME | --dir, 게시 조건 필수, --dry-run | EditResult |
+| config preset add | NAME | --dir, --file 또는 --stdin, 선택적 게시 조건, --dry-run | Preset → EditResult |
+| config preset update | NAME | --dir, --file 또는 --stdin, 게시 조건 필수, --dry-run | PresetPatch → EditResult |
+| config preset remove | NAME | --dir, 게시 조건 필수, --dry-run | EditResult |
+| command add | NAME | --dir, JSON 입력 또는 -- PROGRAM ARG..., 선택적 게시 조건, --dry-run | Command → EditResult |
+| command update | NAME | --dir, --file 또는 --stdin, 게시 조건 필수, --dry-run | CommandPatch → EditResult |
+| command remove | NAME | --dir, 게시 조건 필수, --dry-run | EditResult |
+| command rename | NAME NEW_NAME | --dir, 게시 조건 필수, --dry-run | EditResult |
 | command explain | NAME | --dir, --profile, --env, --bundle | ExplainResult |
 
 `--file`과 `--stdin`은 정확히 하나를 명시해야 한다. stdin의 암묵적 선택은 없다.
@@ -142,6 +142,13 @@ remove+동일 이름 add, rename chain과 동일 resource의 여러 update를 �
 기존 후보를 전부 검증한 뒤 한 파일로 게시하며, 성공한 operation만 부분 저장하는 모드는 없다.
 
 ## Revision과 preview
+
+프로토콜 30의 게시 조건은 `--if-match TOKEN`과 `--revision REVISION` 중 하나다.
+편집 미리보기는 조건 없이 실행할 수 있다. `config inspect`의 `edit_tokens`에서
+선언 그룹과 이름으로 선택한 토큰은 해당 단일 선언에만 적용한다. 일괄 편집은
+미리보기의 `apply_token`으로 작업, 참조와 영향을 다시 확인한다. 파일을 게시하기 전
+원본이 바뀌면 최대 두 번 최신 원본에서 다시 평가한다. 명시한 전체 리비전이나
+후보 digest가 맞지 않으면 중단한다. fmt와 migrate에는 이 편집 토큰을 쓰지 않는다.
 
 revision은 64자리 소문자 hex의 불투명 토큰이다. 클라이언트는 계산하지 않고 inspect 결과를 사용한다.
 서버는 domain separator, canonical config 경로, 파일 identity, 관찰한 소유권·mode·ACL과 원문 bytes를 SHA-256에 묶는다.

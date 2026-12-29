@@ -33,6 +33,11 @@ func TestCompletionUsesPartialInputContracts(t *testing.T) {
 		// Required flags may still be supplied later; completion must not enforce
 		// a fully complete invocation while selecting the next token.
 		{[]string{"bundle", "remove", "dev", "--"}, "--revision", ""},
+		{[]string{"bundle", "set", "dev", "--revision", strings.Repeat("a", 64), "--"}, "--dry-run", "--if-match"},
+		{[]string{"task", "update", "abcd", "--if-revision", "1", "--"}, "--title", "--if-match"},
+		{[]string{"task", "update", "abcd", "--if-match", "dvt1.e.1." + strings.Repeat("a", 64), "--"}, "--title", "--if-revision"},
+		{[]string{"var", "set", "ENTRY", "--create-only", "--"}, "--if-match", ""},
+		{[]string{"values", "revision", "--key", "ENTRY", "--"}, "--env", "--bundle"},
 		{[]string{"vault", "init", "--passphrase-stdin", "--backend", ""}, "passphrase", "native"},
 		{[]string{"doctor", "--mode", "invalid", "--"}, "", "--profile"},
 		{[]string{"help", "process", "s"}, "stop", ""},

@@ -7,11 +7,17 @@
 ## 요청
 
 ```sh
-devtools task workstream edit WORKSTREAM_ID --file edit.json --if-revision N --dry-run
-devtools task workstream edit WORKSTREAM_ID --file edit.json --if-revision N
+devtools task workstream show WORKSTREAM_ID
+devtools task workstream edit WORKSTREAM_ID --file edit.json --if-match EDIT_TOKEN --dry-run
+devtools task workstream edit WORKSTREAM_ID --file edit.json --if-match APPLY_TOKEN
 ```
 
-본문은 `{reason,operations}`이며 1–200개 operation을 받는다. preview의 요청 ID는 선택이며 영수증·업무 상태·저장 버전을 바꾸지 않는다. 실제 저장은 같은 평가기를 사용한다. 그사이 리비전이 바뀌면 최신 계획으로 재평가한다. 전체 결과가 2 MiB를 넘으면 저장 전에 거절한다.
+`EDIT_TOKEN`에는 현재 조회의 `data.edit_token`, `APPLY_TOKEN`에는 미리보기의
+`data.apply_token`을 넣는다. 본문은 `{reason,operations}`이고 1~200개 작업을 받는다.
+미리보기는 영수증과 업무 상태를 변경하지 않는다. 저장 직전에 최신 계획에서 같은
+본문과 영향을 다시 검사한다. 무관한 변경은 유지한다. 변경 범위가 달라졌으면
+`revision_conflict`가 발생하므로 다시 검토한다. 전체 결과는 2 MiB 이하여야 한다.
+프로필 전체를 고정할 때는 두 단계 모두 `--if-revision N`만 사용한다.
 
 | operation | 필드 |
 | --- | --- |
@@ -36,7 +42,7 @@ devtools task workstream edit WORKSTREAM_ID --file edit.json --if-revision N
 이동 대상과 anchor로 쓸 수 있다. move는 입력 순서대로 적용한다. 제거된 task의
 위치는 복원을 위해 보존하며 순서는 claim 우선순위나 완료 근거를 바꾸지 않는다.
 이전 빌드에서 저장된 중복 순서는 조회로 자동 수정하지 않는다. 예를 들어 `[N,A,N]`은
-`task.move id:N before_id:A`를 `--dry-run --if-revision`으로 확인한 뒤 적용하면
+`task.move id:N before_id:A`를 `--dry-run --if-match EDIT_TOKEN`으로 확인한 뒤 적용하면
 현재 순서만 `[N,A]`로 복구한다. anchor가 없거나 손상이 더 크면 자동 복구하지 말고
 기존 이력을 보존한 상태에서 유효한 순서를 먼저 확인한다. 과거 revision은 그대로다.
 
@@ -80,7 +86,7 @@ metadata는 workstream 자체를 대상으로 하므로 operation에 ID를 받�
 
 done+stale는 ready일 때 reopen+claim을 원자 기록한다. canceled는 명시 reopen, draft workstream은 activate가 필요하다. stale 실행은 현재 context와 reason, 관찰 리비전으로 `task sync`하여 같은 run을 최신 기준에 연결한다. sync는 검증을 수행하거나 pass를 만들지 않는다. stale/removed 실행도 checkpoint/release가 가능하다.
 
-task basis에는 현재 context, workstream basis에는 관찰 --if-revision이 필요하다. definition_version과 의미 signature/run 연결을 보존한다. 늦은 record는 그 run에서 만든 이전 basis에 저장하고 applicable:false를 반환할 수 있다. 다른 run basis로 새 기록은 거절한다. takeover 후 새 basis를 만든 다음 code·의미 기준이 같은 pass만 validation accept로 명시 재사용한다. waiver는 현재 basis/epoch에만 유효하며 skipped는 면제가 아니다.
+task basis에는 현재 context, workstream basis에는 해당 validation의 `--if-match` 또는 전체 `--if-revision`이 필요하다. definition_version과 의미 signature/run 연결을 보존한다. 늦은 record는 그 run에서 만든 이전 basis에 저장하고 applicable:false를 반환할 수 있다. 다른 run basis로 새 기록은 거절한다. takeover 후 새 basis를 만든 다음 code·의미 기준이 같은 pass만 validation accept로 명시 재사용한다. waiver는 현재 basis/epoch에만 유효하며 skipped는 면제가 아니다.
 
 workstream 검증은 active 또는 activate 이력이 있는 done에서 허용한다. 현재 필수 근거 손실은 마감과 후행을 stale로 만들며 나중 pass만으로 자동 마감하지 않는다. 현재 coverage·통합 근거를 갖춘 뒤 명시 close가 필요하다. 제외 작업을 포함한 모든 running은 close를 막는다.
 

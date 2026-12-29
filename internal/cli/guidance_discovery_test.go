@@ -144,14 +144,14 @@ func TestStatefulGenerateExampleUsesInspectedRevisionAndSameRequest(t *testing.T
 	if len(entry["workflow"].([]any)) == 0 {
 		t.Fatal("stateful workflow absent")
 	}
-	revision := outputData(t, a, []string{"values", "revision"})["revision"].(string)
+	token := outputData(t, a, []string{"values", "revision", "--key", "SESSION_KEY"})["edit_token"].(string)
 	argv := strings.Fields(entry["examples"].([]any)[0].(string))[1:]
 	for i := range argv {
 		if argv[i] == "--profile" {
 			argv[i+1] = "audit"
 		}
-		if argv[i] == "--revision" {
-			argv[i+1] = revision
+		if argv[i] == "--if-match" {
+			argv[i+1] = token
 		}
 	}
 	first := outputData(t, a, argv)

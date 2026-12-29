@@ -8,7 +8,7 @@ import (
 )
 
 const JournalVersion = 2
-const ProjectionVersion = 2
+const ProjectionVersion = 3
 
 // DefinitionBasis is internal projection data. It is never flattened into View.
 // Epochs are independent of receipt, checkpoint, and evidence record revisions.

@@ -8,9 +8,9 @@ dashboard의 task/workstream, var/sec/env, 프로젝트·프로세스, 백업·�
 
 `devtools dashboard`가 발급한 링크를 교환한 세션은 현재 사용자의 모든 profile을 관리한다. profile은 요청 대상을 선택한다. loopback 바인딩, 정확한 Host/Origin 검사, bearer 인증과 세션 만료를 모든 관리 API에 적용한다.
 
-변경은 도구별 허용 action과 구조화된 입력으로 전달한다. 대상 profile과 입력을 명시하고, 변경 종류에 따라 요청 UUID·편집 리비전·실행 ID·미리 보기 ID로 정확한 대상을 고정한다. HTTP 계층은 도구의 공통 검증·변경 로직을 호출한다. task 관리 변경은 요청 ID와 최신 profile 리비전으로 검사한다.
+변경은 도구별 허용 action과 구조화된 입력으로 전달한다. 대상 profile과 입력을 명시하고, 변경 종류에 따라 요청 UUID·편집 리비전·실행 ID·미리 보기 ID로 정확한 대상을 고정한다. HTTP 계층은 도구의 공통 검증·변경 로직을 호출한다. task 관리 변경은 요청 ID와 동작별 편집 조건으로 검사한다.
 
-동일한 요청 ID와 동일한 입력은 기존 결과를 반환한다. 다른 입력으로 같은 ID를 사용하면 `request_conflict`로 처리한다. 현재 리비전이 편집 기준과 다르면 변경 내용을 다시 조회하도록 안내한다. 응답은 기존 JSON 성공·오류 envelope를 사용한다.
+동일한 요청 ID와 동일한 입력은 기존 결과를 반환한다. 다른 입력으로 같은 ID를 사용하면 `request_conflict`로 처리한다. 지정한 조건이 더 이상 맞지 않으면 변경 내용을 다시 조회하도록 안내한다. 응답은 기존 JSON 성공·오류 envelope를 사용한다.
 
 ## 영향 확인과 민감한 입력
 
@@ -43,13 +43,18 @@ CLI와 dashboard는 task/workstream, var/sec/env, 프로세스, 백업·복구, 
   "action": "task.add",
   "body": {"title": "Implement endpoint"},
   "options": {
-    "request-id": "00000000-0000-4000-8000-000000000001",
-    "if-revision": "0"
+    "request-id": "00000000-0000-4000-8000-000000000001"
   }
 }
 ```
 
-대상 작업이 있는 action은 `target`에 UUID를 전달한다. action과 body는 task schema를 따르며, 옵션은 `request-id`, `if-revision`, `expected-run`을 받는다. 모든 변경에 요청 UUID와 조회한 profile 리비전이 필요하다. 실행 context는 해당 action이 권한이나 선택적 guard로 소비할 때만 검증하고 영수증 identity에 결합한다. context-free action의 ambient context는 무시한다. `workstream.edited`는 추가로 문자열 `dry-run: "true"`를 받아 같은 평가기로 미리보기만 수행한다. 이때 요청 UUID는 선택이며 영수증·업무 상태를 저장하지 않는다.
+기존 항목은 `target`에 UUID, `options`에 `request-id`와 `if-match`를 전달한다.
+`task.add`와 `workstream.create`는 조건을 생략할 수 있다. 기존 클라이언트가
+`if-revision`을 보내면 전체 리비전만 검사한다. 두 조건을 같이 지정하면 거절한다.
+`run.revoked`의 `expected-run`은 그대로 필요하다. `workstream.edited`는
+`dry-run`을 문자열 `"true"`로 지정하면 요청 ID 없이 미리 볼 수 있다.
+그 결과의 `apply_token`과 동일한 본문으로 저장한다. 실제 충돌은 HTTP 409로
+응답한다. 실행 권한이 필요한 동작은 계속 CLI에서 처리한다.
 
 task 허용 action은 `task.add`, `task.update`, `task.depends`, `task.cancel`, `task.reopen`, `workstream.create`, `workstream.update`, `workstream.depends`, `workstream.cancel`, `workstream.reopen`, `workstream.activate`, `workstream.close`, `workstream.edited`, `spec.set`, `plan.set`, `run.revoked`다. `workstream.update`는 metadata 부분 수정을 받으며 지원 필드는 `title`, `description`이다. 에이전트의 점유·sync·인계·체크포인트·검증 기록·완료는 CLI 실행 컨텍스트로 수행한다.
 
@@ -59,7 +64,12 @@ task 허용 action은 `task.add`, `task.update`, `task.depends`, `task.cancel`, 
 
 ### 값과 bundle 변경
 
-값 변경은 조회 응답의 불투명한 `revision`을 그대로 전달한다.
+값 변경의 `change.if_match`에는 항목의 `edit_token`을 전달한다. 환경과 번들은
+`env_tokens`, `bundle_tokens`에서 이름으로 찾는다. 신규 이름은 `GET /api/values`에
+`key`와 선택적 `env`, `target-env`, `bundle` 중 한 대상을 지정해 `exists`와
+`edit_token`을 확인한다. 기존 전체 조건 `revision`은 단독으로 사용한다.
+import와 bundle의 미리보기는 조건 없이 가능하다. 분류를 바꾸면 기존 토큰으로 다시
+미리 본 뒤 마지막 `apply_token`으로 저장한다.
 
 ```json
 {
@@ -70,7 +80,7 @@ task 허용 action은 `task.add`, `task.update`, `task.depends`, `task.cancel`, 
     "key": "PORT",
     "env": "local",
     "value": "3000",
-    "revision": "<revision from api/values>",
+    "if_match": "<edit_token from api/values>",
     "request_id": "00000000-0000-4000-8000-000000000002"
   }
 }
@@ -78,7 +88,7 @@ task 허용 action은 `task.add`, `task.update`, `task.depends`, `task.cancel`, 
 
 값 action은 `variable.set`, `secret.set`, `secret.generate`, `variable.unset`, `secret.unset`, `env.create`, `env.remove`다. set은 빈 문자열을 포함한 `value`를 받는다. unset은 `key`와 `env`, env action은 `env`를 받는다. `env`의 빈 문자열은 공통 영역이다. env 삭제는 override를 먼저 정리한 상태에서 가능하다.
 
-`secret.generate`는 `key`, `env`, `generate:{replace:false}`와 필수 revision/request_id를 받으며
+`secret.generate`는 `key`, `env`, `generate:{replace:false}`, 편집 조건과 `request_id`를 받으며
 value/import/bundle/create_only는 함께 전달할 수 없다. crypto/rand 32바이트를 padding 없는
 base64url 43자로 저장하고 메타데이터만 반환한다. replace는 기존 secret 교체를 허용하되
 살아 있는 TTL을 보존하고 만료된 slot을 거절한다. CLI의 `secret generate`와 같은 원자 저장·재시도 계약이다.

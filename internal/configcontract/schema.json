@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:devtools:config-contract:protocol-29",
-  "title": "Project configuration, editing and diagnostic contract (protocol 29)",
+  "$id": "urn:devtools:config-contract:protocol-30",
+  "title": "Project configuration, editing and diagnostic contract (protocol 30)",
   "description": "Protocol-13 configuration, editing and diagnostic structures. Transport requires strict Unicode and signed-64-bit decimal integer tokens. x-maxUtf8Bytes asserts a UTF-8 byte constraint; x-npmRange asserts bounded nonempty npm SemVer range syntax. Linked normative contracts define references, state and filesystem checks.",
   "$ref": "#/$defs/Project",
   "$defs": {
@@ -3439,7 +3439,7 @@
       "type": "object",
       "properties": {
         "protocol_version": {
-          "const": 29
+          "const": 30
         },
         "schema": {
           "type": "object"

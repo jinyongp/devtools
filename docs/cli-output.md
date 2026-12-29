@@ -2,7 +2,7 @@
 
 [문서 목록](README.md) · [설치와 첫 실행](../README.ko.md)
 
-이 문서는 현재 소스의 CLI protocol v29 입력·출력 규칙을 설명합니다. v6의 run 인자 규칙은 유지합니다.
+이 문서는 현재 소스의 CLI protocol v30 입력과 출력 규칙을 설명합니다.
 이전 v0.22.3은 protocol v5입니다. 이전 protocol 전환과 JSON 경로 변경은
 아래 마이그레이션 절에 정리했습니다. 저장 파일 형식과 dashboard HTTP API는 CLI protocol
 버전과 별개이며, `devtools.toml`에는 버전 필드를 두지 않습니다.
@@ -49,7 +49,7 @@ Protocol 23 CLI의 변경 요청용 `--request-id`는 선택입니다. 생략하
 
 조회용 `values execution status --request-id ID`와 `process/project/values request
 show ID`의 ID는 기존 요청을 선택하므로 자동 생성하지 않습니다. Revision, apply digest,
-expected-run과 인증 조건은 계속 필요합니다. Guarded 값 변경은 `--revision`을 지정할 때
+expected-run과 인증 조건은 계속 필요합니다. Guarded 값 변경은 `--if-match` 또는 `--revision`을 지정할 때
 ID를 생성하며, guard 없는 기존 값 변경의 출력은 유지합니다. Preview·check는 저장된
 요청을 만들지 않습니다. Bundle/import preview의 API 검증에 사용한 ID도 소비하지 않습니다.
 준비된 복구·적용 안내는 동일 요청을 보존하도록 실제 ID를 포함할 수 있습니다.
@@ -127,7 +127,12 @@ stdout 선택이 JSON이면 stderr만 TTY여도 JSON 오류입니다. 기존 pro
 
 `ok: true`는 요청을 처리했다는 뜻이지 진단 대상이 정상이라는 뜻은 아닙니다. `doctor`의 `data.ready`, `process check`의 `data.readiness.ready`, 작업 검사의 `valid` 등은 별도로 확인해야 합니다. 기존 종료 코드와 진단 판정 규칙은 유지합니다.
 
-`schema_version`은 envelope 버전 1이며 CLI machine contract는 현재 `protocol_version: 29`입니다. 28에서 달라진 점은
+`schema_version`은 1이고 `protocol_version`은 30입니다. 현재 대상의 `edit_token` 또는
+미리보기의 `apply_token`을 `--if-match`로 전달합니다. 기존 전체 조건과 함께 지정하면
+입력 오류입니다. `revision_conflict`와 `config_revision_conflict`에서
+`details.facts.condition_kind`는 `target`, `preview`, `revision` 중 하나입니다.
+확정된 충돌은 안내에 따라 다시 조회합니다. 결과를 모르면 원래 UUID와 동일한 입력으로
+재전송합니다. 28에서 29로 변경된 내용은
 [Docker 모드 설정](configuration.md#docker-모드-compose-대상), 27에서 달라진 점은
 [protocol v28 마이그레이션](#protocol-v28-마이그레이션), 26에서 달라진 점은
 [protocol v27 마이그레이션](#protocol-v27-마이그레이션)을 확인하세요.

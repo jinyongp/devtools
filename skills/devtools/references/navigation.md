@@ -1,5 +1,10 @@
 # Collection navigation and executable recovery
 
+With protocol 30, keep each paginated selection on its original cursor.
+Read a current target for its `edit_token` before editing. On a conflict,
+follow the read remedy in the same profile, environment and root, review
+the new state and create a new request. Historical pages are read-only.
+
 Discover the installed protocol and command schema first; these are protocol 23
 capabilities. Default collection size is 50, maximum 200. Never interpret one page
 as a complete inventory. Follow the actual continuation argv with unchanged root,

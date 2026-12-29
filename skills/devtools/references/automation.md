@@ -5,9 +5,12 @@ Use only for requested automation. Ordinary app execution uses [execution.md](ex
 ## Guard value mutations
 
 - Discover `schema values revision` and the specific writer schema.
-- On protocol 23, supporting set/unset, env create/remove and import use
-  `--revision` to select guarded writes and generate an omitted request ID. An
-  explicit ID still requires the revision; older schemas may require both options.
+- On protocol 30, run `values revision --key KEY` with the same optional
+  `--env ENV`. Pass `data.edit_token` as `--if-match EDIT_TOKEN` for set,
+  unset or generation. Use `--target-env NAME` or `--bundle NAME` for names.
+- For imports and bundles, preview with `--dry-run`, then repeat the same
+  input with `--if-match APPLY_TOKEN` from `data.apply_token`. The CLI
+  generates a request ID for a guarded write. A supplied ID needs a condition.
 - Read the opaque profile-wide token with `values revision`. Keep the token, UUID and exact input for response-loss retries.
 - Identical committed input replays; same ID/different input conflicts. Successful no-ops bind IDs; previews do not.
 - Guarded `--create-only` treats empty/expired exact slots as existing; inherited common values are not env slots.
@@ -18,7 +21,7 @@ Use only for requested automation. Ordinary app execution uses [execution.md](ex
 
 ### Generate a secret
 
-- `secret generate KEY --revision REVISION` stores 32 random bytes as 43 unpadded base64url characters; output is metadata only. Preserve the returned request ID for retries.
+- `secret generate KEY --if-match EDIT_TOKEN` stores 32 random bytes as 43 unpadded base64url characters. Output is metadata only. Preserve the returned request ID for retries.
 - Protection must already be initialized/unlocked. Default is exact-slot create; `--replace` permits upsert, preserves live expiry and rejects expired slots.
 - No kind changes, custom length/encoding/seed or plaintext output. Retry the original request instead of generating again.
 

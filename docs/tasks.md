@@ -60,25 +60,31 @@ the saved payload with `task checkpoint list RUN_ID` or task history.
 
 ## Plan a workstream
 
-Create with `task workstream create --title TEXT`. Document and
-definition edits take `--if-revision N` from the latest query.
+Create with `task workstream create --title TEXT`. On protocol 30, read the
+target with `task workstream show WS_ID` and use its `data.edit_token` as
+`--if-match EDIT_TOKEN`. A task or validation has its own token. Current
+list rows include it too. For a plan edit from a child task's context,
+use `data.workstream_edit_token`. Historical reads carry no edit condition.
+
+Submit only the fields you intend to change. Two editors can update a title
+and a description independently. A concurrent change to the same field,
+membership, execution owner or reviewed impact may require review.
+Use `--if-revision N` alone for a strict comparison of the whole profile.
 JSON bodies use a regular file with `--file PATH` or redirected input with `--stdin`.
 Command help lists options. Use `devtools schema task workstream spec set` to
 retrieve the input and JSON body schema for that command.
 
 Update existing workstream metadata with `task workstream update WS_ID`. Metadata
 is the public concept; `title` and `description` are supported fields.
-Provide at least one field with the latest revision. An empty
+Provide at least one field with the observed condition. An empty
 description clears it. Use the `workstream.update` operation of `task workstream
 edit` when metadata must change atomically with other plan content.
 
-The command names below describe individual steps. New mutations generate their
-request IDs; document and definition edits still take `--if-revision N`.
-For example, save the following specification as `spec.json`, read `data.revision`
-from `task workstream show WS_ID`, and run:
+New mutations generate their request IDs. Save the following specification
+as `spec.json` and replace `EDIT_TOKEN` with the workstream token.
 
 ```sh
-devtools task workstream spec set WS_ID --file spec.json --if-revision N
+devtools task workstream spec set WS_ID --file spec.json --if-match EDIT_TOKEN
 ```
 
 `task workstream spec set WS_ID` accepts:
@@ -108,8 +114,16 @@ in the same profile. Every prerequisite must have current completion before exec
 
 ## Edit plans at any lifecycle state
 
-Use `task workstream edit WS_ID --file edit.json --if-revision N --dry-run` to preview
-an atomic batch, then remove `--dry-run` and use the same body and revision to save.
+Use `task workstream edit WS_ID --file edit.json --if-match EDIT_TOKEN --dry-run`
+to preview an atomic batch. Use the returned `data.apply_token` to save it.
+
+```sh
+devtools task workstream edit WS_ID --file edit.json --if-match APPLY_TOKEN
+```
+
+After a lost response, repeat the identical body, condition and request ID.
+After a confirmed conflict, review the current target and preview again.
+Use a fresh request ID for the revised decision.
 The body contains `reason` and 1–200 `operations`. Insert, update, remove, restore,
 change dependencies and reorder tasks without reopening completed work first.
 See [the edit API](task-edit-api.md) for operations and examples.
@@ -120,7 +134,7 @@ or closure. Legacy plan-set arrays assert the complete included membership.
 
 Read `completion_status` and `execution_status` alongside lifecycle `state`.
 A ready done+stale task can be claimed atomically. A stale running task uses
-`task sync TASK_ID --reason TEXT --if-revision N` with its current
+`task sync TASK_ID --reason TEXT --if-match EDIT_TOKEN` with its current
 context after reviewing the changed definition. Sync creates no passing evidence.
 `task list --scope removed` finds excluded history; `--completion stale` finds work
 whose prior completion no longer covers its definition. `workstream plan show`
@@ -136,7 +150,8 @@ and `task resume --context CONTEXT` continues an existing context.
 
 Validation definitions describe the method and required evidence. Create a basis
 with `task validation basis VAL_ID --file FILE` and the current
-task execution context. For a workstream validation, supply `--if-revision N` instead:
+task execution context. For a workstream validation, supply `--if-match EDIT_TOKEN`
+from `task validation show VAL_ID` with the code basis.
 
 ```json
 {"code":[{"repository":"/workspace/project","commit":"COMMIT","dirty":false,"evidence":"git status and revision checked"}]}

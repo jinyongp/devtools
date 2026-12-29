@@ -27,7 +27,8 @@ task·workstream의 공개 계약이다. 계획 상시 편집·sync·논리 이�
 | 옵션 | 적용 |
 | --- | --- |
 | `--request-id UUID` | CLI에서는 생략하면 생성하고 결과에 반환. 재시도는 원래 ID·입력으로 지정. 도메인·dashboard HTTP 변경 API는 명시적 ID 필수. 조회에는 적용하지 않음. |
-| `--if-revision N` | 문서·관계·정의 수정, 연결 변경, hold/unhold, 취소·재개·활성화·마감, 면제·면제 철회에 필수. |
+| `--if-match TOKEN` | 문서, 관계, 정의, 소속과 상태 변경은 현재 대상의 `edit_token` 또는 해당 미리보기의 `apply_token`으로 검사한다. |
+| `--if-revision N` | 대상별 조건과 함께 쓸 수 없다. 프로필 전체 리비전을 엄격하게 비교한다. |
 | `--context REF` | resume·sync·checkpoint·release·done 및 task 검증 basis/결과/재사용/면제에 필수. task update에서는 선택적인 현재 run guard다. `DEVTOOLS_TASK_CONTEXT`를 기본값으로 사용. |
 | `--expected-run UUID` | takeover·unclaim에 필수. 현재 점유의 run과 일치해야 함. |
 | `--dir PATH` | claim·takeover·current. 기본값은 현재 디렉터리. |
@@ -57,7 +58,7 @@ claim의 task ID와 `--workstream`은 택일이다. 둘 다 생략하면 현재 
 
 validation 소유 대상은 task_id 또는 workstream_id 중 정확히 하나다. task의 workstream은 해당 task에서 해석한다. 독립 task의 acceptance_keys는 빈 배열이며 자체 acceptance로 완료 조건을 기술한다. task의 자체 완료 조건은 task 검증과 완료 요약으로 설명한다.
 
-validation 정의 변경은 `validation update VAL_ID --file FILE`로 수행한다. title·method·required·acceptance_keys의 부분 수정을 받고 대상 소유자는 유지한다. 정의 변경에는 if-revision과 영향 검사를 적용하고 새 정의 리비전을 발급한다. 기존 결과와 면제 기록은 이전 정의에 남는다.
+validation 정의 변경은 `validation update VAL_ID --file FILE`로 수행한다. title·method·required·acceptance_keys의 부분 수정을 받고 대상 소유자는 유지한다. 정의 변경에는 대상별 조건 또는 전체 리비전과 영향 검사를 적용하고 새 정의 리비전을 발급한다. 기존 결과와 면제 기록은 이전 정의에 남는다.
 
 `result`는 pass·fail·blocked·skipped, evidence의 `kind`는 command·file·commit·url·note다. reference는 명령문·경로·커밋·URL·노트 참조 문자열이다. 증거를 읽거나 명령을 실행하는 부작용 없이 기록하며, 실제 검증은 호출 에이전트가 수행한다.
 
@@ -77,7 +78,7 @@ active에서 새 task·검증을 등록하면 목록과 구조 검사에 즉시 
 
 | 결과 | data 필드 |
 | --- | --- |
-| 단건 조회 | `profile`, `revision`, `item` |
+| 단건 조회 | `profile`, `revision`, `item`, 현재 대상의 `edit_token` |
 | 목록 | `profile`, `revision`, `items`, `next_cursor: string|null` |
 | 일반 변경 | `profile`, `previous_revision`, `revision`(적용 당시), `current_revision`, `request_id`, `replayed`, `changed`, `action_ids: UUID[]`, `affected_ids: UUID[]`, `affected_count`, `item` |
 | claim / takeover | 일반 변경 필드와 `claimed`, `run: object|null`, `context: string|null`, `context_valid`, `blockers` |
@@ -142,7 +143,7 @@ attach/detach에는 양방향 task 의존 관계와 acceptance_keys가 없어야
 
 profile revision은 동시 수정과 캐시 무효화 기준이다. 검증 근거의 유효성은 별도의 불변 `basis_id`로 판정한다. 검증 대상의 정의·완료 조건·연관 명세·계획·코드 증거를 기준으로 구성하며 무관한 checkpoint나 다른 task의 변경은 기준을 바꾸지 않는다.
 
-`validation basis VAL_ID --file FILE`로 확인할 코드 상태와 범위를 제시하고 basis_id를 받는다. 파일 본문은 `code: {repository,commit,dirty,evidence}[]`이며 Git 밖에서는 commit을 null로 두고 파일 근거를 사용한다. 기준 생성은 요청 ID를 받는 기록 action이다. task basis는 현재 context, workstream basis는 관찰한 --if-revision이 필수다. 대상 정의가 바뀌면 새 basis를 생성한다.
+`validation basis VAL_ID --file FILE`로 확인할 코드 상태와 범위를 제시하고 basis_id를 받는다. 파일 본문은 `code: {repository,commit,dirty,evidence}[]`이며 Git 밖에서는 commit을 null로 두고 파일 근거를 사용한다. 기준 생성은 요청 ID를 받는 기록 action이다. task basis는 현재 context, workstream basis는 해당 validation의 `--if-match` 또는 `--if-revision`이 필수다. 대상 정의가 바뀌면 새 basis를 생성한다.
 
 늦은 결과도 해당 run에서 만든 이전 basis에 저장할 수 있고 applicable:false를 반환한다. 다른 run의 basis로 새 결과는 거절하며 늦은 결과는 현재 basis 선택을 바꾸지 않는다. 코드 상태는 에이전트가 검증 직전에 확인한 값으로 기록하며 CLI가 커밋 문자열만 보고 파일 일치를 보증하지 않는다. pass 기록은 자신이 추가된 profile revision 때문에 무효화되지 않는다.
 

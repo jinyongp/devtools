@@ -16,6 +16,8 @@ func reviewedExampleTokens(t *testing.T, line string) []string {
 		bindings[key] = fmt.Sprintf("%08x-0000-4000-8000-000000000001", i+1)
 	}
 	tokens := regexp.MustCompile("'[^']*'|\"[^\"]*\"|[^[:space:]]+").FindAllString(line, -1)
+	bindings["EDIT_TOKEN"] = "dvt1.e.17." + strings.Repeat("a", 64)
+	bindings["APPLY_TOKEN"] = "dvt1.a.17." + strings.Repeat("b", 64)
 	for i, token := range tokens {
 		if len(token) >= 2 && (token[0] == '\'' && token[len(token)-1] == '\'' || token[0] == '"' && token[len(token)-1] == '"') {
 			token = token[1 : len(token)-1]

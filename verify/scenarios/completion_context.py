@@ -77,6 +77,17 @@ def complete(*words, described=False, directory=root):
     return [line.split("\t", 1)[0] for line in result.stdout.splitlines()]
 
 
+# Plain completion returns dynamic values only. Shell option suggestions
+# use the described protocol, including the static condition rules.
+assert complete("task", "update", "abcd", "--") == []
+offered = complete("task", "update", "abcd", "--", described=True)
+assert {"--if-match", "--if-revision"} <= set(offered), offered
+selected = complete("task", "update", "abcd", "--if-revision", "1", "--", described=True)
+assert "--if-match" not in selected and "--title" in selected, selected
+slot = complete("values", "revision", "--key", "TOKEN", "--", described=True)
+assert "--env" in slot and "--target-env" not in slot and "--bundle" not in slot, slot
+
+
 def eventually(expected, *words):
     for _ in range(50):
         actual = set(complete(*words))

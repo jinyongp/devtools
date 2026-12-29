@@ -2,6 +2,10 @@
 
 ## Discover narrowly
 
+Protocol 30 supports `--if-match` on selected commands. Check the installed
+input schema. Choose one condition. Keep the body, condition and UUID
+unchanged after response loss. Use a fresh UUID after revising the decision.
+
 - Bootstrap with `schema version` and `DEVTOOLS_FORMAT=json` in the child environment, even if the parent preference is text/invalid. Inspect response `global_options`: a format entry with root-prefix placement and json in values authorizes root `--format json` on later structured calls. Without it, retain old argv. Stop on bootstrap failure before starting an operation; never detect support with mutation retry. Do not change the parent environment.
 - `version` identifies build metadata and `protocol_version`.
 - `schema <command>` describes that operation; bare `schema` lists groups. Use `schema --all` only for full-catalog work.

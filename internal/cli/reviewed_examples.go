@@ -47,8 +47,8 @@ var reviewedExamples = map[string][]helpExample{
 		{Purpose: "Apply inspected formatting", Command: "devtools config fmt --revision REVISION"},
 	},
 	"config edit": {
-		{Purpose: "Preview typed operations", Command: "devtools config edit --revision REVISION --file ./config-edit.json --dry-run"},
-		{Purpose: "Apply reviewed operations", Command: "devtools config edit --revision REVISION --file ./config-edit.json"},
+		{Purpose: "Preview typed operations", Command: "devtools config edit --file ./config-edit.json --dry-run"},
+		{Purpose: "Apply reviewed operations", Command: "devtools config edit --if-match APPLY_TOKEN --file ./config-edit.json"},
 	},
 	"config migrate": {
 		{Purpose: "Preview migration", Command: "devtools config migrate"},
@@ -59,24 +59,24 @@ var reviewedExamples = map[string][]helpExample{
 		{Purpose: "Add the reviewed tool", Command: "devtools config tool add node --file ./tool.json"},
 	},
 	"config tool update": {
-		{Purpose: "Preview requirement patch", Command: "devtools config tool update node --revision REVISION --file ./tool-patch.json --dry-run"},
-		{Purpose: "Apply the patch", Command: "devtools config tool update node --revision REVISION --file ./tool-patch.json"},
+		{Purpose: "Preview requirement patch", Command: "devtools config tool update node --file ./tool-patch.json --dry-run"},
+		{Purpose: "Apply the patch", Command: "devtools config tool update node --if-match APPLY_TOKEN --file ./tool-patch.json"},
 	},
 	"config tool remove": {
-		{Purpose: "Check affected references", Command: "devtools config tool remove node --revision REVISION --dry-run"},
-		{Purpose: "Remove after review", Command: "devtools config tool remove node --revision REVISION"},
+		{Purpose: "Check affected references", Command: "devtools config tool remove node --dry-run"},
+		{Purpose: "Remove after review", Command: "devtools config tool remove node --if-match APPLY_TOKEN"},
 	},
 	"config preset add": {
 		{Purpose: "Preview shared requirements", Command: "devtools config preset add frontend --file ./preset.json --dry-run"},
 		{Purpose: "Add the preset", Command: "devtools config preset add frontend --file ./preset.json"},
 	},
 	"config preset update": {
-		{Purpose: "Preview membership patch", Command: "devtools config preset update frontend --revision REVISION --file ./preset-patch.json --dry-run"},
-		{Purpose: "Apply the patch", Command: "devtools config preset update frontend --revision REVISION --file ./preset-patch.json"},
+		{Purpose: "Preview membership patch", Command: "devtools config preset update frontend --file ./preset-patch.json --dry-run"},
+		{Purpose: "Apply the patch", Command: "devtools config preset update frontend --if-match APPLY_TOKEN --file ./preset-patch.json"},
 	},
 	"config preset remove": {
-		{Purpose: "Inspect remaining references", Command: "devtools config preset remove frontend --revision REVISION --dry-run"},
-		{Purpose: "Remove the preset", Command: "devtools config preset remove frontend --revision REVISION"},
+		{Purpose: "Inspect remaining references", Command: "devtools config preset remove frontend --dry-run"},
+		{Purpose: "Remove the preset", Command: "devtools config preset remove frontend --if-match APPLY_TOKEN"},
 	},
 	"command env": {
 		{Purpose: "Public network bindings", Command: "devtools command env dev:web"},
@@ -101,16 +101,16 @@ var reviewedExamples = map[string][]helpExample{
 		{Purpose: "Add the reviewed command", Command: "devtools command add dev:web -- node scripts/dev.mjs"},
 	},
 	"command update": {
-		{Purpose: "Preview definition patch", Command: "devtools command update dev:web --revision REVISION --file ./command-patch.json --dry-run"},
-		{Purpose: "Apply patch", Command: "devtools command update dev:web --revision REVISION --file ./command-patch.json"},
+		{Purpose: "Preview definition patch", Command: "devtools command update dev:web --file ./command-patch.json --dry-run"},
+		{Purpose: "Apply patch", Command: "devtools command update dev:web --if-match APPLY_TOKEN --file ./command-patch.json"},
 	},
 	"command remove": {
-		{Purpose: "Inspect affected references", Command: "devtools command remove dev:web --revision REVISION --dry-run"},
-		{Purpose: "Remove reviewed command", Command: "devtools command remove dev:web --revision REVISION"},
+		{Purpose: "Inspect affected references", Command: "devtools command remove dev:web --dry-run"},
+		{Purpose: "Remove reviewed command", Command: "devtools command remove dev:web --if-match APPLY_TOKEN"},
 	},
 	"command rename": {
-		{Purpose: "Preview distinct names", Command: "devtools command rename dev:web dev:frontend --revision REVISION --dry-run"},
-		{Purpose: "Apply rename", Command: "devtools command rename dev:web dev:frontend --revision REVISION"},
+		{Purpose: "Preview distinct names", Command: "devtools command rename dev:web dev:frontend --dry-run"},
+		{Purpose: "Apply rename", Command: "devtools command rename dev:web dev:frontend --if-match APPLY_TOKEN"},
 	},
 	"command explain": {
 		{Purpose: "Declaration provenance", Command: "devtools command explain dev:web"},
@@ -220,7 +220,7 @@ var reviewedExamples = map[string][]helpExample{
 	},
 	"variable unset": {
 		{Purpose: "Remove common-layer override", Command: "devtools variable unset API_URL"},
-		{Purpose: "Guarded named-layer removal", Command: "devtools variable unset API_URL --env staging --revision REVISION"},
+		{Purpose: "Guarded named-layer removal", Command: "devtools variable unset API_URL --env staging --if-match EDIT_TOKEN"},
 	},
 	"variable get": {
 		{Purpose: "Read public value", Command: "devtools variable get API_URL"},
@@ -236,15 +236,15 @@ var reviewedExamples = map[string][]helpExample{
 	},
 	"secret unset": {
 		{Purpose: "Remove exact common-layer secret", Command: "devtools secret unset API_TOKEN"},
-		{Purpose: "Guarded environment removal", Command: "devtools secret unset API_TOKEN --env staging --revision REVISION"},
+		{Purpose: "Guarded environment removal", Command: "devtools secret unset API_TOKEN --env staging --if-match EDIT_TOKEN"},
 	},
 	"secret generate": {
-		{Purpose: "Create exact-layer random secret", Command: "devtools secret generate SESSION_KEY --revision REVISION"},
-		{Purpose: "Explicitly replace existing exact-layer secret", Command: "devtools secret generate SESSION_KEY --replace --revision REVISION"},
+		{Purpose: "Create exact-layer random secret", Command: "devtools secret generate SESSION_KEY --if-match EDIT_TOKEN"},
+		{Purpose: "Explicitly replace existing exact-layer secret", Command: "devtools secret generate SESSION_KEY --replace --if-match EDIT_TOKEN"},
 	},
 	"env create": {
 		{Purpose: "Add named environment", Command: "devtools env create staging"},
-		{Purpose: "Guarded creation in one profile", Command: "devtools env create staging --profile my-app --revision REVISION"},
+		{Purpose: "Guarded creation in one profile", Command: "devtools env create staging --profile my-app --if-match EDIT_TOKEN"},
 	},
 	"env list": {
 		{Purpose: "Current profile", Command: "devtools env list"},
@@ -252,28 +252,28 @@ var reviewedExamples = map[string][]helpExample{
 	},
 	"env remove": {
 		{Purpose: "Remove named environment", Command: "devtools env remove staging"},
-		{Purpose: "Guarded removal", Command: "devtools env remove staging --revision REVISION"},
+		{Purpose: "Guarded removal", Command: "devtools env remove staging --if-match EDIT_TOKEN"},
 	},
 	"bundle list": {
 		{Purpose: "Shared bundles and edit revision", Command: "devtools bundle list"},
 		{Purpose: "One profile", Command: "devtools bundle list --profile my-app"},
 	},
 	"bundle set": {
-		{Purpose: "Preview chosen keys", Command: "devtools bundle set frontend --key API_URL --key API_TOKEN --dry-run --revision REVISION"},
-		{Purpose: "Set reviewed membership", Command: "devtools bundle set frontend --key API_URL --key API_TOKEN --revision REVISION"},
-		{Purpose: "Explicit empty membership", Command: "devtools bundle set frontend --revision REVISION"},
+		{Purpose: "Preview chosen keys", Command: "devtools bundle set frontend --key API_URL --key API_TOKEN --dry-run"},
+		{Purpose: "Set reviewed membership", Command: "devtools bundle set frontend --key API_URL --key API_TOKEN --if-match APPLY_TOKEN"},
+		{Purpose: "Explicit empty membership", Command: "devtools bundle set frontend --if-match EDIT_TOKEN"},
 	},
 	"bundle rename": {
-		{Purpose: "Preview distinct names", Command: "devtools bundle rename frontend web --dry-run --revision REVISION"},
-		{Purpose: "Apply reviewed rename", Command: "devtools bundle rename frontend web --revision REVISION"},
+		{Purpose: "Preview distinct names", Command: "devtools bundle rename frontend web --dry-run"},
+		{Purpose: "Apply reviewed rename", Command: "devtools bundle rename frontend web --if-match APPLY_TOKEN"},
 	},
 	"bundle remove": {
-		{Purpose: "Preview removal", Command: "devtools bundle remove frontend --dry-run --revision REVISION"},
-		{Purpose: "Remove bundle, retaining values", Command: "devtools bundle remove frontend --revision REVISION"},
+		{Purpose: "Preview removal", Command: "devtools bundle remove frontend --dry-run"},
+		{Purpose: "Remove bundle, retaining values", Command: "devtools bundle remove frontend --if-match APPLY_TOKEN"},
 	},
 	"values revision": {
-		{Purpose: "Current edit token", Command: "devtools values revision"},
-		{Purpose: "Explicit profile and layer", Command: "devtools values revision --profile my-app --env staging"},
+		{Purpose: "Strict profile revision", Command: "devtools values revision"},
+		{Purpose: "Observe a key in one layer", Command: "devtools values revision --profile my-app --env staging --key API_URL"},
 	},
 	"values request show": {
 		{Purpose: "Original guarded edit receipt", Command: "devtools values request show PREVIOUS_REQUEST_UUID --profile my-app"},
@@ -555,8 +555,8 @@ var reviewedExamples = map[string][]helpExample{
 		{Purpose: "Apply that preview", Command: "devtools profile import --file ./my-app.age --as restored-app --apply DIGEST"},
 	},
 	"import": {
-		{Purpose: "Preview dotenv import", Command: "devtools import --file ./.env.local --dry-run"},
-		{Purpose: "Import with an explicit public variable", Command: "devtools import --file ./.env.local --var API_URL"},
+		{Purpose: "Preview dotenv import", Command: "devtools import --file ./.env.local --var API_URL --dry-run"},
+		{Purpose: "Import with an explicit public variable", Command: "devtools import --file ./.env.local --var API_URL --if-match APPLY_TOKEN"},
 	},
 	"dashboard": {
 		{Purpose: "Open local editing dashboard", Command: "devtools dashboard"},
@@ -587,69 +587,69 @@ var reviewedExamples = map[string][]helpExample{
 		{Purpose: "Register a gateway inside the entrance container", Command: "devtools docker entrance register --project shop --upstream 172.20.0.3:8443 --public-key BASE64 --host web.shop.app.localhost"},
 	},
 	"task sync": {
-		{Purpose: "Acknowledge current definition for this run", Command: "devtools task sync TASK_ID --if-revision PROFILE_REVISION --reason \"Reviewed definition changes\""},
+		{Purpose: "Acknowledge current definition for this run", Command: "devtools task sync TASK_ID --if-match EDIT_TOKEN --reason \"Reviewed definition changes\""},
 	},
 	"task workstream edit": {
-		{Purpose: "Preview atomic definition changes", Command: "devtools task workstream edit WS_ID --if-revision PROFILE_REVISION --file ./workstream-edit.json --dry-run"},
-		{Purpose: "Apply reviewed changes", Command: "devtools task workstream edit WS_ID --if-revision PROFILE_REVISION --file ./workstream-edit.json"},
+		{Purpose: "Preview atomic definition changes", Command: "devtools task workstream edit WS_ID --if-match EDIT_TOKEN --file ./workstream-edit.json --dry-run"},
+		{Purpose: "Apply reviewed changes", Command: "devtools task workstream edit WS_ID --if-match APPLY_TOKEN --file ./workstream-edit.json"},
 	},
 	"task workstream create": {
 		{Purpose: "Create a draft", Command: "devtools task workstream create --title \"CLI output improvements\""},
 		{Purpose: "Create with full description", Command: "devtools task workstream create --file ./workstream.json"},
 	},
 	"task workstream update": {
-		{Purpose: "Change inspected title", Command: "devtools task workstream update WS_ID --if-revision PROFILE_REVISION --title \"Clear CLI output\""},
+		{Purpose: "Change inspected title", Command: "devtools task workstream update WS_ID --if-match EDIT_TOKEN --title \"Clear CLI output\""},
 	},
 	"task add": {
 		{Purpose: "Standalone task", Command: "devtools task add --title \"Review CLI errors\""},
 		{Purpose: "Task in existing workstream", Command: "devtools task add --title \"Review CLI errors\" --workstream WS_ID --acceptance-keys A01"},
 	},
 	"task update": {
-		{Purpose: "Change inspected task title", Command: "devtools task update TASK_ID --if-revision PROFILE_REVISION --title \"Review prerequisite errors\""},
-		{Purpose: "Typed definition patch", Command: "devtools task update TASK_ID --if-revision PROFILE_REVISION --file ./task-patch.json"},
+		{Purpose: "Change inspected task title", Command: "devtools task update TASK_ID --if-match EDIT_TOKEN --title \"Review prerequisite errors\""},
+		{Purpose: "Typed definition patch", Command: "devtools task update TASK_ID --if-match EDIT_TOKEN --file ./task-patch.json"},
 	},
 	"task workstream spec set": {
-		{Purpose: "Replace complete specification", Command: "devtools task workstream spec set WS_ID --if-revision PROFILE_REVISION --file ./spec.json"},
+		{Purpose: "Replace complete specification", Command: "devtools task workstream spec set WS_ID --if-match EDIT_TOKEN --file ./spec.json"},
 	},
 	"task workstream plan set": {
-		{Purpose: "Replace plan and complete membership", Command: "devtools task workstream plan set WS_ID --if-revision PROFILE_REVISION --file ./plan.json"},
+		{Purpose: "Replace plan and complete membership", Command: "devtools task workstream plan set WS_ID --if-match EDIT_TOKEN --file ./plan.json"},
 	},
 	"task depends set": {
-		{Purpose: "Set a different prerequisite", Command: "devtools task depends set TASK_ID --depends-on PREREQ_TASK_ID --if-revision PROFILE_REVISION"},
-		{Purpose: "Clear prerequisites with an empty array", Command: "devtools task depends set TASK_ID --file ./empty-dependencies.json --if-revision PROFILE_REVISION"},
+		{Purpose: "Set a different prerequisite", Command: "devtools task depends set TASK_ID --depends-on PREREQ_TASK_ID --if-match EDIT_TOKEN"},
+		{Purpose: "Clear prerequisites with an empty array", Command: "devtools task depends set TASK_ID --file ./empty-dependencies.json --if-match EDIT_TOKEN"},
 	},
 	"task workstream depends set": {
-		{Purpose: "Set workstream prerequisite", Command: "devtools task workstream depends set WS_ID --depends-on PREREQ_WS_ID --if-revision PROFILE_REVISION"},
+		{Purpose: "Set workstream prerequisite", Command: "devtools task workstream depends set WS_ID --depends-on PREREQ_WS_ID --if-match EDIT_TOKEN"},
 	},
 	"task attach": {
-		{Purpose: "Attach existing task", Command: "devtools task attach TASK_ID --workstream WS_ID --if-revision PROFILE_REVISION"},
+		{Purpose: "Attach existing task", Command: "devtools task attach TASK_ID --workstream WS_ID --if-match EDIT_TOKEN"},
 	},
 	"task detach": {
-		{Purpose: "Detach without deleting task", Command: "devtools task detach TASK_ID --if-revision PROFILE_REVISION"},
+		{Purpose: "Detach without deleting task", Command: "devtools task detach TASK_ID --if-match EDIT_TOKEN"},
 	},
 	"task hold": {
-		{Purpose: "Record why work is held", Command: "devtools task hold TASK_ID --reason \"Waiting for service access\" --if-revision PROFILE_REVISION"},
+		{Purpose: "Record why work is held", Command: "devtools task hold TASK_ID --reason \"Waiting for service access\" --if-match EDIT_TOKEN"},
 	},
 	"task unhold": {
-		{Purpose: "Remove explicit hold", Command: "devtools task unhold TASK_ID --if-revision PROFILE_REVISION"},
+		{Purpose: "Remove explicit hold", Command: "devtools task unhold TASK_ID --if-match EDIT_TOKEN"},
 	},
 	"task cancel": {
-		{Purpose: "Cancel with reason", Command: "devtools task cancel TASK_ID --reason \"Scope removed\" --if-revision PROFILE_REVISION"},
+		{Purpose: "Cancel with reason", Command: "devtools task cancel TASK_ID --reason \"Scope removed\" --if-match EDIT_TOKEN"},
 	},
 	"task reopen": {
-		{Purpose: "Reopen inspected task", Command: "devtools task reopen TASK_ID --reason \"Additional work required\" --if-revision PROFILE_REVISION"},
+		{Purpose: "Reopen inspected task", Command: "devtools task reopen TASK_ID --reason \"Additional work required\" --if-match EDIT_TOKEN"},
 	},
 	"task workstream cancel": {
-		{Purpose: "Cancel inspected workstream", Command: "devtools task workstream cancel WS_ID --reason \"Project deferred\" --if-revision PROFILE_REVISION"},
+		{Purpose: "Cancel inspected workstream", Command: "devtools task workstream cancel WS_ID --reason \"Project deferred\" --if-match EDIT_TOKEN"},
 	},
 	"task workstream reopen": {
-		{Purpose: "Reopen for further work", Command: "devtools task workstream reopen WS_ID --reason \"Scope extended\" --if-revision PROFILE_REVISION"},
+		{Purpose: "Reopen for further work", Command: "devtools task workstream reopen WS_ID --reason \"Scope extended\" --if-match EDIT_TOKEN"},
 	},
 	"task workstream activate": {
-		{Purpose: "Activate after structural check", Command: "devtools task workstream activate WS_ID --if-revision PROFILE_REVISION"},
+		{Purpose: "Activate after structural check", Command: "devtools task workstream activate WS_ID --if-match EDIT_TOKEN"},
 	},
 	"task workstream close": {
-		{Purpose: "Close with current completion evidence", Command: "devtools task workstream close WS_ID --if-revision PROFILE_REVISION"},
+		{Purpose: "Close with current completion evidence", Command: "devtools task workstream close WS_ID --if-match EDIT_TOKEN"},
 	},
 	"task claim": {
 		{Purpose: "Claim explicit ready task", Command: "devtools task claim TASK_ID"},
@@ -663,7 +663,7 @@ var reviewedExamples = map[string][]helpExample{
 		{Purpose: "Replace observed active run", Command: "devtools task takeover TASK_ID --expected-run RUN_ID --dir ./app"},
 	},
 	"task unclaim": {
-		{Purpose: "Revoke only observed run", Command: "devtools task unclaim TASK_ID --expected-run RUN_ID --if-revision PROFILE_REVISION --reason \"Owner handoff\""},
+		{Purpose: "Revoke only observed run", Command: "devtools task unclaim TASK_ID --expected-run RUN_ID --if-match EDIT_TOKEN --reason \"Owner handoff\""},
 	},
 	"task checkpoint": {
 		{Purpose: "Save current progress for run", Command: "devtools task checkpoint RUN_ID --summary \"Root causes identified\" --next-action \"Review remaining commands\""},
@@ -680,11 +680,11 @@ var reviewedExamples = map[string][]helpExample{
 		{Purpose: "Workstream-owned check", Command: "devtools task validation add --title \"CLI acceptance\" --method \"Review final installed behavior\" --workstream WS_ID --acceptance-keys A01"},
 	},
 	"task validation update": {
-		{Purpose: "Change inspected method", Command: "devtools task validation update VALIDATION_ID --if-revision PROFILE_REVISION --method \"Verify known tools during a busy claim\""},
+		{Purpose: "Change inspected method", Command: "devtools task validation update VALIDATION_ID --if-match EDIT_TOKEN --method \"Verify known tools during a busy claim\""},
 	},
 	"task validation basis": {
 		{Purpose: "Current task-run basis", Command: "devtools task validation basis VALIDATION_ID --file ./basis.json"},
-		{Purpose: "Workstream basis at inspected revision", Command: "devtools task validation basis VALIDATION_ID --if-revision PROFILE_REVISION --file ./basis.json"},
+		{Purpose: "Workstream basis for the observed validation", Command: "devtools task validation basis VALIDATION_ID --if-match EDIT_TOKEN --file ./basis.json"},
 	},
 	"task validation record": {
 		{Purpose: "Record actual result and evidence", Command: "devtools task validation record VALIDATION_ID --file ./validation-result.json"},
@@ -693,10 +693,10 @@ var reviewedExamples = map[string][]helpExample{
 		{Purpose: "Reuse observed record for current basis", Command: "devtools task validation accept VALIDATION_ID --basis BASIS_ID --record RECORD_ID --reason \"Same relevant code and conditions\""},
 	},
 	"task validation waive": {
-		{Purpose: "Waive with explicit reason", Command: "devtools task validation waive VALIDATION_ID --reason \"Accepted native coverage limitation\" --if-revision PROFILE_REVISION"},
+		{Purpose: "Waive with explicit reason", Command: "devtools task validation waive VALIDATION_ID --reason \"Accepted native coverage limitation\" --if-match EDIT_TOKEN"},
 	},
 	"task validation unwaive": {
-		{Purpose: "Require validation again", Command: "devtools task validation unwaive VALIDATION_ID --reason \"Native environment available\" --if-revision PROFILE_REVISION"},
+		{Purpose: "Require validation again", Command: "devtools task validation unwaive VALIDATION_ID --reason \"Native environment available\" --if-match EDIT_TOKEN"},
 	},
 	"task list": {
 		{Purpose: "Default active work", Command: "devtools task list"},

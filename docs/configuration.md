@@ -145,13 +145,15 @@ devtools command add dev:web --file command.json
 `--dry-run`은 저장하지 않고 실제 적용과 같은 후보를 검증한다. 필요한 tool/preset이
 없으면 먼저 등록하거나 아래 batch로 함께 추가한다. `add`는 upsert가 아니다.
 
-수정·삭제·이름 변경은 `config inspect`가 반환한 최신 revision이 필요하다.
-아래 `REVISION`은 응답의 `data.revision` 값으로 바꾼다. 파일 내용·identity·권한이 바뀌면
-충돌을 반환하므로 다시 읽고 변경 의도를 검토한다. 강제 덮어쓰기 옵션은 없다.
+수정, 삭제, 이름 변경은 먼저 미리 본 뒤 `data.apply_token`을 아래 `APPLY_TOKEN`에 넣는다.
+단일 선언은 `config inspect`의 `data.edit_tokens.commands["dev:web"]`도 쓸 수 있다.
+다른 선언과 주석은 최신 파일에서 보존한다. 선택한 필드나 참조, 영향을 받는 명령이
+바뀌면 다시 검토한다. 파일 전체를 고정하려면 `--revision REVISION`에 `data.revision`을
+전달한다. `--preview-digest`를 지정하면 최종 파일 내용도 일치해야 한다.
 
 ```sh
-devtools command update dev:web --file patch.json --revision REVISION --dry-run
-devtools command update dev:web --file patch.json --revision REVISION
+devtools command update dev:web --file patch.json --dry-run
+devtools command update dev:web --file patch.json --if-match APPLY_TOKEN
 ```
 
 `patch.json`에 `{"inject":true}`만 넣으면 나머지 필드는 유지한다. 배열은 전체 교체하고,
@@ -175,8 +177,8 @@ devtools command update dev:web --file patch.json --revision REVISION
 ```
 
 ```sh
-devtools config edit --file edit.json --revision REVISION --dry-run
-devtools config edit --file edit.json --revision REVISION
+devtools config edit --file edit.json --dry-run
+devtools config edit --file edit.json --if-match APPLY_TOKEN
 ```
 
 같은 resource를 batch에서 두 번 수정할 수 없다. 한 항목이라도 실패하면 저장하지 않는다.

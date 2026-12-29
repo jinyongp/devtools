@@ -69,6 +69,8 @@ meaning. HTTPS requires explicit `configure --https-address IP:PORT`. Configure
 rejects running listeners. `start/status/stop/restart/logs --listener NAME` default
 to `default`; explicit `--all` freezes its selected ID/generation set. Partial bind
 failure and stop close only selected sockets/connections, including WebSockets.
+A stop or teardown that leaves no running listener and no exposure pin also ends the
+daemon, under the same operation lock that starts take. The next start launches a new one.
 
 Activation precedence is disabled tombstone → explicit active → compatible implicit.
 Existing default literal/reserved-template `.localhost` routes with assignments work

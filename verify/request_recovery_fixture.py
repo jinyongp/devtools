@@ -234,7 +234,7 @@ while True:time.sleep(.05)
         if dashboard: api('dashboard', 'stop', private=True)
         for execution in owned: api('process', 'stop', execution, '--request-id', uid())
         if (state / 'data').exists(): mutation('proxy', 'stop', '--all')
-        # Listener stop retains the controller. Retire only this fixture's
+        # A pinned exposure can retain the controller. Retire only this fixture's
         # authenticated daemon so native Windows can release its mapped image.
         control_path = state / 'data' / 'proxy' / 'control.json'
         if control_path.is_file():

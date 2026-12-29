@@ -217,10 +217,12 @@ def shutdown_owned(root):
         response.read()
         if response.status != 200:
             raise RuntimeError("owned daemon rejected shutdown")
+    except ConnectionRefusedError:
+        pass  # Stopping the last listener already ended it; the lease confirms.
     finally:
         connection.close()
-    # Listener stop keeps the daemon alive. Its private lease must actually be
-    # released before deleting state, particularly on Windows with open guards.
+    # The daemon's private lease must actually be released before deleting
+    # state, particularly on Windows with open guards.
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         try:

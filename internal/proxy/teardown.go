@@ -490,6 +490,9 @@ func (m Manager) Teardown(ctx context.Context, selection TeardownSelection, dige
 				return nil, e
 			}
 		}
+		if e := m.retireIdleDaemon(ctx); e != nil {
+			return nil, e
+		}
 		if selection.RemoveCA && plan.CAFingerprint != "" {
 			if e := m.noCAReferences(); e != nil {
 				return nil, e

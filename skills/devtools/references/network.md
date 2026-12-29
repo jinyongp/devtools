@@ -34,7 +34,7 @@
 
 - Default listener: loopback HTTP, port 20200; omitted listener means `default`. Route preparation (run, process start, project up, proxy up) creates a missing named listener as loopback HTTP on the first free port in 20201-20299, so no prior configure is needed. Use `proxy configure` only to choose an address or add HTTPS.
 - `proxy status --all` distinguishes daemon/listeners. Start/stop selects one group and needs a request UUID. Configure while stopped.
-- Stopping retains the listener port reservation; change it by starting the stopped daemon with an explicit new port. Active exposure pins protect route/listener/port identity.
+- Stopping the last running listener also ends the daemon unless an exposure is pinned; older builds leave it idle. Stopping retains the listener port reservation; change it by starting the stopped daemon with an explicit new port. Active exposure pins protect route/listener/port identity.
 - Project routes select host, service port, optional listener and DNS policy. `.localhost` needs no hosts change; `dns = "external"` uses user-prepared DNS.
 - Auto custom-host preparation is performed by the initiating CLI, with preview and OS authentication. Noninteractive operation uses preauthorized `sudo -n`; missing permission returns `permission_required`.
 - Queries and daemon watches never edit system files. With protocol 26 or later, run `proxy hosts status` in the same data store to inspect an interrupted change. Execute its ready `proxy hosts recover --apply DIGEST --request-id UUID` action when available. Keep the recovery UUID for retries. A recovered hosts step lets you resume the original command under its original UUID.

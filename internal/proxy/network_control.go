@@ -451,6 +451,15 @@ func (m Manager) NetworkApply(ctx context.Context, action, name string, all bool
 			}
 			results = append(results, saved)
 		}
+		if action == "stop" {
+			if e := m.retireIdleDaemon(ctx); e != nil {
+				listener := name
+				if all {
+					listener = ""
+				}
+				return nil, listenerStatusGuidance(e, listener)
+			}
+		}
 		if all {
 			return map[string]any{"items": results, "changed": changed}, nil
 		}
@@ -461,6 +470,40 @@ func (m Manager) NetworkApply(ctx context.Context, action, name string, all bool
 		item["daemon_running"] = daemon.Running
 		return map[string]any{"item": item, "changed": changed}, nil
 	})
+}
+
+// retireIdleDaemon ends a daemon that has no running listener and no exposure
+// pin left to serve. The caller holds the proxy-daemon operation, which every
+// listener start also takes, so a start cannot select the daemon being ended.
+func (m Manager) retireIdleDaemon(ctx context.Context) *protocol.Error {
+	daemon, e := m.Status(ctx)
+	if e != nil || !daemon.Running {
+		return e
+	}
+	record, err := m.readRecord()
+	if err != nil {
+		return proxyStorageError()
+	}
+	st, e := m.portStore().Read()
+	if e != nil {
+		return e
+	}
+	if st.Network != nil {
+		if len(st.Network.Pins) > 0 {
+			return nil
+		}
+		for _, definition := range st.Network.Listeners {
+			status, e := m.NetworkStatus(ctx, definition.Name)
+			if e != nil {
+				return e
+			}
+			if status["running"] == true {
+				return nil
+			}
+		}
+	}
+	_, e = m.stopAttempt(ctx, record.AttemptID, func(string, string) *protocol.Error { return nil })
+	return e
 }
 
 func (m Manager) networkRPC(ctx context.Context, q networkControlRequest) (_ ListenerStatus, failure *protocol.Error) {

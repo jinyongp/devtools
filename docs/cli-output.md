@@ -393,6 +393,8 @@ daemon control 버전, `proxy logs`와 기존 필드는 유지합니다.
   `reason`: `effective_listener`, `all`, `activation_record`)와 `orphaned_routes`를 추가합니다.
   text의 라우트 동작은 `Deactivate`입니다. 이전 버전이 저장한 요청의 재전송에는 두 필드가
   없을 수 있습니다.
+- `proxy stop`과 `proxy teardown` 뒤에 실행 중인 listener와 공유가 없으면 daemon도 종료합니다.
+  마지막 listener를 멈춘 `proxy stop`의 `daemon_running`은 `false`입니다.
 - 아래 proxy 동작은 새 daemon에 적용됩니다. `devtools update`와 script installer는 실행 중인
   daemon을 교체합니다([설치 문서](install.md)). binary만 바꾼 경우에는 공유를 중지하고
   `proxy restart --all`을 실행하세요.

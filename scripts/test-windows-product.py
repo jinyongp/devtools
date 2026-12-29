@@ -350,8 +350,8 @@ timeout = "3s"
                 mutate("proxy", "stop")
             except Exception:
                 pass
-        # Listener stop intentionally leaves the per-user controller alive. End
-        # only this owned isolation's daemon via its authenticated private RPC;
+        # The controller survives when the stop above failed or an exposure is
+        # pinned. End only this owned isolation's daemon via its private RPC;
         # never enumerate/kill PIDs or infer ownership from executable names.
         control_path = root / "source" / "data" / "proxy" / "control.json"
         if control_path.is_file():

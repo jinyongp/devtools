@@ -13,6 +13,7 @@ import (
 	"net/http/httptrace"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -63,24 +64,130 @@ func liveNetworkFixture(t *testing.T, listen func() (net.Listener, error), syste
 	t.Helper()
 	m := Manager{Data: t.TempDir(), ExposureProviders: map[string]expose.Provider{}, ControlListen: listen, hostSystem: system}
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	started := false
+	// Stopping the last listener ends the daemon, so a test can start several.
+	var daemons sync.WaitGroup
 	t.Cleanup(func() {
 		cancel()
-		if started {
-			select {
-			case <-done:
-			case <-time.After(3 * time.Second):
-				t.Error("network daemon did not finish")
-			}
+		done := make(chan struct{})
+		go func() { daemons.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Error("network daemon did not finish")
 		}
 	})
 	m.Spawn = func(_ string, id string) error {
-		started = true
-		go func() { defer close(done); _ = m.Serve(ctx, id) }()
+		daemons.Add(1)
+		go func() { defer daemons.Done(); _ = m.Serve(ctx, id) }()
 		return nil
 	}
 	return m
+}
+
+// The daemon serves listeners and exposures. Once neither is left it must end:
+// nothing else stops it, and it would outlive its own data directory.
+func TestDaemonEndsWithItsLastListener(t *testing.T) {
+	ctx := context.Background()
+	running := func(t *testing.T, m Manager, want bool, when string) {
+		t.Helper()
+		status, e := m.Status(ctx)
+		if e != nil || status.Running != want {
+			t.Fatalf("daemon running=%v %s, want %v: %+v %v", status.Running, when, want, status, e)
+		}
+		if !want && !m.leaseFree(ctx) {
+			t.Fatal("daemon still holds its lease", when)
+		}
+	}
+	apply := func(t *testing.T, m Manager, action, name string, all bool, id string) map[string]any {
+		t.Helper()
+		result, e := settledNetworkApply(t, ctx, m, action, name, all, id)
+		if e != nil {
+			t.Fatal(action, name, e)
+		}
+		return result.(map[string]any)
+	}
+	fixture := func(t *testing.T, names ...string) Manager {
+		t.Helper()
+		m := liveNetworkManager(t)
+		for _, name := range names {
+			if _, e := m.Configure(ctx, name, fmt.Sprintf("127.0.0.1:%d", freeNetworkPort(t)), "", false, tasks.ID()); e != nil {
+				t.Fatal(e)
+			}
+		}
+		apply(t, m, "start", "", true, tasks.ID())
+		return m
+	}
+
+	t.Run("stop", func(t *testing.T) {
+		m := fixture(t, "default", "other")
+		if item := apply(t, m, "stop", "default", false, tasks.ID())["item"].(map[string]any); item["daemon_running"] != true {
+			t.Fatal("stopping one listener reported no daemon", item)
+		}
+		running(t, m, true, "while another listener serves")
+		last := tasks.ID()
+		if item := apply(t, m, "stop", "other", false, last)["item"].(map[string]any); item["running"] != false || item["daemon_running"] != false {
+			t.Fatal("stopping the last listener kept the daemon", item)
+		}
+		running(t, m, false, "after the last listener")
+		apply(t, m, "start", "default", false, tasks.ID())
+		running(t, m, true, "after a new start")
+		if apply(t, m, "stop", "other", false, last)["replayed"] != true {
+			t.Fatal("completed stop was not replayed")
+		}
+		running(t, m, true, "after replaying an earlier stop")
+		apply(t, m, "restart", "", true, tasks.ID())
+		running(t, m, true, "after a restart")
+		apply(t, m, "stop", "", true, tasks.ID())
+		running(t, m, false, "after stopping every listener")
+		if apply(t, m, "stop", "", true, tasks.ID())["changed"] != false {
+			t.Fatal("repeated stop reported a change")
+		}
+	})
+
+	t.Run("pinned", func(t *testing.T) {
+		m := fixture(t, "default", "other")
+		backend := freeNetworkPort(t)
+		_, ref := networkRoute(t, m, "app.localhost", "other", backend)
+		pin := func(pins ...network.Pin) {
+			t.Helper()
+			if e := m.portStore().Update(ctx, func(st *ports.State) (bool, *protocol.Error) {
+				for i := range pins {
+					l := st.Listener("other")
+					pins[i].ListenerID, pins[i].ListenerGeneration = l.ID, l.Generation
+				}
+				st.Network.Pins = append([]network.Pin{}, pins...)
+				return true, nil
+			}); e != nil {
+				t.Fatal(e)
+			}
+		}
+		apply(t, m, "stop", "other", false, tasks.ID())
+		pin(network.Pin{ID: tasks.ID(), Route: ref, Service: "web", NetworkDigest: strings.Repeat("a", 64), Port: backend, Provider: "cloudflared"})
+		apply(t, m, "stop", "default", false, tasks.ID())
+		running(t, m, true, "while an exposure still holds a listener")
+		pin()
+		apply(t, m, "stop", "default", false, tasks.ID())
+		running(t, m, false, "after the exposure released it")
+	})
+
+	t.Run("teardown", func(t *testing.T) {
+		m := fixture(t, "default", "other")
+		hm := hosts.Manager{Data: m.Data, Isolated: true}
+		teardown := func(selection TeardownSelection) {
+			t.Helper()
+			plan, e := m.TeardownPreview(ctx, selection, hm)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if _, e := m.Teardown(ctx, plan.Selection, plan.Digest, tasks.ID(), hm, TeardownTrust{}); e != nil {
+				t.Fatal(e)
+			}
+		}
+		teardown(TeardownSelection{Listener: "other"})
+		running(t, m, true, "while an unselected listener serves")
+		teardown(TeardownSelection{All: true})
+		running(t, m, false, "after removing every listener")
+	})
 }
 
 func TestNetworkListenersHostsPending(t *testing.T) {

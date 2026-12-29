@@ -14,6 +14,7 @@ import (
 	"github.com/jinyongp/devtools/internal/maintenance"
 	"github.com/jinyongp/devtools/internal/platformfs"
 	"github.com/jinyongp/devtools/internal/profilekey"
+	"github.com/jinyongp/devtools/internal/progress"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/storageerr"
 	"github.com/jinyongp/devtools/internal/storageupgrade"
@@ -623,6 +624,12 @@ func (s Store) execute(ctx context.Context, r Request, exclusive bool) (Object, 
 	if j != nil {
 		j.Receipts[r.Options["request-id"]] = Receipt{Fingerprint: fingerprint, ContextHash: contextHash, Result: result}
 	}
+	if err := protocol.ContextError(ctx.Err()); err != nil {
+		return nil, err
+	}
+	// The durable write owns its outcome from here. Cancellation cannot
+	// turn a committed or indeterminate result into a pre-commit failure.
+	defer progress.Measure(ctx, "task.publish")()
 	if storage.V3 != nil {
 		if err := commitActiveV3(*storage.V3, state, committedEvents, previousRevision, r.Options["request-id"], fingerprint, contextHash, result, newContexts, s.commitV3); err != nil {
 			return nil, storageErrorAt("commit_wal", "task_wal", err)

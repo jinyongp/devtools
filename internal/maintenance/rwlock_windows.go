@@ -47,7 +47,7 @@ func acquireFileLock(ctx context.Context, path string, mode lockMode) (*lockedFi
 			return &lockedFile{File: file.File, closeGuard: file.Close}, nil
 		}
 		if finishWait == nil {
-			finishWait = reportLockWait(ctx, path)
+			finishWait = reportLockWait(ctx, path, mode)
 		}
 		timer := time.NewTimer(10 * time.Millisecond)
 		select {

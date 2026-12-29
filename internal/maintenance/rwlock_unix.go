@@ -80,7 +80,7 @@ func waitForFileLock(ctx context.Context, file *os.File, mode lockMode) (*locked
 			return nil, err
 		}
 		if finishWait == nil {
-			finishWait = reportLockWait(ctx, file.Name())
+			finishWait = reportLockWait(ctx, file.Name(), mode)
 		}
 		select {
 		case <-ctx.Done():

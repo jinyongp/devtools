@@ -267,6 +267,13 @@ task_locks = list((progress_root / 'data/tasks').glob('p1-*.json.lock'))
 assert len(task_locks) == 1, task_locks
 with task_locks[0].open('rb') as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
+    for command, stage in [(('list',), 'read'), (('add', '--title', 'never-published'), 'write')]:
+        code, output, error = call('--format', 'text', '--isolated-root', str(progress_root),
+                                   'task', *command, '--profile', 'progress-check',
+                                   tty_out=True, tty_err=True, interrupt_after=.7)
+        assert code == 130 and not output and f'profile {stage}' in error, (code, error)
+        assert 'never-published' not in error and 'private-task-sentinel' not in error
+        assert error.count(hide_cursor) == error.count(show_cursor) == 1, error
     code, output, error = call('--format', 'json', *progress_args, '--timeout', '700ms')
     result = json.loads(error)['error']
     report = result['details']['report']
@@ -286,6 +293,9 @@ with task_locks[0].open('rb') as lock:
     recovery_lines = [line for line in final_error.splitlines()
                       if line.startswith('  devtools ') and 'doctor --storage --check' in line]
     assert recovery_lines, final_error
+code, output, error = call('--format', 'json', '--isolated-root', str(progress_root),
+                           'task', 'list', '--profile', 'progress-check')
+assert code == 0 and not error and len(json.loads(output)['data']['items']) == 1
 code, output, error = call('--format', 'json', *recovery['argv'][1:])
 assert code == 0 and not error and json.loads(output)['data']['ready'], (code, output, error)
 for line in recovery_lines:

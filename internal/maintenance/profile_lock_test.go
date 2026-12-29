@@ -28,6 +28,10 @@ func TestProfileWaitDoesNotPinMaintenance(t *testing.T) {
 			waiting := make(chan struct{}, 1)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
+			var timings []progress.Timing
+			ctx = progress.WithTimingObserver(ctx, func(sample progress.Timing) {
+				timings = append(timings, sample)
+			})
 			ctx = progress.WithObserver(ctx, func(e progress.Event) {
 				if !e.Finished {
 					select {
@@ -51,12 +55,14 @@ func TestProfileWaitDoesNotPinMaintenance(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
 			}
-			release, err := AcquireExclusive(ctx, root)
+			otherCtx, stop := context.WithTimeout(context.Background(), 3*time.Second)
+			defer stop()
+			release, err := AcquireExclusive(otherCtx, root)
 			if err != nil {
 				t.Fatal("profile waiter retained the root", err)
 			}
 			release()
-			other, err := AcquireProfile(ctx, root, filepath.Join(root, "tasks", "b.lock"), ProfileWrite)
+			other, err := AcquireProfile(otherCtx, root, filepath.Join(root, "tasks", "b.lock"), ProfileWrite)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -64,6 +70,15 @@ func TestProfileWaitDoesNotPinMaintenance(t *testing.T) {
 			cancel()
 			if err := <-result; !errors.Is(err, context.Canceled) {
 				t.Fatal(err)
+			}
+			want := "profile.read.wait"
+			if mode == ProfileWrite || mode == ProfileMaintenance {
+				want = "profile.write.wait"
+			}
+			if len(timings) != 3 || timings[0].Stage != "maintenance.wait" ||
+				timings[1].Stage != "maintenance.held" || timings[2].Stage != want ||
+				!timings[2].Canceled || timings[2].Duration <= 0 {
+				t.Fatalf("unexpected lock measurements: %+v", timings)
 			}
 		})
 	}

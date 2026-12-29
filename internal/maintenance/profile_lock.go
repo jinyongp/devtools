@@ -3,6 +3,8 @@ package maintenance
 import (
 	"context"
 	"errors"
+
+	"github.com/jinyongp/devtools/internal/progress"
 )
 
 type ProfileAccess uint8
@@ -33,10 +35,13 @@ func AcquireProfile(ctx context.Context, root, path string, access ProfileAccess
 		return nil, errors.New("invalid profile lock mode")
 	}
 	for {
+		endWait := progress.Measure(ctx, "maintenance.wait")
 		release, err := outer(ctx, root)
+		endWait()
 		if err != nil {
 			return nil, err
 		}
+		endRoot := progress.Measure(ctx, "maintenance.held")
 		var inner func()
 		var acquired bool
 		if access == ProfileQuery {
@@ -46,18 +51,32 @@ func AcquireProfile(ctx context.Context, root, path string, access ProfileAccess
 		}
 		if err != nil {
 			release()
+			endRoot()
 			return nil, err
 		}
 		if acquired {
 			if err := ctx.Err(); err != nil {
 				inner()
 				release()
+				endRoot()
 				return nil, err
 			}
-			return func() { inner(); release() }, nil
+			stage := "profile.read.held"
+			if mode == lockExclusive {
+				stage = "profile.write.held"
+			}
+			endHold := progress.Measure(ctx, stage)
+			return func() { inner(); release(); endHold(); endRoot() }, nil
 		}
 		release()
+		endRoot()
+		stage := "profile.read.wait"
+		if mode == lockExclusive {
+			stage = "profile.write.wait"
+		}
+		endProfileWait := progress.Measure(ctx, stage)
 		notify, err := wait(ctx, path)
+		endProfileWait()
 		if err != nil {
 			return nil, err
 		}

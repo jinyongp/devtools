@@ -44,7 +44,7 @@ func acquirePassiveFilePair(ctx context.Context, path string) (func(), error) {
 				return file, nil
 			}
 			if finishWait == nil {
-				finishWait = reportLockWait(ctx, path)
+				finishWait = reportLockWait(ctx, path, lockShared)
 			}
 			timer := time.NewTimer(10 * time.Millisecond)
 			select {

@@ -10,6 +10,28 @@ from unittest import mock
 
 import run
 import automation
+import concurrent_edits
+
+
+class ConcurrentEditsTests(unittest.TestCase):
+    def test_failed_batches_do_not_improve_latency(self):
+        stats = concurrent_edits.summary([{"complete": False, "seconds": .001},
+                                          {"complete": True, "seconds": 2, "requests": [{}, {}]}])
+        self.assertEqual(stats["median"], 2)
+        self.assertEqual(stats["failed_batches"], 1)
+        self.assertEqual(stats["throughput"], 1)
+        self.assertNotIn("median", concurrent_edits.summary([{"complete": False}]))
+
+    def test_measure_requires_owned_fixture_and_checks_persisted_title(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaises(RuntimeError):
+                concurrent_edits.measure("unused", root, ["one"], "edit", False)
+            (root / ".devtools-perf").touch()
+            with mock.patch.object(concurrent_edits, "call", side_effect=[
+                    {"revision": 1}, {"item": {"id": "one"}}, {"item": {"title": "lost"}}]):
+                result = concurrent_edits.measure("unused", root, ["one"], "edit", False)
+            self.assertFalse(result["complete"])
 
 
 class AutomationMeasurementTests(unittest.TestCase):

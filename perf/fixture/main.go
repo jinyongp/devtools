@@ -124,7 +124,7 @@ func seed(root string, size, history, bodyKiB, completed int, attachTasks bool) 
 	if err := taskStore.PublishStagedHeld(staged); err != nil {
 		return err
 	}
-	return json.NewEncoder(os.Stdout).Encode(map[string]any{"task_id": ids[0], "workstream_id": workstreamID, "task_ids": planTasks, "revision": len(j.Events), "size": size, "history": history, "body_kib": bodyKiB, "completed_workstreams": completed, "attach_tasks": attachTasks})
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{"task_id": ids[0], "all_task_ids": ids, "workstream_id": workstreamID, "task_ids": planTasks, "revision": len(j.Events), "size": size, "history": history, "body_kib": bodyKiB, "completed_workstreams": completed, "attach_tasks": attachTasks})
 }
 
 // Keep bodies distinct between documents/workstreams so storage benchmarks

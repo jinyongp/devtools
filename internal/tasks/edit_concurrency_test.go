@@ -36,6 +36,11 @@ func TestEditWriteFailureAndReceiptRecovery(t *testing.T) {
 	if e != nil || retry["replayed"] != true || num(retry, "revision") != num(first, "revision") {
 		t.Fatal("receipt recovery", e)
 	}
+	delete(r.Options, "if-revision")
+	r.Options["if-match"] = protocol.EditToken(false, state.Revision, "task", w)
+	if _, e := s.Execute(context.Background(), r); e == nil || e.Code != "request_conflict" {
+		t.Fatal("receipt accepted another condition", e)
+	}
 }
 
 func TestCommittedEditErrorRecoversReceipt(t *testing.T) {

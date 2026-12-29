@@ -57,6 +57,7 @@ type MigrationResult struct {
 }
 type Input struct {
 	Revision      string
+	IfMatch       string
 	PreviewDigest string
 	DryRun        bool
 	Format        bool
@@ -175,6 +176,12 @@ func Evaluate(ctx context.Context, path string, in Input) (out any, editErr *pro
 		}
 		editErr.Details["target"] = target
 	}()
+	if _, e := protocol.ParseEditCondition(in.Revision, in.IfMatch); e != nil {
+		return nil, e
+	}
+	if in.IfMatch != "" && (in.Migrate || in.Format) {
+		return nil, failure("invalid_argument", "whole_file_revision_required", nil)
+	}
 	if in.Format && in.Migrate {
 		return nil, failure("invalid_argument", "conflicting_inputs", nil)
 	}

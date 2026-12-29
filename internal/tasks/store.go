@@ -245,6 +245,9 @@ type Request struct {
 }
 
 func (s Store) Execute(ctx context.Context, r Request) (Object, *protocol.Error) {
+	if _, e := protocol.ParseEditCondition(r.Options["if-revision"], r.Options["if-match"]); e != nil {
+		return nil, e
+	}
 	return s.execute(ctx, r, false)
 }
 
@@ -270,6 +273,9 @@ func (s Store) execute(ctx context.Context, r Request, exclusive bool) (Object, 
 	def := Find(r.Action)
 	if def == nil {
 		return nil, failure("invalid_argument", "Unknown task action.")
+	}
+	if r.Options["if-match"] != "" && !def.Revision && r.Action != "validation.basis" {
+		return nil, failure("invalid_argument", "This action does not accept --if-match.")
 	}
 	if def.Target && r.Target == "" {
 		return nil, failure("invalid_argument", "Provide a target UUID.")

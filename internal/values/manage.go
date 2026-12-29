@@ -52,6 +52,7 @@ type Change struct {
 	RequestID  string          `json:"request_id"`
 	CreateOnly bool            `json:"create_only,omitempty"`
 	Generate   *GenerateChange `json:"generate,omitempty"`
+	IfMatch    string          `json:"if_match,omitempty"`
 }
 type GenerateChange struct {
 	Replace bool `json:"replace"`
@@ -181,6 +182,9 @@ func (s Store) inspect(ctx context.Context, env string, exclusive bool) (Managed
 // state and a metadata-only retry receipt under the common maintenance lock.
 func (s Store) Apply(ctx context.Context, c Change) (ChangeResult, *protocol.Error) {
 	out := ChangeResult{Profile: s.Profile}
+	if c.IfMatch != "" {
+		return out, protocol.NewError("invalid_argument", "Legacy storage requires a whole revision.", 2, nil)
+	}
 	if !project.ValidProfile(s.Profile) || !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`).MatchString(c.RequestID) || c.Revision == "" {
 		return out, protocol.NewError("invalid_argument", "Provide profile, revision and request UUID.", 2, nil)
 	}

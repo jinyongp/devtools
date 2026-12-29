@@ -328,8 +328,11 @@ func (s Store) execute(ctx context.Context, r Request, exclusive bool) (Object, 
 		return nil, failure("invalid_argument", "Provide a UUID request-id.")
 	}
 	access := maintenance.ProfileWrite
+	var candidate *preparedWrite
 	if exclusive {
 		access = maintenance.ProfileMaintenance
+	} else {
+		candidate = s.prepareWrite(ctx, r)
 	}
 	releaseGate, gateErr := maintenance.AcquireProfile(ctx, maintenance.Root(s.Directory), s.path()+".lock", access)
 	if gateErr != nil {
@@ -353,7 +356,10 @@ func (s Store) execute(ctx context.Context, r Request, exclusive bool) (Object, 
 	var snapshot materializedState
 	var snapshotState *State
 	var snapshotErr error
-	if probed.V3 != nil {
+	if !candidate.current(probed) {
+		candidate = nil
+	}
+	if probed.V3 != nil && candidate == nil {
 		// One validated snapshot belongs to this exclusive-lock transaction.
 		// Pending recovery updates coordination files and the WAL; apply its
 		// recovered tail to this snapshot afterward instead of decoding it again.
@@ -375,7 +381,12 @@ func (s Store) execute(ctx context.Context, r Request, exclusive bool) (Object, 
 		storage taskStorageInfo
 		err     *protocol.Error
 	)
-	if probed.V3 != nil {
+	if candidate != nil {
+		if e := cleanupPendingOrphans(*probed.V3, ""); e != nil {
+			return nil, storageErrorAt("recover_pending", "task_wal", e)
+		}
+		storage, state = probed, candidate.base
+	} else if probed.V3 != nil {
 		storage = probed
 		current, needsCheckpoint, currentErr := loadMutationV3Snapshot(*probed.V3, snapshot, snapshotState, snapshotErr)
 		if currentErr != nil {
@@ -527,7 +538,14 @@ func (s Store) execute(ctx context.Context, r Request, exclusive bool) (Object, 
 		prepared = state.clone()
 		prepared.applyUpgrade(state.upgradeEvent())
 	}
-	events, result, credential, err := prepared.prepare(r, contextLookup)
+	var events []Event
+	var result Object
+	var credential string
+	if candidate != nil && candidate.run == contextRunID {
+		events, result, credential = candidate.events, candidate.result, candidate.credential
+	} else {
+		events, result, credential, err = prepared.prepare(r, contextLookup)
+	}
 	if err != nil {
 		return nil, prepared.explain(r, err, s.Profile)
 	}

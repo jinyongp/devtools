@@ -24,6 +24,8 @@ type readPoint struct {
 	store         Store
 	info          taskStorageInfo
 	wal, snapshot os.FileInfo
+	incomplete    bool
+	frames        int
 }
 
 func readInfo(path string) (os.FileInfo, error) {
@@ -162,8 +164,9 @@ func (p *readPoint) load(ctx context.Context, history bool) (*State, error) {
 		var snap materializedState
 		if err := decodeStoredDocument(p.reader(ctx, p.info.V3.Snapshot, p.snapshot, 0), &snap); err == nil {
 			if state, err := snap.state(p.store.Profile); err == nil && state.Version == JournalVersion {
-				_, err = p.scan(ctx, snap.WALOffset, func(frame walFrame) error { return p.apply(ctx, state, frame) })
+				scan, err := p.scan(ctx, snap.WALOffset, func(frame walFrame) error { p.frames++; return p.apply(ctx, state, frame) })
 				if err == nil {
+					p.incomplete = scan.IncompleteTail
 					state.checkpoint = &checkpointBasis{root: p.info.V3.Root, walOffset: snap.WALOffset, lastEventAt: snap.LastEventAt, historyComplete: state.historyComplete}
 					return state, nil
 				}

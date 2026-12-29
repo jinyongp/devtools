@@ -250,25 +250,13 @@ func (store Store) Query(ctx context.Context, q Query) (Object, *protocol.Error)
 		}
 	}
 
-	release, gateErr := maintenance.AcquireProfile(ctx, maintenance.Root(store.Directory), store.path()+".lock", maintenance.ProfileQuery)
-	if gateErr != nil {
-		return nil, store.queryGateError(ctx, gateErr)
-	}
-	defer release()
-
 	historyRequired := q.Options["at-revision"] != "" || cmd == "export" || cmd == "history" || cmd == "checkpoint list"
-	var s *State
-	var e *protocol.Error
-	if historyRequired {
-		s, e = store.loadHistory()
-	} else {
-		s, e = store.loadCurrent()
-	}
+	s, e := store.readState(ctx, historyRequired, maintenance.ProfileQuery)
 	if e != nil {
 		return nil, e
 	}
 	if cmd == "context" && !s.historyComplete {
-		s, e = store.loadHistory()
+		s, e = store.readState(ctx, true, maintenance.ProfileQuery)
 		if e != nil {
 			return nil, e
 		}

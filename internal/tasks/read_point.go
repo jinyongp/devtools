@@ -10,6 +10,7 @@ import (
 	"github.com/jinyongp/devtools/internal/maintenance"
 	"github.com/jinyongp/devtools/internal/platformfs"
 	"github.com/jinyongp/devtools/internal/profilekey"
+	"github.com/jinyongp/devtools/internal/progress"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/storageupgrade"
 )
@@ -183,7 +184,9 @@ func (s Store) readState(ctx context.Context, history bool, access maintenance.P
 		if e != nil {
 			return nil, e
 		}
+		endDecode := progress.Measure(ctx, "task.decode")
 		state, err := p.load(ctx, history)
+		endDecode()
 		if ctx.Err() != nil {
 			return nil, protocol.ContextError(ctx.Err())
 		}

@@ -164,12 +164,7 @@ func (s Store) ReadHeld(ctx context.Context) (*State, *protocol.Error) {
 }
 
 func (s Store) ReadCurrent(ctx context.Context) (*State, *protocol.Error) {
-	release, e := maintenance.AcquireProfile(ctx, maintenance.Root(s.Directory), s.path()+".lock", maintenance.ProfileQuery)
-	if e != nil {
-		return nil, s.queryGateError(ctx, e)
-	}
-	defer release()
-	return s.loadCurrent()
+	return s.readState(ctx, false, maintenance.ProfileQuery)
 }
 
 // ReadCurrentHeld requires the caller to hold the data-root maintenance gate.
@@ -295,26 +290,8 @@ func (s Store) execute(ctx context.Context, r Request, exclusive bool) (Object, 
 		}
 	}
 	preview := r.Action == "workstream.edited" && r.Options["dry-run"] == "true"
-	access := maintenance.ProfileWrite
 	if preview {
-		access = maintenance.ProfileQuery
-	} else if exclusive {
-		access = maintenance.ProfileMaintenance
-	}
-	releaseGate, gateErr := maintenance.AcquireProfile(ctx, maintenance.Root(s.Directory), s.path()+".lock", access)
-	if gateErr != nil {
-		return nil, s.queryGateError(ctx, gateErr)
-	}
-	defer func() {
-		if releaseGate != nil {
-			releaseGate()
-		}
-	}()
-	if failure := profilekey.CheckStorageAddress(ctx, maintenance.Root(s.Directory), s.Profile); failure != nil {
-		return nil, failure
-	}
-	if preview {
-		state, e := s.loadCurrent()
+		state, e := s.ReadCurrent(ctx)
 		if e != nil {
 			return nil, e
 		}
@@ -342,10 +319,29 @@ func (s Store) execute(ctx context.Context, r Request, exclusive bool) (Object, 
 		out["action_ids"] = []string{}
 		out["request_id"] = r.Options["request-id"]
 		out["replayed"] = false
+		if err := protocol.ContextError(ctx.Err()); err != nil {
+			return nil, err
+		}
 		return out, nil
 	}
 	if !validID(r.Options["request-id"]) {
 		return nil, failure("invalid_argument", "Provide a UUID request-id.")
+	}
+	access := maintenance.ProfileWrite
+	if exclusive {
+		access = maintenance.ProfileMaintenance
+	}
+	releaseGate, gateErr := maintenance.AcquireProfile(ctx, maintenance.Root(s.Directory), s.path()+".lock", access)
+	if gateErr != nil {
+		return nil, s.queryGateError(ctx, gateErr)
+	}
+	defer func() {
+		if releaseGate != nil {
+			releaseGate()
+		}
+	}()
+	if failure := profilekey.CheckStorageAddress(ctx, maintenance.Root(s.Directory), s.Profile); failure != nil {
+		return nil, failure
 	}
 	if orphanErr := s.CollectOrphanGenerationsHeld(); orphanErr != nil {
 		return nil, storageErrorAt("collect_orphans", "task_store", orphanErr)

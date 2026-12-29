@@ -22,6 +22,7 @@ func (a *App) registerImport() {
 	command := Command{Name: "import", Description: "Import dotenv values atomically; new keys default to secret. Return metadata only.", Options: options,
 		Output: object(map[string]any{"profile": stringSchema(), "env": stringSchema(), "dry_run": map[string]any{"type": "boolean"}, "changed": map[string]any{"type": "boolean"}, "applicable": map[string]any{"type": "boolean"}, "items": map[string]any{"type": "array", "items": item}, "warnings": warningsSchema(), "bundle": stringSchema()}, "profile", "env", "dry_run", "changed", "applicable", "items"), Run: a.importCommand}
 	guardMutation(&command, false)
+	command.Output["properties"].(map[string]any)["apply_token"] = editTokenSchema()
 	a.commands = append(a.commands, command)
 }
 
@@ -62,23 +63,24 @@ func (a *App) importCommand(ctx context.Context, streams IO, request Request) (a
 	overwrite := request.Options["overwrite"] == "true"
 	var items []values.ImportItem
 	changed, applicable := false, true
-	var revision string
+	var revision, applyToken string
 	var replayed bool
-	if bundle := request.Options["bundle"]; bundle != "" || guarded {
+	if bundle := request.Options["bundle"]; bundle != "" || guarded || dryRun && len(parsed) <= 5000 && len(input) <= 500000 {
 		expected, id := request.Options["revision"], request.Options["request-id"]
-		if !guarded {
+		if !guarded && !dryRun {
 			view, e := store.Inspect(ctx, env)
 			if e != nil {
 				return nil, e
 			}
 			expected, id = view.Revision, tasks.ID()
 		}
-		result, e := store.Apply(ctx, values.Change{Action: "import", Env: env, Revision: expected, RequestID: id, Import: &values.BatchImport{LayerOnly: true, Content: input, Variables: request.ListOptions["var"], Overwrite: overwrite, Preview: dryRun, Bundle: bundle}})
+		result, e := store.Apply(ctx, values.Change{Action: "import", Env: env, Revision: expected, IfMatch: request.Options["if-match"], RequestID: id, Import: &values.BatchImport{LayerOnly: true, Content: input, Variables: request.ListOptions["var"], Overwrite: overwrite, Preview: dryRun, Bundle: bundle}})
 		if e != nil {
 			return nil, e
 		}
 		items, changed, applicable = result.Items, result.Changed, result.Applicable
 		revision, replayed = result.Revision, result.Replayed
+		applyToken = result.ApplyToken
 	} else if dryRun {
 		items, applicable, err = store.PlanImport(ctx, parsed, request.ListOptions["var"], env, overwrite)
 	} else {
@@ -89,6 +91,9 @@ func (a *App) importCommand(ctx context.Context, streams IO, request Request) (a
 		return nil, err
 	}
 	result := map[string]any{"profile": store.Profile, "env": env, "dry_run": dryRun, "changed": changed, "applicable": applicable, "items": items}
+	if applyToken != "" {
+		result["apply_token"] = applyToken
+	}
 	if guarded {
 		result["revision"], result["replayed"] = revision, replayed
 	}

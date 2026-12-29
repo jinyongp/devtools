@@ -172,7 +172,27 @@ func optionRules(c *Command) []staticOptionRule {
 	add := func(kind, id, message string, tests ...optionTest) {
 		rules = append(rules, staticOptionRule{id: strings.ReplaceAll(c.Name, " ", ".") + "." + id, kind: kind, message: message, tests: tests})
 	}
+	for _, option := range c.Options {
+		if option.Name == "if-match" && !strings.HasPrefix(c.Name, "task ") {
+			add("forbid", "edit-condition", "Choose --if-match or --revision.", supplied("if-match"), supplied("revision"))
+			switch {
+			case c.Name == "secret generate":
+				add("one", "generate-condition", "Generation requires --if-match or --revision.", supplied("if-match"), supplied("revision"))
+			case strings.HasPrefix(c.Name, "bundle "), (strings.HasPrefix(c.Name, "config ") || strings.HasPrefix(c.Name, "command ")) && !strings.HasSuffix(c.Name, " add"):
+				add("when_any", "publish-condition", "Preview with --dry-run or publish with --if-match or --revision.", without(activated("dry-run")), supplied("if-match"), supplied("revision"))
+			}
+		}
+		if option.Name == "create-only" {
+			add("when_any", "create-condition", "--create-only requires --if-match or --revision.", supplied("create-only"), supplied("if-match"), supplied("revision"))
+		}
+	}
 	switch c.Name {
+	case "values revision":
+		add("forbid", "target", "Choose one target.", supplied("bundle"), supplied("target-env"))
+		for _, name := range []string{"bundle", "target-env"} {
+			add("forbid", "target-"+name, "Choose a key, an environment or a bundle.", supplied(name), supplied("key"))
+			add("forbid", "layer-"+name, "Use --env only for a value layer.", supplied(name), supplied("env"))
+		}
 	case "init":
 		add("forbid", "interaction-selection", "Choose either --interactive or --no-interactive.", supplied("interactive"), supplied("no-interactive"))
 	case "profile export", "profile import":

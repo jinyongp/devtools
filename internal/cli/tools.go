@@ -117,7 +117,7 @@ func (a *App) registerTools() {
 			}
 			guardMutation(&command, false)
 		} else {
-			command.Output = object(map[string]any{"profile": stringSchema(), "items": map[string]any{"type": "array", "items": stringSchema()}}, "profile", "items")
+			command.Output = object(map[string]any{"env_tokens": editTokensSchema(), "profile": stringSchema(), "items": map[string]any{"type": "array", "items": stringSchema()}}, "profile", "items")
 		}
 		command.Run = func(ctx context.Context, streams IO, request Request) (any, *protocol.Error) {
 			guarded, err := mutationGuard(request.Options)
@@ -129,15 +129,15 @@ func (a *App) registerTools() {
 				return nil, err
 			}
 			if action == "list" {
-				state, err := store.ReadForQuery(ctx)
+				state, err := store.Inspect(ctx, "")
 				if err != nil {
 					a.scopeQueryRemedy(err, "")
 					return nil, err
 				}
-				return map[string]any{"profile": store.Profile, "items": state.EnvNames()}, nil
+				return map[string]any{"profile": store.Profile, "items": state.Envs, "env_tokens": state.EnvTokens}, nil
 			}
 			if guarded {
-				return store.Apply(ctx, values.Change{Action: "env." + action, Env: request.Args[0], Revision: request.Options["revision"], RequestID: request.Options["request-id"]})
+				return store.Apply(ctx, values.Change{Action: "env." + action, Env: request.Args[0], IfMatch: request.Options["if-match"], Revision: request.Options["revision"], RequestID: request.Options["request-id"]})
 			}
 			result, err := store.Mutate(ctx, values.Change{Action: "env." + action, Env: request.Args[0]}, nil)
 			return changedResult(store.Profile, result.Changed), err
@@ -207,7 +207,7 @@ func (a *App) valueCommand(ctx context.Context, streams IO, request Request, kin
 		}
 	}
 	if guarded {
-		change := values.Change{Action: string(kind) + "." + action, Key: request.Args[0], Env: env, Revision: request.Options["revision"], RequestID: request.Options["request-id"], CreateOnly: request.Options["create-only"] == "true"}
+		change := values.Change{Action: string(kind) + "." + action, Key: request.Args[0], Env: env, IfMatch: request.Options["if-match"], Revision: request.Options["revision"], RequestID: request.Options["request-id"], CreateOnly: request.Options["create-only"] == "true"}
 		if action == "set" {
 			change.Value = &value
 		}

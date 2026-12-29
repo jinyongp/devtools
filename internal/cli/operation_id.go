@@ -9,19 +9,13 @@ import (
 // An operation ID is generated at execution, never while parsing or validating
 // guidance. Selector options do not have this policy.
 type operationIDPolicy struct {
-	when *optionTest
+	when []optionTest
 }
 
 const operationIDWorkflow = "Omit --request-id for a new operation; the CLI generates and returns it. For an uncertain response, reuse the original ID and identical input with --request-id. Save an explicit UUID before execution when recovery must survive losing the entire response."
 
 func requestIDOption(pattern string, when ...optionTest) Option {
-	if len(when) > 1 {
-		panic("operation request ID accepts one trigger")
-	}
-	policy := &operationIDPolicy{}
-	if len(when) == 1 {
-		policy.when = &when[0]
-	}
+	policy := &operationIDPolicy{when: when}
 	return Option{Name: "request-id", Pattern: pattern, OperationID: policy, Description: "Optional operation UUID; generated when omitted. Reuse the returned ID and identical input after an uncertain response."}
 }
 
@@ -38,13 +32,24 @@ func operationIDPolicyFor(c Command) *operationIDPolicy {
 // cannot supply the caller's revision or authorize application of a preview.
 func operationIDRules(c Command) []staticOptionRule {
 	policy := operationIDPolicyFor(c)
-	if policy == nil || policy.when == nil || policy.when.mode != "present" || policy.when.negated {
+	if policy == nil || len(policy.when) == 0 {
 		return nil
 	}
+	names := make([]string, 0, len(policy.when))
+	for _, trigger := range policy.when {
+		if trigger.mode != "present" || trigger.negated {
+			return nil
+		}
+		names = append(names, "--"+trigger.name)
+	}
+	kind := "when"
+	if len(names) > 1 {
+		kind = "when_any"
+	}
 	return []staticOptionRule{{
-		id: strings.ReplaceAll(c.Name, " ", ".") + ".request-id-scope", kind: "when",
-		message: "--request-id requires --" + policy.when.name + ".",
-		tests:   []optionTest{supplied("request-id"), *policy.when},
+		id: strings.ReplaceAll(c.Name, " ", ".") + ".request-id-scope", kind: kind,
+		message: "--request-id requires " + strings.Join(names, " or ") + ".",
+		tests:   append([]optionTest{supplied("request-id")}, policy.when...),
 	}}
 }
 
@@ -56,7 +61,14 @@ func operationIDResultContract(c *Command) {
 
 func prepareOperationID(c Command, r *Request) string {
 	policy := operationIDPolicyFor(c)
-	if policy == nil || policy.when != nil && !policy.when.matches(*r) {
+	if policy == nil {
+		return ""
+	}
+	active := len(policy.when) == 0
+	for _, trigger := range policy.when {
+		active = active || trigger.matches(*r)
+	}
+	if !active {
 		return ""
 	}
 	id := r.Options["request-id"]

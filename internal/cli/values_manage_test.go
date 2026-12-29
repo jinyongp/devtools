@@ -27,6 +27,7 @@ func TestGuardedInputsRejectBeforeReading(t *testing.T) {
 	app := testApp(t)
 	revision, id := strings.Repeat("a", 64), tasks.ID()
 	for _, flags := range [][]string{
+		{"--revision", revision, "--if-match", "dvt1.e.0." + revision}, {"--if-match", "invalid"},
 		{"--revision", revision, "--request-id", "not-a-uuid"}, {"--request-id", id}, {"--create-only"},
 		{"--create-only=false"}, {"--revision", revision, "--request-id", id, "--file", "unused"},
 	} {
@@ -47,6 +48,43 @@ func TestGuardedInputsRejectBeforeReading(t *testing.T) {
 		if code, _, diagnostic := invoke(t, app, "", args...); code != 2 || !strings.Contains(diagnostic, "invalid_argument") {
 			t.Fatal("writer allowed half a guard", code)
 		}
+	}
+}
+
+func TestScopedValuesCLI(t *testing.T) {
+	app := testApp(t)
+	run := func(args ...string) map[string]any {
+		t.Helper()
+		return outputData(t, app, append(args, "--profile", "app"))
+	}
+	observe := func(args ...string) string {
+		return run(append([]string{"values", "revision"}, args...)...)["edit_token"].(string)
+	}
+	run("env", "create", "local", "--if-match", observe("--target-env", "local"))
+	token := observe("--key", "URL", "--env", "local")
+	run("var", "set", "OTHER", "--value", "one")
+	args := []string{"var", "set", "URL", "--env", "local", "--value", "local", "--if-match", token, "--create-only"}
+	id := run(args...)["request_id"].(string)
+	if run(append(args, "--request-id", id)...)["replayed"] != true {
+		t.Fatal("missing replay")
+	}
+	run("var", "unset", "URL", "--env", "local", "--if-match", observe("--key", "URL", "--env", "local"))
+	run("env", "remove", "local", "--if-match", run("env", "list")["env_tokens"].(map[string]any)["local"].(string))
+	file := filepath.Join(privateTempDir(t), "test.env")
+	if e := os.WriteFile(file, []byte("ENTRY=public\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	batch := []string{"import", "--file", file, "--var", "ENTRY"}
+	apply := run(append(batch, "--dry-run")...)["apply_token"].(string)
+	run("var", "set", "OTHER", "--value", "two")
+	run(append(batch, "--if-match", apply)...)
+	run("bundle", "set", "web", "--key", "ENTRY", "--if-match", observe("--bundle", "web"))
+	rename := []string{"bundle", "rename", "web", "renamed"}
+	preview := run(append(rename, "--dry-run")...)
+	run("var", "set", "OTHER", "--value", "three")
+	run(append(rename, "--if-match", preview["apply_token"].(string))...)
+	if run("bundle", "list")["bundle_tokens"].(map[string]any)["renamed"] == nil {
+		t.Fatal("missing bundle")
 	}
 }
 

@@ -173,6 +173,31 @@ func TestResponseSchemaResolvesNestedDiagnosticDefinitions(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+func TestScopedConfigCLI(t *testing.T) {
+	app := testApp(t)
+	t.Chdir(privateTempDir(t))
+	if e := os.WriteFile("devtools.toml", []byte("profile='sample'\n[commands.dev]\nexec=['node']\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	current := outputData(t, app, []string{"config", "inspect"})
+	command := current["edit_tokens"].(map[string]any)["commands"].(map[string]any)["dev"].(string)
+	body := `{"operations":[{"op":"tool.add","name":"other","value":{}}]}`
+	code, out, diag := invoke(t, app, body, "config", "edit", "--stdin", "--dry-run")
+	if code != 0 {
+		t.Fatal(diag)
+	}
+	var preview struct{ Data map[string]any }
+	if e := json.Unmarshal([]byte(out), &preview); e != nil {
+		t.Fatal(e)
+	}
+	if code, _, diag = invoke(t, app, `{"exec":["node","app.js"]}`, "command", "update", "dev", "--stdin", "--if-match", command); code != 0 {
+		t.Fatal(diag)
+	}
+	if code, _, diag = invoke(t, app, body, "config", "edit", "--stdin", "--if-match", preview.Data["apply_token"].(string)); code != 0 {
+		t.Fatal(diag)
+	}
+}
+
 func TestConfigCLIJourney(t *testing.T) {
 	app := testApp(t)
 	root := privateTempDir(t)

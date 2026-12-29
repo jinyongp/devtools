@@ -47,6 +47,15 @@ func (s ModernStore) Inspect(ctx context.Context, env string) (ManagedView, *pro
 		return out, VaultError(ctx, err)
 	}
 	out.Bundles = append([]vault.Bundle{}, p.Bundles...)
+	scope := s.editScope(p, exists, time.Now())
+	out.EnvTokens = map[string]string{}
+	out.BundleTokens = map[string]string{}
+	for _, env := range p.Envs {
+		out.EnvTokens[env] = scope.environment(env)
+	}
+	for _, b := range p.Bundles {
+		out.BundleTokens[b.Name] = scope.bundle(b.Name)
+	}
 	ids := map[string]string{}
 	for _, v := range p.Values {
 		ids[v.Name] = v.ID
@@ -59,7 +68,7 @@ func (s ModernStore) Inspect(ctx context.Context, env string) (ManagedView, *pro
 			return out, e
 		}
 		for _, metadata := range entries {
-			item := ManagedItem{Metadata: metadata, ValueID: ids[metadata.Key]}
+			item := ManagedItem{Metadata: metadata, ValueID: ids[metadata.Key], EditToken: scope.slot(metadata.Key, env, true)}
 			if kind == Variable {
 				if value, _, e := state.GetVariable(metadata.Key, env); e == nil {
 					item.Value = &value

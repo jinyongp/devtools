@@ -21,19 +21,23 @@ import (
 )
 
 type ManagedItem struct {
-	ValueID string `json:"value_id,omitempty"`
+	EditToken string `json:"edit_token,omitempty"`
+	ValueID   string `json:"value_id,omitempty"`
 	Metadata
 	Value *string `json:"value,omitempty"`
 }
 type ManagedView struct {
-	Bundles           []vault.Bundle `json:"bundles"`
-	PublicPrefixes    []string       `json:"public_prefixes"`
-	IntegrityVerified bool           `json:"integrity_verified"`
-	Profile           string         `json:"profile"`
-	Env               string         `json:"env"`
-	Envs              []string       `json:"envs"`
-	Revision          string         `json:"revision"`
-	Items             []ManagedItem  `json:"items"`
+	EditToken         string            `json:"edit_token,omitempty"`
+	EnvTokens         map[string]string `json:"env_tokens,omitempty"`
+	BundleTokens      map[string]string `json:"bundle_tokens,omitempty"`
+	Bundles           []vault.Bundle    `json:"bundles"`
+	PublicPrefixes    []string          `json:"public_prefixes"`
+	IntegrityVerified bool              `json:"integrity_verified"`
+	Profile           string            `json:"profile"`
+	Env               string            `json:"env"`
+	Envs              []string          `json:"envs"`
+	Revision          string            `json:"revision"`
+	Items             []ManagedItem     `json:"items"`
 }
 type BundleChange struct {
 	Name    string   `json:"name"`

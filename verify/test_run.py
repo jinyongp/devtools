@@ -155,10 +155,11 @@ class ScenarioTimeoutTest(unittest.TestCase):
 class ScenarioProxyCleanupTest(unittest.TestCase):
     def daemon(self, home, root):
         """A process that looks like the installed proxy daemon of one data root."""
+        # A macOS framework Python replaces argv[0] with its own path; a shell keeps it.
         process = subprocess.Popen(
-            [str(home / ".local/bin/devtools"), "-c", "import time; print('up', flush=True); time.sleep(60)",
-             "__proxy-serve", str(root), "attempt"],
-            executable=sys.executable, stdout=subprocess.PIPE, text=True)
+            [str(home / ".local/bin/devtools"), "-c", "echo up; read -r _", "__proxy-serve", str(root), "attempt"],
+            executable="/bin/bash", stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(process.stdin.close)
         self.addCleanup(process.stdout.close)
         self.addCleanup(process.wait)
         self.addCleanup(process.kill)

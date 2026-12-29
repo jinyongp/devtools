@@ -70,8 +70,7 @@ func (s *State) affectedCompletions(e Event) []string {
 }
 
 // assessTargets includes the selected workstreams and their prerequisites.
-// Never install a partial result on a mutable state. DefinitionChanges still
-// compares full profiles to account for external dependents.
+// Never install a partial result on a mutable state.
 func (s *State) assessTargets(targets []string) map[string]Assessment {
 	if s.assessments != nil || s.Version != JournalVersion {
 		return s.Assessments()
@@ -117,4 +116,38 @@ func (s *State) assessTargets(targets []string) map[string]Assessment {
 	}
 	scope := &State{Items: items, Runs: s.Runs, Tracking: s.Tracking, Version: s.Version, Revision: s.Revision}
 	return scope.Assessments()
+}
+
+func editScopes(before, after *State, owners []string) (*State, *State) {
+	edges := map[string][]string{}
+	for _, state := range []*State{before, after} {
+		for _, w := range state.Items {
+			if w.Kind == "workstream" {
+				for _, dep := range w.Depends {
+					edges[w.ID] = append(edges[w.ID], dep)
+					edges[dep] = append(edges[dep], w.ID)
+				}
+			}
+		}
+	}
+	pending := append([]string{}, owners...)
+	seen := map[string]bool{}
+	for len(pending) != 0 {
+		id := pending[0]
+		pending = pending[1:]
+		if !seen[id] {
+			seen[id] = true
+			pending = append(pending, edges[id]...)
+		}
+	}
+	scope := func(s *State) *State {
+		items := map[string]*Item{}
+		for id, i := range s.Items {
+			if seen[id] || seen[i.Workstream] || i.Kind == "validation" && seen[s.validationWorkstream(i)] {
+				items[id] = i
+			}
+		}
+		return &State{Items: items, Runs: s.Runs, Tracking: s.Tracking, Version: s.Version, Revision: s.Revision}
+	}
+	return scope(before), scope(after)
 }

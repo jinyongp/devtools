@@ -282,6 +282,54 @@ func (s *State) AtRevision(revision int) (*State, *protocol.Error) {
 	return out, nil
 }
 
+// A projection fork shares immutable history and runs. Only edit evaluation
+// and the pre-append item comparison may use it, never event reduction.
+func (s *State) itemFork() *State {
+	if s.Version != JournalVersion {
+		return s.clone()
+	}
+	out := *s
+	out.Items, out.Tracking = copyMap(s.Items), copyMap(s.Tracking)
+	out.readIndex, out.assessments = nil, nil
+	return &out
+}
+
+func (s *State) detachItem(source *State, id string) *Item {
+	if i := source.Items[id]; i != nil && s.Items[id] == i {
+		s.Items[id] = copyItem(i)
+		s.Tracking[id] = copyDefinition(source.Tracking[id])
+	}
+	return s.Items[id]
+}
+
+func (s *State) beforeAppend(events []Event) *State {
+	out := s.itemFork()
+	for _, e := range events {
+		i := out.detachItem(s, e.Target)
+		switch e.Action {
+		case "workstream.edited":
+			for _, p := range objects(e.Data, "patches") {
+				out.detachItem(s, str(p, "id"))
+			}
+		case "task.attach", "task.detach", "task.add":
+			if i != nil {
+				out.detachItem(s, i.Workstream)
+			}
+			out.detachItem(s, str(e.Data, "workstream_id"))
+		case "workstream.cancel":
+			for id, t := range s.Items {
+				if t.Workstream == e.Target && t.State == "open" {
+					out.detachItem(s, id)
+				}
+			}
+		}
+		for _, id := range s.affectedCompletions(e) {
+			out.detachItem(s, id)
+		}
+	}
+	return out
+}
+
 func (s *State) clone() *State {
 	out := NewState()
 	out.Revision, out.Version = s.Revision, s.Version

@@ -556,7 +556,7 @@ func (s Store) execute(ctx context.Context, r Request, exclusive bool) (Object, 
 		return nil, protocol.ContextError(ctx.Err())
 	}
 	previousRevision := state.Revision
-	before := state.clone()
+	before := state.beforeAppend(events)
 	ids := []string{}
 	committedEvents := make([]Event, 0, len(events)+1)
 	if len(events) > 0 && state.Version == 1 {
@@ -661,7 +661,8 @@ func changedItemIDs(before, after *State) []string {
 	}
 	ids := []string{}
 	for id := range seen {
-		if !sameJSON(before.Items[id], after.Items[id]) || !sameJSON(before.Tracking[id], after.Tracking[id]) {
+		if before.Items[id] != after.Items[id] && !sameJSON(before.Items[id], after.Items[id]) ||
+			before.Tracking[id] != after.Tracking[id] && !sameJSON(before.Tracking[id], after.Tracking[id]) {
 			ids = append(ids, id)
 		}
 	}

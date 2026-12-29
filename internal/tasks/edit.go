@@ -53,12 +53,12 @@ func EvaluateEdit(before *State, target string, body Object, allocations map[int
 	if before.Version == 1 {
 		revision++
 	}
-	s := before.clone()
+	s := before.itemFork()
 	if s.Version == 1 {
 		s.applyUpgrade(s.upgradeEvent())
 		before = s.clone()
 	}
-	w = s.Items[w.ID]
+	w = s.detachItem(before, w.ID)
 	wb := s.definition(w.ID)
 	created := map[int]string{}
 	lifecycle := map[string]string{}
@@ -172,6 +172,7 @@ func EvaluateEdit(before *State, target string, body Object, allocations map[int
 			if owner != target {
 				return nil, editError(op.Index, "Item belongs to another workstream.")
 			}
+			item = s.detachItem(before, id)
 		}
 		if contains([]string{"remove", "restore"}, action) {
 			identity := id
@@ -411,6 +412,7 @@ func EvaluateEdit(before *State, target string, body Object, allocations map[int
 		}
 		if !sameJSON(keys, arr(i.Props, "acceptance_keys")) {
 			effects = append(effects, Object{"target_id": i.ID, "field": "acceptance_keys", "before": arr(i.Props, "acceptance_keys"), "after": keys})
+			i = s.detachItem(before, i.ID)
 			i.Props["acceptance_keys"] = keys
 		}
 		if i.Kind == "task" {
@@ -428,7 +430,7 @@ func EvaluateEdit(before *State, target string, body Object, allocations map[int
 			}
 			if !sameJSON(deps, i.Depends) {
 				effects = append(effects, Object{"target_id": i.ID, "field": "depends_on", "before": i.Depends, "after": deps})
-				i.Depends = deps
+				s.detachItem(before, i.ID).Depends = deps
 			}
 		}
 	}
@@ -475,6 +477,9 @@ func EvaluateEdit(before *State, target string, body Object, allocations map[int
 	// Apply semantic epochs once per item, using the final candidate definition.
 	for _, i := range s.List("") {
 		old := before.Items[i.ID]
+		if old == i {
+			continue
+		}
 		b := s.definition(i.ID)
 		if i.Kind == "validation" && old != nil && (old.Props["required"] != false) != (i.Props["required"] != false) {
 			effects = append(effects, Object{"target_id": i.ID, "field": "required", "before": old.Props["required"] != false, "after": i.Props["required"] != false})
@@ -503,9 +508,10 @@ func EvaluateEdit(before *State, target string, body Object, allocations map[int
 		}
 	}
 	s.assessments = nil
-	impact := DefinitionChanges(before, s)
+	impact := DefinitionChanges(before, s, target)
 	for _, id := range impact {
 		if i := s.Items[id]; i != nil && i.Kind == "workstream" && before.Assessment(id).CompletionStatus == "current" {
+			s.detachItem(before, id)
 			s.definition(id).CloseEpoch = revision
 		}
 	}
@@ -513,6 +519,9 @@ func EvaluateEdit(before *State, target string, body Object, allocations map[int
 	patches := []Object{}
 	for _, i := range s.List("") {
 		old := before.Items[i.ID]
+		if old == i {
+			continue
+		}
 		props := Object{}
 		for k, v := range i.Props {
 			if old == nil || !sameJSON(old.Props[k], v) {

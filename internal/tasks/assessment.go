@@ -304,9 +304,12 @@ func keyed(items []Object, key string) Object {
 func (s *State) Assessment(id string) Assessment { return s.Assessments()[id] }
 func (s *State) CanClaim(id string) bool         { return s.Assessment(id).Ready }
 
-// DefinitionChanges compares all signatures so external workstream dependents
-// are included as well as direct task successors in either graph.
-func DefinitionChanges(before, after *State) []string {
+// A scoped edit can change either side of an edge. Use the same union of
+// connected workstreams for both projections, including removed edges.
+func DefinitionChanges(before, after *State, owners ...string) []string {
+	if len(owners) > 0 && before.Version == JournalVersion && after.Version == JournalVersion {
+		before, after = editScopes(before, after, owners)
+	}
 	a, b := before.Assessments(), after.Assessments()
 	ids := []string{}
 	for id, old := range a {

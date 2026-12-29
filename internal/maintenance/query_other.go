@@ -12,3 +12,7 @@ func AcquireQuery(ctx context.Context, root string) (func(), error) {
 func LockQueryShared(ctx context.Context, path string) (func(), error) {
 	return LockShared(ctx, path)
 }
+
+func tryProfileQuery(ctx context.Context, path string) (func(), bool, error) {
+	return tryLockPair(ctx, path, lockShared)
+}

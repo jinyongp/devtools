@@ -145,12 +145,12 @@ func safeApply(s *State, e Event) (err error) {
 	return nil
 }
 func (s Store) Read(ctx context.Context) (*State, *protocol.Error) {
-	release, e := maintenance.AcquireShared(ctx, maintenance.Root(s.Directory))
+	release, e := maintenance.AcquireProfile(ctx, maintenance.Root(s.Directory), s.path()+".lock", maintenance.ProfileRead)
 	if e != nil {
 		return nil, gateError(ctx, e)
 	}
 	defer release()
-	return s.ReadHeld(ctx)
+	return s.loadHistory()
 }
 
 // ReadHeld requires the caller to hold the data-root maintenance gate and adds
@@ -168,12 +168,12 @@ func (s Store) ReadHeld(ctx context.Context) (*State, *protocol.Error) {
 }
 
 func (s Store) ReadCurrent(ctx context.Context) (*State, *protocol.Error) {
-	release, e := maintenance.AcquireQuery(ctx, maintenance.Root(s.Directory))
+	release, e := maintenance.AcquireProfile(ctx, maintenance.Root(s.Directory), s.path()+".lock", maintenance.ProfileQuery)
 	if e != nil {
 		return nil, s.queryGateError(ctx, e)
 	}
 	defer release()
-	return s.ReadCurrentHeld(ctx)
+	return s.loadCurrent()
 }
 
 // ReadCurrentHeld requires the caller to hold the data-root maintenance gate.
@@ -252,24 +252,6 @@ func (s Store) Execute(ctx context.Context, r Request) (Object, *protocol.Error)
 }
 
 func (s Store) execute(ctx context.Context, r Request, exclusive bool) (Object, *protocol.Error) {
-	var releaseGate func()
-	var gateErr error
-	if exclusive {
-		releaseGate, gateErr = maintenance.AcquireExclusive(ctx, maintenance.Root(s.Directory))
-	} else {
-		releaseGate, gateErr = maintenance.AcquireShared(ctx, maintenance.Root(s.Directory))
-	}
-	if gateErr != nil {
-		return nil, gateError(ctx, gateErr)
-	}
-	defer func() {
-		if releaseGate != nil {
-			releaseGate()
-		}
-	}()
-	if failure := profilekey.CheckStorageAddress(ctx, maintenance.Root(s.Directory), s.Profile); failure != nil {
-		return nil, failure
-	}
 	def := Find(r.Action)
 	if def == nil {
 		return nil, failure("invalid_argument", "Unknown task action.")
@@ -316,12 +298,26 @@ func (s Store) execute(ctx context.Context, r Request, exclusive bool) (Object, 
 			return nil, inputGuidance(r, e)
 		}
 	}
-	if r.Action == "workstream.edited" && r.Options["dry-run"] == "true" {
-		profileRelease, lockErr := LockShared(ctx, s.path()+".lock")
-		if lockErr != nil {
-			return nil, gateError(ctx, lockErr)
+	preview := r.Action == "workstream.edited" && r.Options["dry-run"] == "true"
+	access := maintenance.ProfileWrite
+	if preview {
+		access = maintenance.ProfileQuery
+	} else if exclusive {
+		access = maintenance.ProfileMaintenance
+	}
+	releaseGate, gateErr := maintenance.AcquireProfile(ctx, maintenance.Root(s.Directory), s.path()+".lock", access)
+	if gateErr != nil {
+		return nil, s.queryGateError(ctx, gateErr)
+	}
+	defer func() {
+		if releaseGate != nil {
+			releaseGate()
 		}
-		defer profileRelease()
+	}()
+	if failure := profilekey.CheckStorageAddress(ctx, maintenance.Root(s.Directory), s.Profile); failure != nil {
+		return nil, failure
+	}
+	if preview {
 		state, e := s.loadCurrent()
 		if e != nil {
 			return nil, e
@@ -355,15 +351,6 @@ func (s Store) execute(ctx context.Context, r Request, exclusive bool) (Object, 
 	if !validID(r.Options["request-id"]) {
 		return nil, failure("invalid_argument", "Provide a UUID request-id.")
 	}
-	releaseProfile, e := LockExclusive(ctx, s.path()+".lock")
-	if e != nil {
-		return nil, gateError(ctx, e)
-	}
-	defer func() {
-		if releaseProfile != nil {
-			releaseProfile()
-		}
-	}()
 	if orphanErr := s.CollectOrphanGenerationsHeld(); orphanErr != nil {
 		return nil, storageErrorAt("collect_orphans", "task_store", orphanErr)
 	}
@@ -414,8 +401,6 @@ func (s Store) execute(ctx context.Context, r Request, exclusive bool) (Object, 
 			return nil, err
 		}
 		if !exclusive {
-			releaseProfile()
-			releaseProfile = nil
 			releaseGate()
 			releaseGate = nil
 			return s.execute(ctx, r, true)

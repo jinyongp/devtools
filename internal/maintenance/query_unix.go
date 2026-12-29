@@ -112,18 +112,34 @@ func openQueryFile(path string) (*os.File, error) {
 // or opening them for writing. A missing pair requires preparation; it is never
 // evidence that a lease is free. The returned gate has the ordinary EX lifetime.
 func TryQueryExclusive(ctx context.Context, path string) (func(), bool, error) {
+	return tryQueryPair(ctx, path, lockExclusive)
+}
+
+func tryProfileQuery(ctx context.Context, path string) (func(), bool, error) {
+	release, ok, err := tryQueryPair(ctx, path, lockShared)
+	if !errors.Is(err, os.ErrNotExist) {
+		return release, ok, err
+	}
+	release, ok, err = tryLockPair(ctx, path, lockShared)
+	if err != nil && ctx.Err() == nil {
+		err = &QueryPreparationError{State: "initialization_required", Cause: err}
+	}
+	return release, ok, err
+}
+
+func tryQueryPair(ctx context.Context, path string, mode lockMode) (func(), bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
 	if err := platformfs.CheckDirectory(filepath.Dir(path)); err != nil {
 		return nil, false, queryProbeError(err)
 	}
-	turnstile, acquired, err := tryQueryFileLock(ctx, path+".turnstile")
+	turnstile, acquired, err := tryQueryFileLock(ctx, path+".turnstile", mode)
 	if err != nil || !acquired {
 		return nil, false, queryProbeError(err)
 	}
 	defer unlockFile(turnstile)
-	gate, acquired, err := tryQueryFileLock(ctx, path)
+	gate, acquired, err := tryQueryFileLock(ctx, path, mode)
 	if err != nil || !acquired {
 		return nil, false, queryProbeError(err)
 	}
@@ -137,7 +153,7 @@ func queryProbeError(err error) error {
 	return err
 }
 
-func tryQueryFileLock(ctx context.Context, path string) (*lockedFile, bool, error) {
+func tryQueryFileLock(ctx context.Context, path string, mode lockMode) (*lockedFile, bool, error) {
 	file, err := openQueryFile(path)
 	if err != nil {
 		return nil, false, err
@@ -147,7 +163,7 @@ func tryQueryFileLock(ctx context.Context, path string) (*lockedFile, bool, erro
 			_ = file.Close()
 			return nil, false, err
 		}
-		err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err = syscall.Flock(int(file.Fd()), flockMode(mode))
 		if errors.Is(err, syscall.EINTR) {
 			continue
 		}

@@ -140,18 +140,22 @@ func AcquireShared(ctx context.Context, root string) (func(), error) {
 // storage validation. Contention is distinct from cancellation or unsafe storage;
 // ACL inspection latency is never mistaken for contention by an artificial timer.
 func TryLockExclusive(ctx context.Context, path string) (func(), bool, error) {
+	return tryLockPair(ctx, path, lockExclusive)
+}
+
+func tryLockPair(ctx context.Context, path string, mode lockMode) (func(), bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
 	if err := ensurePrivateLockDirectory(filepath.Dir(path)); err != nil {
 		return nil, false, err
 	}
-	turnstile, acquired, err := tryAcquireFileLock(ctx, path+".turnstile", lockExclusive)
+	turnstile, acquired, err := tryAcquireFileLock(ctx, path+".turnstile", mode)
 	if err != nil || !acquired {
 		return nil, false, err
 	}
 	defer unlockFile(turnstile)
-	gate, acquired, err := tryAcquireFileLock(ctx, path, lockExclusive)
+	gate, acquired, err := tryAcquireFileLock(ctx, path, mode)
 	if err != nil || !acquired {
 		return nil, false, err
 	}

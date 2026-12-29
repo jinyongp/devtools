@@ -175,6 +175,30 @@ func (a *editAttempt) evaluate(ctx context.Context, path string, in Input) (out 
 			target = map[string]any{"kind": "config", "name": project.Filename}
 		}
 		target["config_path"] = path
+		if editErr.Code == "config_revision_conflict" {
+			kind := "revision"
+			if in.IfMatch != "" {
+				kind = "target"
+			}
+			switch editErr.Details["reason"] {
+			case "declaration_changed":
+				editErr.Message = "The selected declaration or its references changed. Inspect the project and review the declaration again."
+			case "preview_changed":
+				kind = "preview"
+				editErr.Message = "The reviewed changes or affected commands changed. Preview the edit again before saving."
+			case "file_replaced", "target_changed":
+				editErr.Message = "The project file was replaced during editing. Inspect the current file before saving."
+			}
+			if kind == "target" && len(in.Operations) == 1 {
+				d := resource(in.Operations[0])
+				if d[0] != "" {
+					editErr.Details["sources"] = []configcontract.Source{{Kind: "config", Path: d[:]}}
+				}
+			}
+			editErr.Details["facts"] = map[string]any{"condition_kind": kind}
+			editErr.Details["retry"] = "after_refresh"
+			editErr.Details["remedies"] = []protocol.Remedy{protocol.LocalAction([]string{"devtools", "config", "inspect", "--dir", filepath.Dir(path)}, nil, "Read the current declarations and review affected commands before applying the edit.", "read").Remedy(protocol.InvocationContext{})}
+		}
 		if sources, ok := editErr.Details["sources"].([]configcontract.Source); ok {
 			for i, source := range sources {
 				if observed != nil && source.Kind == "config" && source.Offset == nil {

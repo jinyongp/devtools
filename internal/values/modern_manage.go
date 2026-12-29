@@ -298,7 +298,7 @@ func (s ModernStore) replayHeld(ctx context.Context, c Change, p *vault.Profile,
 }
 
 func (s ModernStore) Apply(ctx context.Context, c Change) (outResult ChangeResult, condition *protocol.Error) {
-	defer func() { Recover(condition, s.root(), s.Profile, c.Env, c.RequestID, s.Invocation) }()
+	defer func() { s.recoverChange(condition, c) }()
 	out := ChangeResult{Profile: s.Profile}
 	if _, e := protocol.ParseEditCondition(c.Revision, c.IfMatch); e != nil {
 		return out, e

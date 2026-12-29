@@ -63,8 +63,19 @@ func (s *State) explain(r Request, e *protocol.Error, profile string) *protocol.
 	e.Details["condition_code"] = e.Code
 	e.Details["current_revision"] = s.Revision
 	if e.Code == "revision_conflict" {
+		e.Details["retry"] = "after_refresh"
 		if expected, err := strconv.Atoi(r.Options["if-revision"]); err == nil {
-			e.Details["facts"] = map[string]any{"expected_revision": expected}
+			e.Details["facts"] = map[string]any{"expected_revision": expected, "condition_kind": "revision"}
+		} else if c, err := protocol.ParseEditCondition("", r.Options["if-match"]); err == nil && c.Match != "" {
+			facts := map[string]any{"expected_revision": c.Position, "condition_kind": "target"}
+			if c.Preview {
+				facts["condition_kind"] = "preview"
+				e.Message = "The reviewed operation or its impact changed. Preview the edit again before saving."
+			}
+			if s.edits != nil && s.edits.conflictField != "" {
+				facts["field"] = s.edits.conflictField
+			}
+			e.Details["facts"] = facts
 		}
 	}
 	ids := arr(Object(e.Details), "ids")
@@ -93,7 +104,9 @@ func (s *State) explain(r Request, e *protocol.Error, profile string) *protocol.
 			argv = append(argv, "context")
 		}
 		argv = append(argv, i.ID, "--profile", profile)
-		if len(a.Blockers) == 0 {
+		if e.Code == "revision_conflict" {
+			remedies = append(remedies, protocol.LocalAction(argv, nil, "Read the target again. Review changes before submitting a new request with a fresh condition and UUID.", "read").Remedy(protocol.InvocationContext{}))
+		} else if len(a.Blockers) == 0 {
 			remedies = append(remedies, protocol.LocalAction(argv, nil, "Read the current item and its blocking conditions.", "read").Remedy(protocol.InvocationContext{}))
 		} else {
 			for _, blocker := range a.Blockers {

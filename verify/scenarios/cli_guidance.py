@@ -54,6 +54,42 @@ assert remedy["effect"] == "read" and not remedy["required_inputs"]
 assert str(root_b) in remedy["argv"]
 status = api(*remedy["argv"][1:], cwd=home)["item"]
 assert status["state"] == "uninitialized"
+
+# Reopen the actual target from another directory. Only confirmed conflicts
+# use a new request id and a new observation.
+scope = ["--profile", "edits", "--isolated-root", str(root_b)]
+api("env", "create", "local", *scope)
+slot = ["var", "set", "URL", "--env", "local", *scope]
+seen = api("values", "revision", "--env", "local", "--key", "URL", *scope)
+api(*slot, "--value", "other")
+failure = api(*slot, "--value", "draft", "--if-match", seen["edit_token"], expected=3)
+assert failure["details"]["facts"]["condition_kind"] == "target"
+refresh = failure["details"]["remedies"][0]["argv"]
+assert all(arg in refresh for arg in (str(root_b), "URL", "local", "edits"))
+now = api(*refresh[1:], cwd=home)
+api(*slot, "--value", "draft", "--if-match", now["edit_token"])
+assert api("var", "get", "URL", "--env", "local", *scope)["value"] == "draft"
+item = api("task", "add", "--title", "first", *scope)["item"]["id"]
+seen = api("task", "show", item, *scope)["edit_token"]
+update = ["task", "update", item, *scope]
+api(*update, "--title", "other", "--if-match", seen)
+failure = api(*update, "--title", "draft", "--if-match", seen, expected=3)
+assert failure["details"]["facts"]["field"] == "title"
+now = api(*failure["details"]["remedies"][0]["argv"][1:], cwd=home)
+api(*update, "--title", "draft", "--if-match", now["edit_token"])
+assert api("task", "show", item, *scope)["item"]["title"] == "draft"
+
+edit_project = home / "edit project"
+edit_project.mkdir()
+(edit_project / "devtools.toml").write_text("profile='edits'\n[commands.web]\nexec=['node']\n")
+seen = api("config","inspect",cwd=edit_project)["edit_tokens"]["commands"]["web"]
+update = ["command","update","web","--dir",str(edit_project),"--stdin"]
+api(*update,"--if-match",seen,body='{"exec":["node","other"]}')
+failure = api(*update,"--if-match",seen,body='{"exec":["node","draft"]}',expected=3)
+now = api(*failure["details"]["remedies"][0]["argv"][1:],cwd=home)
+api(*update,"--if-match",now["edit_tokens"]["commands"]["web"],body='{"exec":["node","draft"]}')
+assert api("config","inspect",cwd=edit_project)["document"]["commands"]["web"]["exec"] == ["node","draft"]
+
 failure = api("run", "--isolated-root", str(root_b), "missing", expected=127)
 assert failure["details"]["target"]["directory"] == str(project)
 assert failure["details"]["target"]["profile"] == "guidance"

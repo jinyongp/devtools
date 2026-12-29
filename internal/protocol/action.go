@@ -93,7 +93,7 @@ func ActionBindings(argv []string) map[string]string {
 		}
 		name, value, inline := strings.Cut(word, "=")
 		switch name {
-		case "--isolated-root", "--profile", "--env", "--bundle", "--request-id", "--if-revision", "--revision", "--at-revision", "--expected-run", "--workstream", "--apply", "--preview-digest", "--protection", "--from-backend", "--backend", "--kind", "--dir":
+		case "--isolated-root", "--profile", "--env", "--bundle", "--request-id", "--if-match", "--target-env", "--key", "--if-revision", "--revision", "--at-revision", "--expected-run", "--workstream", "--apply", "--preview-digest", "--protection", "--from-backend", "--backend", "--kind", "--dir":
 			if !inline && i+1 < len(argv) {
 				value = argv[i+1]
 			}

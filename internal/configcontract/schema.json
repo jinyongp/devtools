@@ -2165,6 +2165,7 @@
         "state": {
           "type": "string"
         },
+        "condition_kind": {"enum":["target","revision","preview"]},
         "expected_revision": {
           "anyOf": [{"$ref": "#/$defs/Revision"}, {"type": "integer", "minimum": 0}]
         },

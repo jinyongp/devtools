@@ -2,6 +2,62 @@ package values
 
 import "github.com/jinyongp/devtools/internal/protocol"
 
+func (s ModernStore) recoverChange(e *protocol.Error, c Change) {
+	if e == nil {
+		return
+	}
+	Recover(e, s.root(), s.Profile, c.Env, c.RequestID, s.Invocation)
+	if e.Code != "revision_conflict" {
+		return
+	}
+	kind := "target"
+	if c.Revision != "" {
+		kind = "revision"
+	} else if match, err := protocol.ParseEditCondition("", c.IfMatch); err == nil && match.Preview {
+		kind = "preview"
+	}
+	e.Details["facts"] = map[string]any{"condition_kind": kind}
+	if kind == "revision" {
+		return
+	}
+	args := []string{"devtools", "values", "revision", "--profile", s.Profile}
+	message := "Review the current target. Use a new edit condition and UUID for a revised request."
+	switch {
+	case c.Bundle != nil:
+		e.Message = "The selected bundle, destination or membership changed. Review the bundle and preview the edit again."
+		args = append(args, "--bundle", c.Bundle.Name)
+	case c.Import != nil:
+		e.Message = "The selected keys, import options or bundle changed. Review the input and repeat the import preview."
+		args = []string{"devtools", "import", "--profile", s.Profile, "--dry-run"}
+		if c.Env != "" {
+			args = append(args, "--env", c.Env)
+		}
+		if c.Import.Bundle != "" {
+			args = append(args, "--bundle", c.Import.Bundle)
+		}
+		if c.Import.Overwrite {
+			args = append(args, "--overwrite")
+		}
+		for _, key := range c.Import.Variables {
+			args = append(args, "--var", key)
+		}
+		e.Details["remedies"] = []protocol.Remedy{protocol.LocalAction(args, []string{"file"}, "Preview the original input file and review the new classification before applying it.", "read").Remedy(s.Invocation)}
+		return
+	case c.Key != "":
+		e.Message = "The value slot, its inherited source or its profile identity changed. Review the current layer before saving."
+		args = append(args, "--key", c.Key)
+		if c.Env != "" {
+			args = append(args, "--env", c.Env)
+		}
+	case c.Action == "env.create" || c.Action == "env.remove":
+		e.Message = "The selected environment or its contents changed. Review the environment before saving."
+		args = append(args, "--target-env", c.Env)
+	default:
+		return
+	}
+	e.Details["remedies"] = []protocol.Remedy{protocol.LocalAction(args, nil, message, "read").Remedy(s.Invocation)}
+}
+
 // Recover annotates known conditions using the store that observed them. Reading
 // the key slot here never starts a session or attempts native authentication.
 func Recover(e *protocol.Error, root, profile, env, requestID string, scope protocol.InvocationContext) {

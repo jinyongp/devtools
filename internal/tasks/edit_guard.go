@@ -11,6 +11,9 @@ func editConflict() *protocol.Error {
 }
 
 func (s *State) checkEdit(r Request) *protocol.Error {
+	if s.edits != nil {
+		s.edits.conflictField = ""
+	}
 	c, e := protocol.ParseEditCondition(r.Options["if-revision"], r.Options["if-match"])
 	if e != nil {
 		return e

@@ -28,6 +28,9 @@ func conciseError(e map[string]any, inputs []InputHint) cliui.Document {
 	phase, _ := details["phase"].(string)
 	field, _ := facts["field"].(string)
 	var guidance string
+	if text(facts["condition_kind"]) == "target" && field != "" {
+		guidance = fmt.Sprintf("Review the changed field ‘%s’ before saving the draft.", field)
+	}
 	if phase == "parse" {
 		for _, input := range inputs {
 			if input.Name != field {

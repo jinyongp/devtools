@@ -90,7 +90,8 @@ func (m *valueScope) sameSelection(latest *valueScope, c Change, input map[strin
 
 // Mutate accepts only replayable, already consumed input. Update remains a
 // single execution of arbitrary callback code, including on contention.
-func (s ModernStore) Mutate(ctx context.Context, c Change, initial *Observation) (ChangeResult, *protocol.Error) {
+func (s ModernStore) Mutate(ctx context.Context, c Change, initial *Observation) (_ ChangeResult, condition *protocol.Error) {
+	defer func() { s.recoverChange(condition, c) }()
 	var result ChangeResult
 	if c.Revision != "" || c.IfMatch != "" || c.RequestID != "" || c.Bundle != nil || c.Generate != nil || c.Action == "secret.generate" || c.CreateOnly {
 		return result, protocol.NewError("invalid_argument", "Use Apply for a managed change.", 2, nil)

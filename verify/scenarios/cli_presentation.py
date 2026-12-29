@@ -266,14 +266,20 @@ assert code == 0, (code, output, error)
 task_locks = list((progress_root / 'data/tasks').glob('p1-*.json.lock'))
 assert len(task_locks) == 1, task_locks
 with task_locks[0].open('rb') as lock:
-    fcntl.flock(lock, fcntl.LOCK_EX)
-    for command, stage in [(('list',), 'read'), (('add', '--title', 'never-published'), 'write')]:
+    # A writer first captures a shared read point. A shared holder lets
+    # preparation finish, then blocks only exclusive publication.
+    add = ('add', '--title', 'never-published')
+    for command, stage, mode in [(('list',), 'read', fcntl.LOCK_EX),
+                                 (add, 'read', fcntl.LOCK_EX),
+                                 (add, 'write', fcntl.LOCK_SH)]:
+        fcntl.flock(lock, mode)
         code, output, error = call('--format', 'text', '--isolated-root', str(progress_root),
                                    'task', *command, '--profile', 'progress-check',
                                    tty_out=True, tty_err=True, interrupt_after=.7)
         assert code == 130 and not output and f'profile {stage}' in error, (code, error)
         assert 'never-published' not in error and 'private-task-sentinel' not in error
         assert error.count(hide_cursor) == error.count(show_cursor) == 1, error
+    fcntl.flock(lock, fcntl.LOCK_EX)
     code, output, error = call('--format', 'json', *progress_args, '--timeout', '700ms')
     result = json.loads(error)['error']
     report = result['details']['report']

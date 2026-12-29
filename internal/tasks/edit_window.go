@@ -9,11 +9,12 @@ import (
 // The log is derived for one observed request boundary. It contains no
 // values, and need not be persisted or trusted across generations.
 type editWindow struct {
-	compareBasis bool
-	baseline     map[string]Assessment
-	from         int
-	split        bool
-	last         map[string]map[string]int
+	conflictField string
+	compareBasis  bool
+	baseline      map[string]Assessment
+	from          int
+	split         bool
+	last          map[string]map[string]int
 }
 
 func compareBasis(action string) bool {
@@ -45,6 +46,7 @@ func (w *editWindow) changed(id string, fields ...string) bool {
 	}
 	for _, field := range fields {
 		if w.last[id][field] > w.from {
+			w.conflictField, _, _ = strings.Cut(field, ":")
 			return true
 		}
 	}

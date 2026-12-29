@@ -33,7 +33,10 @@ func commitActiveV3(resolution v3Resolution, state *State, events []Event, previ
 		startOffset = state.checkpoint.walOffset
 	}
 	var prepareErr error
-	if startOffset < 0 {
+	if state.observation != nil && state.observation.verified {
+		// refresh checked the complete captured tail and pending manifest
+		// while holding this transaction's writer lock.
+	} else if startOffset < 0 {
 		prepareErr = prepareWALForMutation(resolution)
 	} else {
 		prepareErr = prepareWALForMutationAtOffset(resolution, startOffset)
@@ -89,6 +92,14 @@ func commitActiveV3(resolution v3Resolution, state *State, events []Event, previ
 	}
 	if err := removePendingTree(resolution, requestID); err != nil {
 		return err
+	}
+	if p := state.observation; p != nil && p.verified {
+		p.verified = false
+		if info, err := readInfo(resolution.WAL); err == nil && checkpointDue(p.frames+1, info.Size()-startOffset) {
+			p.wal = info
+			p.checkpointDue = true
+		}
+		return nil
 	}
 	return checkpointV3(resolution, state)
 }

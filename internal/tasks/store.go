@@ -409,6 +409,7 @@ func (s Store) publish(ctx context.Context, r Request, def *Definition, abbrevia
 			return nil, storageErrorAt("recover_pending", "task_wal", e)
 		}
 		storage, state = probed, candidate.base
+		state.observation.verified = true
 	} else if probed.V3 != nil {
 		storage = probed
 		current, needsCheckpoint, currentErr := loadMutationV3Snapshot(*probed.V3, snapshot, snapshotState, snapshotErr)
@@ -661,13 +662,21 @@ func (s Store) publish(ctx context.Context, r Request, def *Definition, abbrevia
 	}
 	// The durable write owns its outcome from here. Cancellation cannot
 	// turn a committed or indeterminate result into a pre-commit failure.
-	defer progress.Measure(ctx, "task.publish")()
+	endPublish := progress.Measure(ctx, "task.publish")
 	if storage.V3 != nil {
-		if err := commitActiveV3(*storage.V3, state, committedEvents, previousRevision, r.Options["request-id"], fingerprint, contextHash, result, newContexts, s.commitV3); err != nil {
+		err := commitActiveV3(*storage.V3, state, committedEvents, previousRevision, r.Options["request-id"], fingerprint, contextHash, result, newContexts, s.commitV3)
+		endPublish()
+		if err != nil {
 			return nil, storageErrorAt("commit_wal", "task_wal", err)
+		}
+		if p := state.observation; p != nil && p.checkpointDue {
+			releaseGate()
+			releaseGate = nil
+			s.checkpointAfterAppend(ctx, state, p)
 		}
 		return result, nil
 	}
+	defer endPublish()
 	if err := s.migrateToV3(j, state, storage, previousRevision, r.Options["request-id"], triggerContextHash); err != nil {
 		return nil, storageErrorAt("migrate_storage", "task_store", err)
 	}

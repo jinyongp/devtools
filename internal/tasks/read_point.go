@@ -21,11 +21,12 @@ var errReadChanged = errors.New("task generation or file changed during read")
 // before handing bytes to the decoder, including on Windows where a long
 // lived handle could otherwise prevent replacement or generation cleanup.
 type readPoint struct {
-	store         Store
-	info          taskStorageInfo
-	wal, snapshot os.FileInfo
-	incomplete    bool
-	frames        int
+	store                   Store
+	info                    taskStorageInfo
+	wal, snapshot           os.FileInfo
+	incomplete              bool
+	frames                  int
+	verified, checkpointDue bool
 }
 
 func readInfo(path string) (os.FileInfo, error) {

@@ -11,9 +11,7 @@ import (
 )
 
 // Reuse only the checkpoint metadata from this request's validated snapshot.
-// Execute holds the profile exclusive lock from this load through commit; the
-// WAL tail is still scanned before each checkpoint decision. This avoids a
-// second decode/checksum of all retained document bodies during one mutation.
+// The commit path binds validated tails to the writer's final observation.
 type checkpointBasis struct {
 	root            string
 	walOffset       int64
@@ -91,9 +89,7 @@ func loadCurrentV3Snapshot(resolution v3Resolution, snapshot materializedState, 
 			if applyErr == nil && current.Revision == revision {
 				current.checkpoint = &checkpointBasis{root: resolution.Root, walOffset: snapshot.WALOffset,
 					lastEventAt: snapshot.LastEventAt, historyComplete: current.historyComplete}
-				needsCheckpoint := scan.IncompleteTail ||
-					len(scan.Frames) >= CheckpointMaxFrames ||
-					scan.ValidOffset-snapshot.WALOffset >= CheckpointMaxTailBytes
+				needsCheckpoint := scan.IncompleteTail || checkpointDue(len(scan.Frames), scan.ValidOffset-snapshot.WALOffset)
 				// Version 1 assessments derive their upgrade baseline from full
 				// history. Keep the rare restored-v1 path correct by replaying
 				// the WAL from zero until the first real upgrade mutation.

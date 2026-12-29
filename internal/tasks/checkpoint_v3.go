@@ -1,11 +1,13 @@
-//go:build !windows
-
 package tasks
 
 import (
 	"errors"
 	"os"
 )
+
+func checkpointDue(frames int, bytes int64) bool {
+	return frames >= CheckpointMaxFrames || bytes >= CheckpointMaxTailBytes
+}
 
 func checkpointV3(resolution v3Resolution, state *State) error {
 	info, err := os.Stat(resolution.WAL)
@@ -41,7 +43,7 @@ func checkpointV3(resolution v3Resolution, state *State) error {
 				needsCheckpoint = true
 			case scan.IncompleteTail:
 				return errors.New("cannot checkpoint incomplete WAL")
-			case len(scan.Frames) >= CheckpointMaxFrames || walSize-snapshot.WALOffset >= CheckpointMaxTailBytes:
+			case checkpointDue(len(scan.Frames), walSize-snapshot.WALOffset):
 				needsCheckpoint = true
 			}
 		}

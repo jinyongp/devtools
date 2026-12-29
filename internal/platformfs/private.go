@@ -162,6 +162,12 @@ func (r *Root) WriteFile(ctx context.Context, name string, body []byte, replace 
 // WriteStream publishes a private file only after the entire callback and
 // flush succeed. The writer is valid only for the duration of the callback.
 func (r *Root) WriteStream(ctx context.Context, name string, replace bool, write func(io.WriteSeeker) error) (err error) {
+	return r.WriteStreamGuarded(ctx, name, replace, write, nil)
+}
+
+// WriteStreamGuarded closes and syncs the temporary file before letting
+// guard recheck ownership and run the atomic replacement under its lock.
+func (r *Root) WriteStreamGuarded(ctx context.Context, name string, replace bool, write func(io.WriteSeeker) error, guard func(func() error) error) (err error) {
 	defer func() { err = fsError("write_file", name, "", err) }()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -195,5 +201,9 @@ func (r *Root) WriteStream(ctx context.Context, name string, replace bool, write
 	if err != nil {
 		return err
 	}
-	return publish(ctx, tempPath, path, replace)
+	commit := func() error { return publish(ctx, tempPath, path, replace) }
+	if guard != nil {
+		return guard(commit)
+	}
+	return commit()
 }

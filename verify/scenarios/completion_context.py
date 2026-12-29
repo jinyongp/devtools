@@ -147,9 +147,9 @@ def measure_zsh_completion(execution_id, seeded_ended_records, every_batch=False
     finally:
         os.close(slave)
 
-    def read_until(pattern):
+    def read_until(pattern, timeout=5):
         output = bytearray()
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if select.select([master], [], [], .1)[0]:
                 data = os.read(master, 8192)
@@ -189,7 +189,8 @@ bindkey '^G' report-buffer
 print -r -- $'\nDVT_READY'
 """
         os.write(master, setup.encode())
-        read_until(re.compile(rb"\r\nDVT_READY\r\n"))
+        # compinit scans every installed completion function, which is slow on a cold disk.
+        read_until(re.compile(rb"\r\nDVT_READY\r\n"), timeout=60)
         rendered_buffer = re.compile(rb"\r\nDVT_BUFFER:([^\r\n]*)\r\n")
         expected_buffer = ("dvt process stop " + execution_id).encode()
         percentiles = []

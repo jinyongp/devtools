@@ -151,9 +151,9 @@ for shell in ('bash', 'zsh', 'fish'):
             os.close(slave)
         print('Interactive Bash started', flush=True)
 
-        def read_until(marker):
+        def read_until(marker, timeout=5):
             output = b''
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + timeout
             while marker not in output and time.monotonic() < deadline:
                 if select.select([master], [], [], .1)[0]:
                     output += os.read(master, 8192)
@@ -165,7 +165,7 @@ for shell in ('bash', 'zsh', 'fish'):
                      "; devtools() { printf '\\nREVIEW_RESULT:%s:%s\\n' \"$#\" \"$2\"; }; "
                      "printf '\\nREVIEW_READY\\n'\n")
             os.write(master, setup.encode())
-            read_until(b'\r\nREVIEW_READY\r\n')
+            read_until(b'\r\nREVIEW_READY\r\n', timeout=60)
             print('Interactive Bash completion ready', flush=True)
             for prefix, expected in [
                 ('@docs/d', '@docs/dev'), ('@@docs/d', '@@docs/dev'),

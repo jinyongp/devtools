@@ -299,11 +299,15 @@ func (s FileStore) publicationFiles(ctx context.Context, c *Catalog, p *Profile,
 	if err := p.Verify(key); err != nil {
 		return nil, err
 	}
-	if err := c.Sign(s.CatalogKey); err != nil {
-		return nil, err
-	}
 	pb, err := p.Encode()
 	if err != nil {
+		return nil, err
+	}
+	return s.encodedPublicationFiles(ctx, c, p, pb, extra)
+}
+
+func (s FileStore) encodedPublicationFiles(ctx context.Context, c *Catalog, p *Profile, pb []byte, extra map[string][]byte) (map[string][]byte, error) {
+	if err := c.Sign(s.CatalogKey); err != nil {
 		return nil, err
 	}
 	cb, err := json.Marshal(c)

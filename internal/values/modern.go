@@ -211,27 +211,44 @@ func hasSecret(state *State) bool {
 }
 
 func (s ModernStore) publishHeld(ctx context.Context, p *vault.Profile, key, master *vault.Material, vaultID string) error {
-	if err := ctx.Err(); err != nil {
+	publish, err := s.preparePublication(p, key, master, vaultID)
+	if err != nil {
 		return err
 	}
+	return publish(ctx, nil)
+}
+
+func (s ModernStore) preparePublication(p *vault.Profile, key, master *vault.Material, vaultID string) (func(context.Context, map[string][]byte) error, error) {
 	if master != nil {
-		return (vault.FileStore{Root: s.root(), VaultID: vaultID, CatalogKey: master}).PublishManagedHeld(ctx, p, key)
+		return (vault.FileStore{Root: s.root(), VaultID: vaultID, CatalogKey: master}).PrepareManaged(p, key)
 	}
 	if p.Sealed {
-		return vault.ErrLocked
+		return nil, vault.ErrLocked
 	}
 	data, err := p.Encode()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	files, err := profilekey.Replacement(s.Directory, s.Profile, "values", data)
-	if err != nil {
-		return vault.ErrRecovery
-	}
-	if err = vault.AddCommitHint(files, p); err != nil {
-		return err
-	}
-	return maintenance.Replace(s.root(), files)
+	header := *p
+	return func(ctx context.Context, extra map[string][]byte) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		files, err := profilekey.Replacement(s.Directory, s.Profile, "values", data)
+		if err != nil {
+			return vault.ErrRecovery
+		}
+		if err = vault.AddCommitHint(files, &header); err != nil {
+			return err
+		}
+		for path, body := range extra {
+			if _, exists := files[path]; exists {
+				return vault.ErrInvalid
+			}
+			files[path] = body
+		}
+		return maintenance.Replace(s.root(), files)
+	}, nil
 }
 
 var errUnchanged = errors.New("mutation unchanged")
@@ -295,6 +312,13 @@ func (s ModernStore) updateOnce(ctx context.Context, change func(*Editor) (bool,
 	if promoted {
 		key = editor.key
 	}
+	var publish func(context.Context, map[string][]byte) error
+	if changed {
+		publish, err = s.preparePublication(p, key, master, vaultID)
+		if err != nil {
+			return false, VaultError(ctx, err)
+		}
+	}
 	if s.beforeCommit != nil {
 		s.beforeCommit()
 	}
@@ -323,7 +347,7 @@ func (s ModernStore) updateOnce(ctx context.Context, change func(*Editor) (bool,
 	if !changed {
 		return false, nil
 	}
-	if err = s.publishHeld(ctx, p, key, master, vaultID); err != nil {
+	if err = publish(ctx, nil); err != nil {
 		return false, VaultError(ctx, err)
 	}
 	return true, nil

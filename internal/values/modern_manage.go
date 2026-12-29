@@ -449,6 +449,59 @@ func (s ModernStore) applyOnce(ctx context.Context, c Change, retry *bool) (Chan
 	if editor.promoted {
 		key = editor.key
 	}
+	publish, err := s.preparePublication(p, key, master, vaultID)
+	if err != nil {
+		return out, VaultError(ctx, err)
+	}
+	out.Revision = editRevision(s.Profile, p, true)
+	extra := map[string][]byte{}
+	var body []byte
+	prepareReceipt := func() *protocol.Error {
+		var fingerprintKey *vault.Material
+		if p.Sealed {
+			fingerprintKey, err = vault.ReceiptKey(key, vaultID, p.ID)
+		} else {
+			fingerprintKey, extra, err = sharedReceiptKey(ctx, s.root(), vaultID, master, true)
+		}
+		if err != nil {
+			return VaultError(ctx, err)
+		}
+		defer fingerprintKey.Destroy()
+		fingerprint, err := requestMAC(fingerprintKey, c)
+		if err != nil {
+			return VaultError(ctx, err)
+		}
+		outcome, err := json.Marshal(out)
+		if err != nil {
+			return storageErrorAt("encode_result", err)
+		}
+		now := time.Now()
+		receipt := vault.ValueReceipt{Fingerprint: fingerprint, Result: outcome, ProfileID: p.ID, KeyEpoch: p.KeyEpoch, CreatedAt: now.Unix(), ExpiresAt: now.Add(retention.ValueReceiptAge).Unix()}
+		body, err = json.Marshal(receipt)
+		if err != nil {
+			return storageErrorAt("encode_receipt", err)
+		}
+		if master != nil {
+			plain := vault.NewMaterial(body)
+			clear(body)
+			body, err = vault.SealProtected(ctx, master, vaultID, valueReceiptScope(c.RequestID), vault.MaterialValueReceipt, plain)
+			plain.Destroy()
+			if err != nil {
+				return VaultError(ctx, err)
+			}
+		}
+		if extra == nil {
+			extra = map[string][]byte{}
+		}
+		return nil
+	}
+	// Sealed profiles have a stable per-profile receipt key. Creation of a
+	// shared public receipt key must remain serialized across profiles.
+	if p.Sealed {
+		if e := prepareReceipt(); e != nil {
+			return out, e
+		}
+	}
 	if s.beforeCommit != nil {
 		s.beforeCommit()
 	}
@@ -482,43 +535,10 @@ func (s ModernStore) applyOnce(ctx context.Context, c Change, retry *bool) (Chan
 	if c.IfMatch != "" && !s.matchesChange(c, current, currentExists) {
 		return out, failure("revision_conflict", "The selected layer changed or expired. Review it before saving.")
 	}
-	out.Revision = editRevision(s.Profile, p, true)
-	var fingerprintKey *vault.Material
-	extra := map[string][]byte{}
-	if p.Sealed {
-		fingerprintKey, err = vault.ReceiptKey(key, vaultID, p.ID)
-	} else {
-		fingerprintKey, extra, err = sharedReceiptKey(ctx, s.root(), vaultID, master, true)
-	}
-	if err != nil {
-		return out, VaultError(ctx, err)
-	}
-	defer fingerprintKey.Destroy()
-	fingerprint, err := requestMAC(fingerprintKey, c)
-	if err != nil {
-		return out, VaultError(ctx, err)
-	}
-	outcome, err := json.Marshal(out)
-	if err != nil {
-		return out, storageErrorAt("encode_result", err)
-	}
-	now := time.Now()
-	receipt := vault.ValueReceipt{Fingerprint: fingerprint, Result: outcome, ProfileID: p.ID, KeyEpoch: p.KeyEpoch, CreatedAt: now.Unix(), ExpiresAt: now.Add(retention.ValueReceiptAge).Unix()}
-	body, err := json.Marshal(receipt)
-	if err != nil {
-		return out, storageErrorAt("encode_receipt", err)
-	}
-	if master != nil {
-		plain := vault.NewMaterial(body)
-		clear(body)
-		body, err = vault.SealProtected(ctx, master, vaultID, valueReceiptScope(c.RequestID), vault.MaterialValueReceipt, plain)
-		plain.Destroy()
-		if err != nil {
-			return out, VaultError(ctx, err)
+	if !p.Sealed {
+		if e := prepareReceipt(); e != nil {
+			return out, e
 		}
-	}
-	if extra == nil {
-		extra = map[string][]byte{}
 	}
 	if master != nil {
 		retired, e := (vault.FileStore{Root: s.root(), VaultID: vaultID, CatalogKey: master}).PruneReceiptKeysHeld(ctx, time.Now())
@@ -530,25 +550,7 @@ func (s ModernStore) applyOnce(ctx context.Context, c Change, retry *bool) (Chan
 		}
 	}
 	extra[s.receiptRelative(c.RequestID)] = body
-	if master != nil {
-		err = (vault.FileStore{Root: s.root(), VaultID: vaultID, CatalogKey: master}).PublishManagedWithFilesHeld(ctx, p, key, extra)
-	} else {
-		raw, e := p.Encode()
-		if e != nil {
-			return out, VaultError(ctx, e)
-		}
-		files, e := profilekey.Replacement(s.Directory, s.Profile, "values", raw)
-		if e != nil {
-			return out, storageErrorAt("prepare_replacement", e)
-		}
-		for path, body := range extra {
-			files[path] = body
-		}
-		if e = vault.AddCommitHint(files, p); e != nil {
-			return out, VaultError(ctx, e)
-		}
-		err = maintenance.Replace(s.root(), files)
-	}
+	err = publish(ctx, extra)
 	if err != nil {
 		return out, VaultError(ctx, err)
 	}

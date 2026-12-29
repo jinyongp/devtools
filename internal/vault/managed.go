@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 
+	"github.com/jinyongp/devtools/internal/maintenance"
 	"github.com/jinyongp/devtools/internal/profilekey"
 )
 
@@ -45,11 +46,40 @@ func (s FileStore) PublishManagedHeld(ctx context.Context, p *Profile, key *Mate
 	return s.PublishManagedWithFilesHeld(ctx, p, key, nil)
 }
 func (s FileStore) PublishManagedWithFilesHeld(ctx context.Context, p *Profile, key *Material, extra map[string][]byte) error {
-	catalog, err := s.managedCatalog(p)
+	publish, err := s.PrepareManaged(p, key)
 	if err != nil {
 		return err
 	}
-	return s.publishWithFiles(ctx, catalog, p, key, extra)
+	return publish(ctx, extra)
+}
+
+// PrepareManaged authenticates and freezes one candidate without a disk
+// lease. Invoke the returned function only after checking the original
+// profile under the exclusive gate. Other catalog entries may have advanced.
+func (s FileStore) PrepareManaged(p *Profile, key *Material) (func(context.Context, map[string][]byte) error, error) {
+	if p.Sealed && p.VaultID != s.VaultID {
+		return nil, ErrIntegrity
+	}
+	if err := p.Verify(key); err != nil {
+		return nil, err
+	}
+	data, err := p.Encode()
+	if err != nil {
+		return nil, err
+	}
+	header := *p
+	header.Tag = append([]byte{}, p.Tag...)
+	return func(ctx context.Context, extra map[string][]byte) error {
+		catalog, err := s.managedCatalog(&header)
+		if err != nil {
+			return err
+		}
+		files, err := s.encodedPublicationFiles(ctx, catalog, &header, data, extra)
+		if err != nil {
+			return err
+		}
+		return maintenance.Replace(s.Root, files)
+	}, nil
 }
 
 func (s FileStore) managedCatalog(p *Profile) (*Catalog, error) {

@@ -205,6 +205,19 @@ func proposedEditImpact(s *State, item *Item, kind string, body Object) (Object,
 }
 
 func (store Store) Query(ctx context.Context, q Query) (Object, *protocol.Error) {
+	for attempt := 0; ; attempt++ {
+		out, e := store.query(ctx, q)
+		if ctx.Err() != nil {
+			return nil, protocol.ContextError(ctx.Err())
+		}
+		if attempt == 0 && e != nil && e.Code == "revision_conflict" && q.Options["cursor"] == "" {
+			continue
+		}
+		return out, e
+	}
+}
+
+func (store Store) query(ctx context.Context, q Query) (Object, *protocol.Error) {
 	if ctx.Err() != nil {
 		return nil, protocol.ContextError(ctx.Err())
 	}
@@ -250,19 +263,8 @@ func (store Store) Query(ctx context.Context, q Query) (Object, *protocol.Error)
 		}
 	}
 
-	historyRequired := q.Options["at-revision"] != "" || cmd == "export"
-	s, e := store.readState(ctx, historyRequired, maintenance.ProfileQuery)
-	if e != nil {
-		return nil, e
-	}
-	if cmd == "context" && !s.historyComplete {
-		s, e = store.readState(ctx, true, maintenance.ProfileQuery)
-		if e != nil {
-			return nil, e
-		}
-	}
-	name := q.cursorProfile(store.Profile)
-	out := Object{"profile": name, "revision": s.Revision}
+	var s *State
+	var e *protocol.Error
 	if value := q.Options["at-revision"]; value != "" {
 		if q.Command != "workstream plan show" {
 			return nil, failure("invalid_argument", "at-revision is available for workstream plan show.")
@@ -271,12 +273,18 @@ func (store Store) Query(ctx context.Context, q Query) (Object, *protocol.Error)
 		if err != nil {
 			return nil, failure("invalid_argument", "Provide a numeric revision.")
 		}
-		s, e = s.AtRevision(revision)
-		if e != nil {
-			return nil, e
+		s, e = store.readRevision(ctx, revision)
+	} else {
+		s, e = store.ReadCurrent(ctx)
+		if e == nil && cmd == "context" && !s.historyComplete {
+			s, e = store.readState(ctx, true, maintenance.ProfileQuery)
 		}
-		out["revision"] = s.Revision
 	}
+	if e != nil {
+		return nil, e
+	}
+	name := q.cursorProfile(store.Profile)
+	out := Object{"profile": name, "revision": s.Revision}
 	if pagedQueryCommand(cmd) && (q.Target != "" && !validID(q.Target) ||
 		q.Options["workstream"] != "" && !validID(q.Options["workstream"]) ||
 		q.Options["task"] != "" && !validID(q.Options["task"])) {
@@ -492,10 +500,9 @@ func (store Store) Query(ctx context.Context, q Query) (Object, *protocol.Error)
 		if cmd == "context" {
 			history = s.recentHistory(ids)
 		} else {
-			for _, ev := range s.Events {
-				if eventTouches(ev, ids) {
-					history = append(history, ev)
-				}
+			history, e = s.exportEvents(ctx, ids)
+			if e != nil {
+				return nil, e
 			}
 		}
 		out["tasks"] = ts

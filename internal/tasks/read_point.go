@@ -21,6 +21,7 @@ var errReadChanged = errors.New("task generation or file changed during read")
 // before handing bytes to the decoder, including on Windows where a long
 // lived handle could otherwise prevent replacement or generation cleanup.
 type readPoint struct {
+	from                    int
 	store                   Store
 	info                    taskStorageInfo
 	wal, snapshot           os.FileInfo
@@ -165,7 +166,20 @@ func (p *readPoint) load(ctx context.Context, history bool) (*State, error) {
 		var snap materializedState
 		if err := decodeStoredDocument(p.reader(ctx, p.info.V3.Snapshot, p.snapshot, 0), &snap); err == nil {
 			if state, err := snap.state(p.store.Profile); err == nil && state.Version == JournalVersion {
-				scan, err := p.scan(ctx, snap.WALOffset, func(frame walFrame) error { p.frames++; return p.apply(ctx, state, frame) })
+				start := snap.WALOffset
+				if p.from > 0 {
+					if p.from < snap.Revision {
+						state = NewState()
+						start = 0
+					}
+					state.edits = &editWindow{from: p.from}
+				}
+				scan, err := p.scan(ctx, start, func(frame walFrame) error {
+					if frame.EndOffset > snap.WALOffset {
+						p.frames++
+					}
+					return p.apply(ctx, state, frame)
+				})
 				if err == nil {
 					p.incomplete = scan.IncompleteTail
 					state.checkpoint = &checkpointBasis{root: p.info.V3.Root, walOffset: snap.WALOffset, lastEventAt: snap.LastEventAt, historyComplete: state.historyComplete}
@@ -178,17 +192,25 @@ func (p *readPoint) load(ctx context.Context, history bool) (*State, error) {
 		}
 	}
 	state := NewState()
+	if p.from > 0 {
+		state.edits = &editWindow{from: p.from}
+	}
 	_, err := p.scan(ctx, 0, func(frame walFrame) error { return p.apply(ctx, state, frame) })
 	return state, err
 }
 
 func (s Store) readState(ctx context.Context, history bool, access maintenance.ProfileAccess) (*State, *protocol.Error) {
+	return s.readSince(ctx, history, access, 0)
+}
+
+func (s Store) readSince(ctx context.Context, history bool, access maintenance.ProfileAccess, from int) (*State, *protocol.Error) {
 	for attempt := 0; attempt < 2; attempt++ {
 		p, e := s.capturePoint(ctx, access)
 		if e != nil {
 			return nil, e
 		}
 		endDecode := progress.Measure(ctx, "task.decode")
+		p.from = from
 		state, err := p.load(ctx, history)
 		endDecode()
 		if ctx.Err() != nil {

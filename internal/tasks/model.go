@@ -70,6 +70,7 @@ type State struct {
 	replaySignatures          map[int]string
 	checkpoint                *checkpointBasis
 	observation               *readPoint
+	edits                     *editWindow
 }
 
 func (r Run) MarshalJSON() ([]byte, error) {
@@ -238,6 +239,9 @@ func (s *State) Apply(e Event) {
 	d := e.Data
 	i := s.Items[e.Target]
 	previousCompletions := s.affectedCompletions(e)
+	if s.edits != nil && e.Sequence > s.edits.from {
+		defer s.watchEvent(e, previousCompletions)()
+	}
 	beforeDefinition := hash(s.ownDefinition(i))
 	beforeSpec, beforePlan := Object{}, Object{}
 	if i != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 
+	"github.com/jinyongp/devtools/internal/maintenance"
 	"github.com/jinyongp/devtools/internal/progress"
 	"github.com/jinyongp/devtools/internal/protocol"
 )
@@ -22,7 +23,8 @@ type preparedWrite struct {
 
 func (s Store) prepareWrite(ctx context.Context, r Request) *preparedWrite {
 	defer progress.Measure(ctx, "task.prepare")()
-	state, e := s.ReadCurrent(ctx)
+	c, _ := protocol.ParseEditCondition("", r.Options["if-match"])
+	state, e := s.readSince(ctx, false, maintenance.ProfileQuery, c.Position)
 	if e != nil || state.Version != JournalVersion || !state.historyComplete || state.checkpoint == nil {
 		return nil
 	}

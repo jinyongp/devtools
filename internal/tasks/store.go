@@ -557,10 +557,27 @@ func (s Store) publish(ctx context.Context, r Request, def *Definition, abbrevia
 			return result, nil
 		}
 	}
+	if match := r.Options["if-match"]; match != "" && state.observation == nil && storage.V3 != nil {
+		c, _ := protocol.ParseEditCondition("", match)
+		if c.Position > 0 && c.Position < state.Revision {
+			full := NewState()
+			full.edits = &editWindow{from: c.Position}
+			scan, scanErr := scanWAL(storage.V3.WAL, 0, true)
+			if scanErr != nil {
+				return nil, storageErrorAt("load_history", "task_wal", scanErr)
+			}
+			if _, _, readErr := applyReadFrames(ctx, *storage.V3, full, scan.Frames, 0, readFrameReceipt); readErr != nil {
+				return nil, storageErrorAt("load_history", "task_wal", readErr)
+			}
+			state.edits = full.edits
+		}
+		state.observation = &readPoint{store: s, info: storage}
+	}
 	prepared := state
 	if state.Version == 1 {
 		prepared = state.clone()
 		prepared.applyUpgrade(state.upgradeEvent())
+		prepared.observation, prepared.edits = state.observation, state.edits
 	}
 	var events []Event
 	var result Object

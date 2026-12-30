@@ -513,3 +513,39 @@ func TestSnapshotExcludesProfileTransferIdentityState(t *testing.T) {
 		t.Fatalf("unexpected snapshot profiles: %#v", snapshot.Profiles)
 	}
 }
+
+// An earlier client can have stored separate data under the current name of a
+// renamed profile. Both must stay in the archive under names of their own.
+func TestBackupKeepsProfilesWithAConflictingNameApart(t *testing.T) {
+	e, _, _, _ := protectedBackupFixture(t)
+	identity, recipient := backupIdentity(t)
+	for _, name := range []string{"app", "shop"} {
+		store := values.ModernStore{Directory: filepath.Join(e.Data, "profiles"), Profile: name, Master: e.VaultMaster}
+		if _, failure := store.Update(t.Context(), func(s *values.Editor) (bool, *protocol.Error) {
+			return s.Set(values.Variable, "OWNER", "", name)
+		}); failure != nil {
+			t.Fatal(failure)
+		}
+	}
+	registry, failure := profilekey.ReadRegistry(e.Data)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	profile, failure := registry.Register("app")
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	profile.Name = "shop"
+	registry.Profiles[profile.ID], registry.Names["shop"] = profile, profile.ID
+	if failure = registry.Publish(e.Data); failure != nil {
+		t.Fatal(failure)
+	}
+	archive := filepath.Join(privateTestRoot(t), "both.age")
+	if _, failure = e.Create(t.Context(), "", archive, recipient); failure != nil {
+		t.Fatal(failure)
+	}
+	found, failure := Inspect(archive, identity)
+	if failure != nil || !reflect.DeepEqual(found.Profiles, []Summary{{Profile: "app", Values: true}, {Profile: "shop", Values: true}}) {
+		t.Fatalf("archive %+v, error %v", found.Profiles, failure)
+	}
+}

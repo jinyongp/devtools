@@ -115,6 +115,19 @@ func (a *App) registerBackup() {
 			ReadOptions: options, Source: r.Options["profile"], Target: r.Options["as"],
 			Expected: r.Options["apply"], RequestID: r.Options["request-id"], Replace: r.Options["replace"] == "true",
 		})
+		if err != nil && err.Code == "not_found" {
+			argv := []string{"devtools", "backup", "inspect"}
+			for _, name := range []string{"file", "identity-file", "passphrase-file"} {
+				if value := r.Options[name]; value != "" {
+					argv = append(argv, "--"+name, value)
+				}
+			}
+			remedy := protocol.Remedy{Relation: protocol.SameStoreAction, Effect: "read", Argv: argv, RequiredInputs: []string{}, Message: "List the profiles in this backup."}
+			if r.Options["passphrase-stdin"] == "true" {
+				remedy.Argv, remedy.RequiredInputs = append(argv, "--passphrase-stdin"), []string{"stdin"}
+			}
+			err.Details = map[string]any{"remedies": []protocol.Remedy{remedy}}
+		}
 		return struct {
 			backup.Plan
 			Changed  bool `json:"changed"`

@@ -485,10 +485,10 @@ func (a *App) exportProfile(ctx context.Context, streams IO, request Request) (a
 		}
 		return nil, transferArchiveError(failure)
 	}
-	if len(result.Profiles) != 1 || result.Profiles[0].Profile != profile {
+	if len(result.Profiles) != 1 || result.Profiles[0].Profile != name.Name {
 		return nil, protocol.NewError("internal_error", "Profile export did not produce exactly one profile.", 1, nil)
 	}
-	item := profileTransferItem{Profile: profile, Path: result.Path, CreatedAt: result.CreatedAt, Values: result.Profiles[0].Values, Tasks: result.Profiles[0].Tasks}
+	item := profileTransferItem{Profile: name.Name, Path: result.Path, CreatedAt: result.CreatedAt, Values: result.Profiles[0].Values, Tasks: result.Profiles[0].Tasks}
 	return map[string]any{"item": item, "changed": true}, nil
 }
 

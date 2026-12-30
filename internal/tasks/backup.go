@@ -66,6 +66,16 @@ func InspectSnapshot(data []byte, profile string) (*State, error) {
 	return state, err
 }
 
+// RenameSnapshot changes only the profile that the journal belongs to.
+func RenameSnapshot(data []byte, source, target string) ([]byte, error) {
+	j, _, err := inspectSnapshot(data, source)
+	if err != nil {
+		return nil, err
+	}
+	j.Profile = target
+	return json.Marshal(j)
+}
+
 // RestoreSnapshot preserves history while releasing active claims and dropping
 // credentials/retry receipts that belong to the source execution environment.
 func RestoreSnapshot(data []byte, source, target string) ([]byte, error) {

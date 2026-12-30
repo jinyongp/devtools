@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -235,4 +236,78 @@ func TestBackupStatusAndDirectRecipientCLI(t *testing.T) {
 	if code, out, diagnostic := invoke(t, app, "", "backup", "inspect", "--file", explicitPath, "--identity-file", identity); code != 3 || out != "" || !strings.Contains(diagnostic, "\"code\":\"invalid_backup\"") {
 		t.Fatalf("configured identity unexpectedly decrypted explicit-recipient backup: code=%d out=%s err=%s", code, out, diagnostic)
 	}
+}
+
+// A rename keeps the storage address. Archives show the current name, and
+// every name of the profile selects it in archives from before and after.
+func TestBackupsFollowARenamedProfile(t *testing.T) {
+	app := testApp(t)
+	t.Chdir(privateTempDir(t))
+	initializeTestVault(t, app)
+	outputData(t, app, []string{"var", "set", "MODE", "--profile", "app", "--value", "one"})
+	outputData(t, app, []string{"var", "set", "MODE", "--profile", "second", "--value", "two"})
+	outputData(t, app, []string{"task", "add", "--title", "Keep me", "--profile", "app"})
+	outputData(t, app, []string{"backup", "keygen", "--identity-file", "identity", "--recipient-file", "recipient"})
+	outputData(t, app, []string{"backup", "configure", "--directory", privateTempDir(t), "--recipient-file", "recipient"})
+	create := func(file string, args ...string) (names []string) {
+		t.Helper()
+		outputData(t, app, append([]string{"backup", "create", "--output", file, "--recipient-file", "recipient"}, args...))
+		return archived(t, app, file)
+	}
+	create("before.age", "--profile", "app")
+	outputData(t, app, []string{"profile", "rename", "app", "shop"})
+	if names := create("one.age", "--profile", "shop"); !slices.Equal(names, []string{"shop"}) {
+		t.Errorf("one profile: %q", names)
+	}
+	if names := create("all.age"); !slices.Equal(names, []string{"second", "shop"}) {
+		t.Errorf("all profiles: %q", names)
+	}
+	exported := outputData(t, app, []string{"profile", "export", "--profile", "shop", "--recipient-file", "recipient"})["item"].(map[string]any)
+	if names := archived(t, app, exported["path"].(string)); exported["profile"] != "shop" || !slices.Equal(names, []string{"shop"}) {
+		t.Errorf("export %v: %q", exported, names)
+	}
+
+	restore := func(file, name string, args ...string) (source, target string, data map[string]any) {
+		t.Helper()
+		data = outputData(t, app, append([]string{"backup", "restore", "--file", file, "--identity-file", "identity", "--profile", name}, args...))
+		item := data["targets"].([]any)[0].(map[string]any)
+		return item["source"].(string), item["profile"].(string), data
+	}
+	for _, tc := range [][3]string{{"before.age", "shop", "app"}, {"before.age", "app", "app"}, {"one.age", "shop", "shop"}, {"one.age", "app", "shop"}, {"all.age", "app", "shop"}} {
+		if source, target, _ := restore(tc[0], tc[1]); source != tc[2] || target != tc[1]+"-restored" {
+			t.Errorf("%v: %s to %s", tc, source, target)
+		}
+	}
+	if code, _, diagnostic := invoke(t, app, "", "backup", "restore", "--file", "one.age", "--identity-file", "identity", "--profile", "second"); code != 3 || !strings.Contains(diagnostic, `"code":"not_found"`) || !strings.Contains(diagnostic, `"argv":["devtools","backup","inspect","--file","one.age","--identity-file","identity"]`) {
+		t.Errorf("a profile outside the archive: %d %s", code, diagnostic)
+	}
+
+	outputData(t, app, []string{"var", "set", "MODE", "--profile", "shop", "--value", "changed"})
+	apply := func(file, name string, args ...string) map[string]any {
+		t.Helper()
+		_, _, preview := restore(file, name, args...)
+		_, _, applied := restore(file, name, append(args, "--apply", preview["digest"].(string), "--request-id", tasks.ID())...)
+		return applied
+	}
+	replaced := apply("one.age", "shop", "--as", "shop", "--replace")
+	if names := archived(t, app, replaced["safety_backup"].(string)); !slices.Equal(names, []string{"shop"}) {
+		t.Errorf("safety backup: %q", names)
+	}
+	apply("one.age", "shop", "--as", "copy")
+	for _, profile := range []string{"shop", "app", "copy"} {
+		if data := outputData(t, app, []string{"var", "get", "MODE", "--profile", profile}); data["value"] != "one" {
+			t.Errorf("%s: %v", profile, data)
+		}
+		if items := outputData(t, app, []string{"task", "list", "--profile", profile})["items"].([]any); len(items) != 1 {
+			t.Errorf("tasks of %s: %v", profile, items)
+		}
+	}
+}
+
+func archived(t *testing.T, app *App, file string) (names []string) {
+	t.Helper()
+	for _, item := range outputData(t, app, []string{"backup", "inspect", "--file", file, "--identity-file", "identity"})["item"].(map[string]any)["profiles"].([]any) {
+		names = append(names, item.(map[string]any)["profile"].(string))
+	}
+	return names
 }

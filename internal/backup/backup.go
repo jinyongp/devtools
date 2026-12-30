@@ -201,7 +201,7 @@ func failure(code string, causes ...error) *protocol.Error {
 		"backup_not_configured": "No backup destination or recipient is configured. Configure backups or supply an explicit public recipient and output path.",
 		"invalid_recipient":     "The backup recipient is not a supported public age recipient. Use the recipient file produced by backup keygen.",
 		"invalid_backup":        "The selected archive could not be authenticated or has an unsupported backup structure. Verify its passphrase or identity file and preserve the original archive.",
-		"not_found":             "The requested profile is not present in the selected backup or store. Inspect the archive and profile selection.",
+		"not_found":             "The backup does not contain the requested profile.",
 		"profile_exists":        "The target profile already exists. Preview the restore and explicitly permit replacement when intended.",
 		"revision_conflict":     "The restore target changed after preview. Refresh the preview before applying it.",
 		"request_conflict":      "This request ID belongs to different backup input. Preserve the original ID and input when recovering a lost response.",
@@ -354,23 +354,33 @@ func (e Engine) snapshot(selected string) (Snapshot, error) {
 			}
 		}
 	}
-	ordered := []string{}
-	for name := range names {
-		ordered = append(ordered, name)
+	registry, failed := profilekey.ReadRegistry(e.Data)
+	if failed != nil {
+		return s, failed
 	}
-	sort.Strings(ordered)
-	for _, name := range ordered {
-		p := Profile{Name: name}
+	for name := range names {
+		// An archive holds the current name, not the storage address that a
+		// renamed profile keeps. Separate data under that name keeps both apart.
+		current := registry.Resolve(name).Name
+		if names[current] {
+			current = name
+		}
+		p := Profile{Name: current}
 		valuesData, err := e.valueSnapshotHeld(context.Background(), name)
 		if err != nil {
 			return s, err
 		}
 		if valuesData != nil {
-			checked, err := values.RestoreSnapshot(valuesData, name, name)
-			clear(checked)
+			checked, err := values.RestoreSnapshot(valuesData, name, current)
 			if err != nil {
 				clear(valuesData)
 				return s, err
+			}
+			if current == name {
+				clear(checked)
+			} else {
+				clear(valuesData)
+				valuesData = checked
 			}
 			p.Values = valuesData
 		}
@@ -383,12 +393,19 @@ func (e Engine) snapshot(selected string) (Snapshot, error) {
 			// ExportSnapshotHeld already validates and canonicalizes the logical
 			// journal, so replaying the same history here would duplicate export work.
 			p.Tasks = taskSnapshot.Data
+			if current != name {
+				if p.Tasks, err = tasks.RenameSnapshot(taskSnapshot.Data, name, current); err != nil {
+					clear(p.Values)
+					return s, err
+				}
+			}
 		}
 		if p.Values == nil && p.Tasks == nil {
 			return s, os.ErrNotExist
 		}
 		s.Profiles = append(s.Profiles, p)
 	}
+	sort.Slice(s.Profiles, func(i, j int) bool { return s.Profiles[i].Name < s.Profiles[j].Name })
 	valid = true
 	return s, nil
 }
@@ -865,14 +882,38 @@ func (e Engine) RestoreArchive(ctx context.Context, options RestoreOptions) (Pla
 		return plan, archiveFailure(err)
 	}
 	defer destroySnapshot(&snapshot)
+	source, target := options.Source, options.Target
+	if target == "" && source != "" {
+		target = source + "-restored"
+	}
+	registry, failed := profilekey.ReadRegistry(e.Data)
+	if failed != nil {
+		return plan, failed
+	}
+	source = archivedName(snapshot, registry, source)
 	var recovery *recoveryOptions
 	if options.Passphrase != "" {
 		recovery = &recoveryOptions{Directory: e.defaultDirectory(), Passphrase: options.Passphrase}
 	}
 	return e.restore(ctx, restoreRequest{
-		Snapshot: snapshot, Cipher: cipher, Source: options.Source, Target: options.Target,
+		Snapshot: snapshot, Cipher: cipher, Source: source, Target: target,
 		Expected: options.Expected, RequestID: options.RequestID, Replace: options.Replace, Recovery: recovery,
 	})
+}
+
+// archivedName returns the name in the archive of a profile that was renamed
+// since. Every name of a stored profile selects it, so it does here as well.
+func archivedName(s Snapshot, registry profilekey.Registry, requested string) string {
+	found := requested
+	for _, p := range s.Profiles {
+		if p.Name == requested {
+			return requested
+		}
+		if id := registry.Resolve(p.Name).ID; id != "" && id == registry.Resolve(requested).ID {
+			found = p.Name
+		}
+	}
+	return found
 }
 
 func (e Engine) restore(ctx context.Context, request restoreRequest) (Plan, *protocol.Error) {
@@ -883,9 +924,6 @@ func (e Engine) restore(ctx context.Context, request restoreRequest) (Plan, *pro
 	expected, requestID, replace := request.Expected, request.RequestID, request.Replace
 	if source == "" || !project.ValidProfile(source) {
 		return plan, failure("invalid_argument")
-	}
-	if target == "" {
-		target = source + "-restored"
 	}
 	if !project.ValidProfile(target) {
 		return plan, failure("invalid_argument")

@@ -84,6 +84,9 @@ CLI의 keygen·configure·create는 `data.item`에 결과 메타데이터를, `d
 
 전체 백업에서도 복구는 profile 단위로 적용한다. `--profile`은 백업 안의 원본, `--as`는 복구할 대상이다. 대상을 생략하면 `<원본>-restored`를 사용한다. 이름 길이 제한에 걸리면 `--as`로 유효한 이름을 지정한다.
 
+백업에는 profile의 현재 이름을 기록한다. 이름을 바꾸기 전에 만든 백업에는 예전 이름이 남지만,
+같은 기기에서는 두 이름 중 어느 것으로도 고를 수 있다.
+
 `backup inspect`와 `backup restore`는 파일 형식을 감지한다. 암호 백업은 터미널에서
 암호를 묻고, 무인 실행에서는 `--passphrase-file` 또는 `--passphrase-stdin`을 사용한다.
 혼합 공개키 백업과 기존 X25519 백업은 해당 파일에 맞는 `--identity-file`을 지정한다.

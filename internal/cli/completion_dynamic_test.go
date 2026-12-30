@@ -261,6 +261,17 @@ func TestDynamicCompletion(t *testing.T) {
 	}
 }
 
+func TestCompletionIdentifierLimits(t *testing.T) {
+	for value, want := range map[string]bool{
+		"a": true, "_a.b-9": true, strings.Repeat("a", 256): true,
+		"": false, "-a": false, ".a": false, "a b": false, "a\n": false, "\u00e9": false, strings.Repeat("a", 257): false,
+	} {
+		if got := validCompletionIdentifier(value); got != want {
+			t.Errorf("%q: got %t", value, got)
+		}
+	}
+}
+
 // Every process registers all commands, including shell completion on each Tab.
 func TestRegisteringCommandsDoesNotBuildSchemas(t *testing.T) {
 	app := New("test", "abc")

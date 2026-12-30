@@ -10,11 +10,13 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/jinyongp/devtools/internal/lazyregexp"
 )
 
 const DefaultListener = "default"
 
-var namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+var namePattern = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // RouteRef is the stable owner of activation, hosts references, and exposure pins.

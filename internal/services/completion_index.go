@@ -31,8 +31,9 @@ func (s Store) readCompletionIndex() (completionIndex, bool) {
 // Completion evidence proves that an ID cannot become a live execution again.
 // It does not distinguish interrupted records from other terminal states.
 func (s Store) completionEndedIDs() map[string]struct{} {
-	ended := map[string]struct{}{}
-	if index, ready := s.readCompletionIndex(); ready {
+	index, ready := s.readCompletionIndex()
+	ended := make(map[string]struct{}, len(index.Ended))
+	if ready {
 		for _, id := range index.Ended {
 			if validID(id) {
 				ended[id] = struct{}{}

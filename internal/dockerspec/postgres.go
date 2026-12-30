@@ -4,6 +4,8 @@ import (
 	"path"
 	"regexp"
 	"strings"
+
+	"github.com/jinyongp/devtools/internal/lazyregexp"
 )
 
 // DBAuth is a PostgreSQL service whose superuser password is read from a
@@ -27,7 +29,7 @@ type DBAuth struct {
 }
 
 var (
-	rolePattern       = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_$.-]{0,62}$`)
+	rolePattern       = lazyregexp.New(`^[A-Za-z_][A-Za-z0-9_$.-]{0,62}$`)
 	secretFilePattern = regexp.MustCompile(`^/run/secrets/[A-Za-z0-9_][A-Za-z0-9._-]*$`)
 	portPattern       = regexp.MustCompile(`^[1-9][0-9]{0,4}$`)
 )

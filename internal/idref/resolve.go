@@ -4,10 +4,10 @@ package idref
 import (
 	"context"
 	"iter"
-	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/jinyongp/devtools/internal/lazyregexp"
 	"github.com/jinyongp/devtools/internal/protocol"
 )
 
@@ -25,8 +25,8 @@ const (
 	Hex
 )
 
-var uuidReference = regexp.MustCompile(UUIDPattern)
-var hexReference = regexp.MustCompile(HexPattern)
+var uuidReference = lazyregexp.New(UUIDPattern)
+var hexReference = lazyregexp.New(HexPattern)
 
 func (format Format) Exact(value string) bool {
 	if format == UUID {

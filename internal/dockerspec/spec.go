@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/jinyongp/devtools/internal/lazyregexp"
 )
 
 // Kind is chosen by the invocation, not by configuration: `project up NAME`
@@ -239,7 +241,7 @@ func (r Rejection) Error() string {
 
 var (
 	namePattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
-	servicePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+	servicePattern = lazyregexp.New(`^[A-Za-z0-9._-]{1,128}$`)
 	volumePattern  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 )
 

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/jinyongp/devtools/internal/lazyregexp"
 	"github.com/jinyongp/devtools/internal/profilekey"
 	"io"
 	"regexp"
@@ -19,7 +20,7 @@ import (
 	"golang.org/x/crypto/hkdf"
 )
 
-var namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+var namePattern = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 var valueNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 type ValueKind string

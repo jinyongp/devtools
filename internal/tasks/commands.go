@@ -3,18 +3,17 @@ package tasks
 import (
 	"encoding/json"
 	"io"
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/jinyongp/devtools/internal/lazyregexp"
 	"github.com/jinyongp/devtools/internal/protocol"
 )
 
-var uuid = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-var key = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
+var key = lazyregexp.New(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
 
-func validID(id string) bool { return uuid.MatchString(id) }
+func validID(id string) bool { return protocol.ValidUUID(id) }
 
 func textTooLong(value string, max int) bool {
 	return len([]rune(value)) > max

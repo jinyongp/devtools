@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/jinyongp/devtools/internal/lazyregexp"
 )
 
 // Public projects domain details onto the public diagnostic allowlist. Private paths,
@@ -79,7 +81,7 @@ func Public(e *Error, operation string) *Error {
 				facts[key] = v
 			}
 		}
-		if v, ok := value["previous_id"].(string); ok && diagnosticUUID.MatchString(v) {
+		if v, ok := value["previous_id"].(string); ok && ValidUUID(v) {
 			facts["previous_id"] = v
 		}
 	}
@@ -367,9 +369,8 @@ func projectHostsFacts(facts, input map[string]any) {
 	}
 }
 
-var diagnosticName = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,127}$`)
-var diagnosticOption = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
-var diagnosticUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+var diagnosticName = lazyregexp.New(`^[a-z][a-z0-9_.-]{0,127}$`)
+var diagnosticOption = lazyregexp.New(`^[a-z][a-z0-9-]{0,63}$`)
 var causeID = regexp.MustCompile(`^c[1-9][0-9]*$`)
 
 // These fields are produced by validators, never by copying a request body.
@@ -397,7 +398,7 @@ func projectCorrectionFacts(out, input map[string]any) {
 			out[key] = v
 		}
 	}
-	if v, ok := input["reference_id"].(string); ok && diagnosticUUID.MatchString(v) {
+	if v, ok := input["reference_id"].(string); ok && ValidUUID(v) {
 		out["reference_id"] = v
 	}
 	if values := diagnosticArray(input["options"]); len(values) > 0 && len(values) <= 64 {

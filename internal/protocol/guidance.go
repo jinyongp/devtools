@@ -59,7 +59,25 @@ func NewRequestID() string {
 }
 
 // ValidUUID checks the hexadecimal UUID syntax accepted by CLI identity inputs.
-func ValidUUID(value string) bool { return diagnosticUUID.MatchString(value) }
+// Listings call it for every stored ID, where a regular expression is slow.
+func ValidUUID(value string) bool {
+	if len(value) != 36 {
+		return false
+	}
+	for i := range len(value) {
+		switch c := value[i]; i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+				return false
+			}
+		}
+	}
+	return true
+}
 
 func (a Action) Remedy(c InvocationContext) Remedy {
 	r := Remedy{Argv: append([]string{}, a.Argv...), RequiredInputs: append([]string{}, a.RequiredInputs...), Message: a.Message, Effect: a.Effect, Relation: a.Relation}

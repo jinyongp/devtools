@@ -7,12 +7,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/jinyongp/devtools/internal/configcontract"
+	"github.com/jinyongp/devtools/internal/lazyregexp"
 	"github.com/jinyongp/devtools/internal/location"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/redact"
@@ -86,8 +86,8 @@ const ProfilePattern = `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`
 // Command names are literal keys, with controls and leading option markers excluded.
 const CommandPattern = `^[^-\x00-\x1F\x7F-\x9F][^\x00-\x1F\x7F-\x9F]{0,127}$`
 
-var profilePattern = regexp.MustCompile(ProfilePattern)
-var commandPattern = regexp.MustCompile(CommandPattern)
+var profilePattern = lazyregexp.New(ProfilePattern)
+var commandPattern = lazyregexp.New(CommandPattern)
 
 func ValidProfile(profile string) bool { return profilePattern.MatchString(profile) }
 func ValidCommand(name string) bool    { return commandPattern.MatchString(name) }

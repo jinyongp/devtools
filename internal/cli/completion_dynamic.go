@@ -21,7 +21,13 @@ import (
 	"github.com/jinyongp/devtools/internal/values"
 )
 
-var completionIdentifier = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,255}$`)
+var completionIdentifier = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
+
+// The length is checked apart from the pattern: a large repeat count is slow to
+// compile, and every completion pays for it.
+func validCompletionIdentifier(name string) bool {
+	return len(name) <= 256 && completionIdentifier.MatchString(name)
+}
 
 type completionCandidate struct{ Value, Description string }
 
@@ -339,7 +345,7 @@ func (a *App) completionCandidates(ctx context.Context, words []string, all bool
 		if pending == "depends-on" && name == firstArgument || cmd.UniqueArgs && pending == "" && positionalValues[name] {
 			continue
 		}
-		valid := completionIdentifier.MatchString(name)
+		valid := validCompletionIdentifier(name)
 		if source == "command" {
 			valid = project.ValidCommand(name)
 		}

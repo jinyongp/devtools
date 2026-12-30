@@ -43,7 +43,7 @@ var assets embed.FS
 const authProtocol = 9
 
 // Embedded assets identify the UI even for local builds without a release version.
-var assetVersion = func() string {
+var assetVersion = sync.OnceValue(func() string {
 	h := sha256.New()
 	entries, err := assets.ReadDir("assets")
 	if err != nil {
@@ -58,10 +58,10 @@ var assetVersion = func() string {
 		h.Write(content)
 	}
 	return hex.EncodeToString(h.Sum(nil))
-}()
+})
 
 func compatibleServer(status tasks.Object) bool {
-	return status["auth_protocol"] == float64(authProtocol) && status["asset_version"] == assetVersion && status["task_protocol"] == float64(tasks.ProjectionVersion)
+	return status["auth_protocol"] == float64(authProtocol) && status["asset_version"] == assetVersion() && status["task_protocol"] == float64(tasks.ProjectionVersion)
 }
 
 type Registry struct {
@@ -387,7 +387,7 @@ func (s *Server) serveOrigin(w http.ResponseWriter, r *http.Request, origin stri
 		}
 		switch v.Action {
 		case "status":
-			reply(tasks.Object{"server_id": s.registry.ID, "auth_protocol": authProtocol, "asset_version": assetVersion, "task_protocol": tasks.ProjectionVersion, "build": s.build})
+			reply(tasks.Object{"server_id": s.registry.ID, "auth_protocol": authProtocol, "asset_version": assetVersion(), "task_protocol": tasks.ProjectionVersion, "build": s.build})
 		case "link":
 			s.mu.Lock()
 			now := time.Now()

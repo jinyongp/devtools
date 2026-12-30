@@ -1,15 +1,14 @@
 package project
 
 import (
-	"regexp"
-
+	"github.com/jinyongp/devtools/internal/lazyregexp"
 	"github.com/jinyongp/devtools/internal/network"
 )
 
 // ComposeServicePattern follows the Compose specification's service names.
 const ComposeServicePattern = `^[A-Za-z0-9._-]{1,128}$`
 
-var composeServicePattern = regexp.MustCompile(ComposeServicePattern)
+var composeServicePattern = lazyregexp.New(ComposeServicePattern)
 
 const (
 	DefaultDashboardHost  = "devtools.${instance.alias}.${profile}.localhost"

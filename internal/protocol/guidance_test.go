@@ -2,9 +2,29 @@ package protocol
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 )
+
+func TestValidUUIDMatchesItsPattern(t *testing.T) {
+	const id = "01234567-89ab-4cDE-8fAB-0123456789aF"
+	pattern := regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	if !ValidUUID(id) {
+		t.Fatal("rejected a UUID", id)
+	}
+	values := []string{"", id[:35], id + "0", id + "\n", "\n" + id, " " + id[1:], strings.ReplaceAll(id, "-", ""), strings.Repeat("-", 36), strings.Repeat("a", 36), id[:34] + "\u00e9"}
+	for i := range id {
+		for _, c := range []byte("-/09:@AFG`afg\x00\n\xff") {
+			values = append(values, id[:i]+string([]byte{c})+id[i+1:])
+		}
+	}
+	for _, value := range values {
+		if got, want := ValidUUID(value), pattern.MatchString(value); got != want {
+			t.Errorf("%q: got %t, pattern %t", value, got, want)
+		}
+	}
+}
 
 func TestActionPreservesOnlyItsDeclaredStore(t *testing.T) {
 	c := InvocationContext{IsolatedRoot: "/chosen", Profile: "p", Env: "", ProfileKnown: true, EnvKnown: true}

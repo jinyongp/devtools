@@ -342,9 +342,9 @@ function applyView() {
   $("list-view").setAttribute("aria-pressed", String(!graph));
   $("graph-view").setAttribute("aria-pressed", String(graph));
 }
-function readableDate(value) {
+function readableDate(value, timeStyle = "short") {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "Unknown date" : new Intl.DateTimeFormat(undefined, {dateStyle:"medium", timeStyle:"short"}).format(date);
+  return Number.isNaN(date.getTime()) ? "Unknown date" : new Intl.DateTimeFormat(undefined, {dateStyle:"medium", timeStyle}).format(date);
 }
 function renderList() {
   const root = $("items");

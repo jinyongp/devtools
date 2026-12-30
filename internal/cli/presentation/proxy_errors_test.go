@@ -19,7 +19,7 @@ func TestProxyErrorsShowsBlockedRouteAndNextStepFirst(t *testing.T) {
 	if !strings.Contains(out, "1 route had failed requests") || next < 0 || table < next {
 		t.Fatal(out)
 	}
-	for _, want := range []string{"Server returned 502", "global/removed", "2026-12-13T08:00:00Z"} {
+	for _, want := range []string{"Server returned 502", "global/removed", "2026-12-13 17:00:00+09:00", "2026-12-13 17:05:00+09:00"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q: %s", want, out)
 		}

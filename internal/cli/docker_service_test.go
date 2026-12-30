@@ -381,7 +381,7 @@ func TestDockerModeBoot(t *testing.T) {
 	}
 	// When the controller stops, its last record still explains the failure.
 	missing.stop(t)
-	if code, r := serveCheck(); code != 3 || r.Error.Details.Reason != "socket_missing" || r.Error.Details.Facts.State != "recorded" || !strings.Contains(r.Error.Message, "not answering") {
+	if code, r := serveCheck(); code != 3 || r.Error.Details.Reason != "socket_missing" || r.Error.Details.Facts.State != "recorded" || !strings.Contains(r.Error.Message, "not answering") || !shownTime.MatchString(r.Error.Message) {
 		t.Fatalf("recorded condition: %d %s", code, r.raw)
 	}
 

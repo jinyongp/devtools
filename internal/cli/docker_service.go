@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jinyongp/devtools/internal/cli/presentation"
 	"github.com/jinyongp/devtools/internal/composeadapter"
 	"github.com/jinyongp/devtools/internal/dockermode"
 	"github.com/jinyongp/devtools/internal/platformfs"
@@ -315,7 +316,7 @@ func (a *App) dockerServeCheck(ctx context.Context) (any, *protocol.Error) {
 		// stands in for a live answer.
 		path := filepath.Join(filepath.Dir(controlPath), filepath.Base(dockermode.ControlRecord))
 		if last, readErr := dockermode.ReadRecord(path); readErr == nil && last.Project == serve.Project && last.Condition != nil {
-			return nil, dockerConditionError(*last.Condition, last.CheckedAt.Format(time.RFC3339))
+			return nil, dockerConditionError(*last.Condition, presentation.LocalTime(last.CheckedAt))
 		}
 		project := serve.Project
 		return nil, dockerUnavailable(controlService, &project)

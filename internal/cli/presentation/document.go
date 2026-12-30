@@ -102,6 +102,7 @@ func BuildWithContext(command string, public []byte, inputs []InputHint, context
 		return cliui.Document{}, err
 	}
 	projectProfileLabels(command, e, context.ProfileName)
+	projectLocalTimes(command, e.value)
 	if context.BundleExplicit {
 		// Annotate only decoded rendering scopes, never the public envelope.
 		markExplicitBundle(e.value, true)
@@ -157,6 +158,7 @@ func BuildGenericWithContext(command string, public []byte, context DisplayConte
 		return cliui.Document{}, err
 	}
 	projectProfileLabels(command, e, context.ProfileName)
+	projectLocalTimes(command, e.value)
 	return generic(e), nil
 }
 

@@ -84,7 +84,7 @@ function dockerServices(panel,data) {
       const state=[s.state,s.health,s.restarts?s.restarts+" restarts":"",s.exit_code==null?"":"exit "+s.exit_code].filter(Boolean).join(" · ");
       const badge=text("span",state,text("td","",row));badge.className="process-state";badge.classList.toggle("active",s.state==="running");
       const container=text("td",(s.container_id||"").slice(0,12),row);container.title=s.container_id||"";
-      text("td",(s.started_at||"").replace(/\.\d+Z$/,"Z"),row);
+      text("td",s.started_at?readableDate(s.started_at,"medium"):"",row);
       const next=text("td",s.reason||"",row);
       if(s.next)text("code",s.next.join(" "),next);
     }
@@ -172,8 +172,8 @@ async function loadProcesses(version) {
       }
       const details=text("details","",command);details.className="process-details";text("summary","Details",details);
       text("p",item.directory,details);
-      if(item.created_at)text("p","Created "+item.created_at,details);
-      if(item.ended_at)text("p","Ended "+item.ended_at,details);
+      if(item.created_at)text("p","Created "+readableDate(item.created_at,"medium"),details);
+      if(item.ended_at)text("p","Ended "+readableDate(item.ended_at,"medium"),details);
       const content=text("div","",details);
       let fetched=false,detailVersion=0;
       details.open=expandedProcesses.has(item.id);

@@ -16,13 +16,13 @@ import (
 	"github.com/jinyongp/devtools/internal/valuesync"
 )
 
-var syncedAt = regexp.MustCompile(`\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ`)
+var shownTime = regexp.MustCompile(`\d{4}-\d\d-\d\d \d\d:\d\d:\d\d[+-]\d\d:\d\d`)
 
 func TestValuesStatusAndUnlinkScreens(t *testing.T) {
 	app, source := syncApp(t)
 	screen := func(name string, exit int, want string, args ...string) {
 		t.Helper()
-		got := syncedAt.ReplaceAllString(syncText(t, app, exit, args...), "TIME")
+		got := shownTime.ReplaceAllString(syncText(t, app, exit, args...), "TIME")
 		wantScreen(t, name, got, strings.ReplaceAll(want, "{scope}", pushScope))
 	}
 	screen("no link", 0, `

@@ -4,6 +4,7 @@ import {readFileSync} from "node:fs";
 import vm from "node:vm";
 
 const source=readFileSync(new URL("../internal/dashboard/assets/network.js",import.meta.url),"utf8");
+const readableDate=readFileSync(new URL("../internal/dashboard/assets/app.js",import.meta.url),"utf8").match(/function readableDate[^]*?\n}\n/)[0];
 function fixture() {
   const nodes=[],buttons=[],requests=[];
   const state={ca:{present:true,not_after:"2036-01-01"},trusted:false,isolated:true,
@@ -17,12 +18,12 @@ function fixture() {
       {route:{scope:"global",host:"app.localhost",status:"ready"},endpoint:{route_url:"https://app.localhost:18443"}},
       {route:{scope:"project",profile:"old-profile",proxy:"payment",status:"ready"},endpoint:{route_url:"https://payment.test"}}
     ]})});
-  vm.runInContext(source,context);
+  vm.runInContext(readableDate+source,context);
   return {context,nodes,buttons,requests};
 }
 test("network panel shows client setup and targets only the selected resource",async()=>{
   const f=fixture();await f.context.loadNetwork({},"app",1);
-  assert.ok(f.nodes.some(n=>n.value.includes("client trust required")));
+  assert.ok(f.nodes.some(n=>n.value.includes("client trust required")&&n.value.endsWith(`expires ${f.context.readableDate("2036-01-01")}`)));
   assert.ok(f.nodes.some(n=>n.value.includes("Configure client DNS")));
   assert.ok(f.nodes.some(n=>n.value.startsWith("app / payment")));
   assert.ok(f.nodes.some(n=>n.value.startsWith("Global / app.localhost")));

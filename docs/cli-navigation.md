@@ -37,7 +37,7 @@ task의 기존 할 일·완료·stale completion 의미는 유지한다.
 
 목록은 필터, 안정 정렬, 페이지 순으로 처리한다. 반복 `--state`는 OR이고 다른 조건은
 AND다. `--query`는 공개 이름·명령만 검색한다. 값·비밀·원문 로그는 검색하지 않는다.
-`--since`, `--until`은 timezone이 있는 RFC3339를 받고 범위는 `[since, until)`다.
+`--since`, `--until`은 timezone이 있는 RFC3339를 받고(`T` 대신 공백도 가능) 범위는 `[since, until)`다.
 `--time-field`에 선택할 수 있는 실제 시각은 해당 명령의 schema에 있다.
 없는 종료 시각을 파일 수정 시각으로 추정하지 않는다.
 

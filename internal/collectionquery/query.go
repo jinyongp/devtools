@@ -76,7 +76,8 @@ func Parse(d Definition, options map[string]string, lists map[string][]string) (
 			if len(d.Times) == 0 {
 				return q, fmt.Errorf("this collection has no recorded time field")
 			}
-			value, e := time.Parse(time.RFC3339Nano, raw)
+			// RFC 3339 allows a space for the T, and text output shows it so.
+			value, e := time.Parse(time.RFC3339Nano, strings.Replace(raw, " ", "T", 1))
 			if e != nil {
 				return q, fmt.Errorf("%s requires RFC3339 with a timezone", name)
 			}

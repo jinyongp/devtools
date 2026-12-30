@@ -31,7 +31,7 @@ async function loadStorage(version) {
   text("p","Archives preserve retired data until explicitly purged after the 30-day recovery period.",panel);
   try{
     const data=await api("/api/archives?"+new URLSearchParams({profile:current}));if(generation!==version)return;
-    for(const item of data.items){const section=text("section","",panel);text("h3",`${item.kind} · ${item.profile||"shared"}`,section);text("p",item.source,section);text("p",`Archived ${item.archived_at}`,section);
+    for(const item of data.items){const section=text("section","",panel);text("h3",`${item.kind} · ${item.profile||"shared"}`,section);text("p",item.source,section);text("p",`Archived ${readableDate(item.archived_at)}`,section);
       if(item.purged_at){text("p","Purged",section);continue;}
       if(item.restored_at)text("p","Restored",section);else button(section,"Restore archive",()=>edit("Restore archived data",p=>{text("p",`Restore ${item.source}. Existing changed data is protected.`,p);return()=>null;},()=>send({action:"restore",id:item.id}),()=>load(),true));
       if(Date.now()-Date.parse(item.archived_at)>=30*86400000)button(section,"Permanently purge",()=>edit("Permanently purge archive",p=>{text("p",`Delete the archived payload for ${item.source}. This releases its storage permanently.`,p);return()=>null;},()=>send({action:"purge",id:item.id}),()=>load(),true));

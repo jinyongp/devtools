@@ -4,6 +4,7 @@ import {readFileSync} from "node:fs";
 import vm from "node:vm";
 
 const source=readFileSync(new URL("../internal/dashboard/assets/processes.js",import.meta.url),"utf8");
+const readableDate=readFileSync(new URL("../internal/dashboard/assets/app.js",import.meta.url),"utf8").match(/function readableDate[^]*?\n}\n/)[0];
 function fixture(control={state:"available",stop:true,restart:true,check:false}) {
   const nodes=[],buttons=[],reads=[],writes=[];
   const refreshReads=new Map(),detail={item:{id:"execution-id",selection:"all"}};
@@ -24,7 +25,7 @@ function fixture(control={state:"available",stop:true,restart:true,check:false})
       return {instances:[{directory:"/project",instance_id:"instance",alias:"Project"}],next_cursor:"snapshot-page-2",
         items:[{id:"SERVICE-KEY",kind:"service",command:"web",directory:"/project",current_state:"running",control,active_execution_ids:["execution-id"],last_attempt:{action:"restart",state:"failed",execution_id:"failed-execution"}}]};
     }});
-  vm.runInContext(source,context);
+  vm.runInContext(readableDate+source,context);
   context.load=()=>context.loadProcesses(1);
   return {context,nodes,buttons,reads,writes,refreshReads,detail};
 }
@@ -37,7 +38,8 @@ test("Docker mode shows its services and addresses without host controls",async(
     ingress:{proxies:[{name:"web",url:"https://web.p1.app.localhost:4000",host:"web.p1.app.localhost"}]}}});
   await f.context.loadProcesses(1);
   assert.ok(f.nodes.some(n=>n.tag==="a"&&n.href==="https://web.p1.app.localhost:4000"));
-  assert.ok(f.nodes.some(n=>n.value==="2026-01-02T03:04:05Z"));
+  const local=new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"medium"}).format(new Date("2026-01-02T03:04:05Z"));
+  assert.ok(f.nodes.some(n=>n.tag==="td"&&n.value===local));
   assert.ok(f.buttons.every(b=>!b.label.startsWith("Start")));
   assert.ok(f.nodes.every(n=>n.value!=="Last attempt / reason"));
   assert.equal(network,0);

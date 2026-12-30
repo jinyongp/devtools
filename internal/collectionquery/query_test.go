@@ -14,7 +14,7 @@ func TestSelectionFiltersBeforeStableSortAndUsesHalfOpenRecordedTime(t *testing.
 		map[string]any{"id": "d", "command": "worker", "env": "local", "state": "failed", "created_at": "2026-01-01T01:00:00Z"},
 		map[string]any{"id": "e", "command": "Web API", "env": "other", "state": "running", "created_at": "2026-01-01T01:00:00Z"},
 	}
-	q, err := Parse(d, map[string]string{"query": "  WEB api ", "env": "local", "since": "2026-01-01T01:00:00Z", "until": "2026-01-01T02:00:00Z"}, map[string][]string{"state": {"running", "failed"}})
+	q, err := Parse(d, map[string]string{"query": "  WEB api ", "env": "local", "since": "2026-01-01T01:00:00Z", "until": "2026-01-01 11:00:00+09:00"}, map[string][]string{"state": {"running", "failed"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestSelectionFiltersBeforeStableSortAndUsesHalfOpenRecordedTime(t *testing.
 
 func TestQueryBoundsAndNoPrivateFieldSearch(t *testing.T) {
 	d := Definition{Search: []string{"name"}, Sorts: map[string]string{"name": "name"}, DefaultSort: "name"}
-	for _, options := range []map[string]string{{"limit": "0"}, {"limit": "201"}, {"order": "random"}, {"sort": "secret"}, {"since": "2026-01-01T00:00:00"}, {"time-field": "ended"}} {
+	for _, options := range []map[string]string{{"limit": "0"}, {"limit": "201"}, {"order": "random"}, {"sort": "secret"}, {"since": "2026-01-01T00:00:00"}, {"since": "2026-01-01 00:00:00"}, {"time-field": "ended"}} {
 		if _, e := Parse(d, options, nil); e == nil {
 			t.Fatal(options)
 		}

@@ -6,7 +6,7 @@ async function loadNetwork(panel, current, version) {
     const data=await api("/api/network?"+new URLSearchParams({profile:current}));
     if(generation!==version)return;
     const state=data.state;
-    text("p",state.ca.present?`HTTPS CA: ${state.trusted?"trusted by this OS":"client trust required"} · expires ${state.ca.not_after}`:"HTTPS CA has not been initialized.",section);
+    text("p",state.ca.present?`HTTPS CA: ${state.trusted?"trusted by this OS":"client trust required"} · expires ${readableDate(state.ca.not_after)}`:"HTTPS CA has not been initialized.",section);
     if(state.isolated)text("p","Isolated data root. Kernel ports and external provider configuration remain shared.",section);
     const act=(label,body)=>button(section,label,()=>edit(label,p=>{
       text("p","Applies only to this listener or exposure. Backend processes keep running.",p);return()=>body;

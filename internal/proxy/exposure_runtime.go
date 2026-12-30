@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jinyongp/devtools/internal/expose"
@@ -34,6 +35,7 @@ type exposureRuntime struct {
 	provider  expose.ProviderSession
 	owner     *networkRuntime
 	observe   func(upstreamEvent)
+	probing   atomic.Bool
 }
 
 func validateLANListener(l network.Listener, httpPort, httpsPort int) *protocol.Error {
@@ -457,10 +459,7 @@ func (r *networkRuntime) watchExposures(ctx context.Context) {
 		}
 		r.exposureMu.Unlock()
 		for _, x := range entries {
-			x.mu.Lock()
-			active := x.record.State == "active"
-			x.mu.Unlock()
-			if !active {
+			if !x.active() {
 				continue
 			}
 			reason := ""
@@ -470,16 +469,30 @@ func (r *networkRuntime) watchExposures(ctx context.Context) {
 			if reason != "" {
 				go func() { _, _ = x.stop(reason) }()
 			} else if x.provider != nil {
-				go func() {
-					probe, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
-					defer cancel()
-					if !x.provider.Alive(probe) {
-						_, _ = x.stop("provider_unavailable")
-					}
-				}()
+				go x.probe(ctx)
 			}
 		}
 	}
+}
+
+func (x *exposureRuntime) active() bool {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.record.State == "active"
+}
+
+// probe ends the exposure when its provider no longer serves it. Providers
+// limit their own requests. A slow computer must not end a working exposure,
+// so there is no shorter limit here; the next probe waits for this one.
+func (x *exposureRuntime) probe(ctx context.Context) {
+	if !x.probing.CompareAndSwap(false, true) {
+		return
+	}
+	defer x.probing.Store(false)
+	if x.provider.Alive(ctx) || ctx.Err() != nil || !x.active() {
+		return
+	}
+	_, _ = x.stop("provider_unavailable")
 }
 
 func (r *networkRuntime) lanExposure(host, listener string) *exposureRuntime {

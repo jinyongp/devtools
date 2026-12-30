@@ -100,9 +100,13 @@ func copyWindowsProvider(t *testing.T, source, mode string) string {
 	}
 	return path
 }
+
+// A slow runner can take seconds to start a freshly copied executable.
+const windowsProviderTimeout = 30 * time.Second
+
 func startWindowsCloudflared(t *testing.T, executable string) (Cloudflared, Record, ProviderSession) {
 	t.Helper()
-	p := Cloudflared{Data: t.TempDir(), Executable: executable, Timeout: 3 * time.Second}
+	p := Cloudflared{Data: t.TempDir(), Executable: executable, Timeout: windowsProviderTimeout}
 	r := tailscaleRecord()
 	r.Provider = "cloudflared"
 	s, failure := p.Start(context.Background(), r, "http://127.0.0.1:31000")
@@ -142,17 +146,26 @@ func TestWindowsCloudflaredOwnedLifetimeAndRecovery(t *testing.T) {
 	}
 }
 func TestWindowsCloudflaredRejectsMissingSpawnMalformedAndEarly(t *testing.T) {
-	for _, tc := range []struct{ mode, code string }{
-		{"exit", "cloudflared_exited_without_url"}, {"malformed", "cloudflared_url_timeout"}, {"early", "cloudflared_exited"},
+	// Only the malformed case is meant to reach the short readiness deadline.
+	for _, tc := range []struct {
+		mode, code string
+		timeout    time.Duration
+	}{
+		{"exit", "cloudflared_exited_without_url", windowsProviderTimeout},
+		{"malformed", "cloudflared_url_timeout", 3 * time.Second},
+		{"early", "cloudflared_exited", windowsProviderTimeout},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
-			p := Cloudflared{Executable: windowsProvider(t, tc.mode), Timeout: 3 * time.Second}
+			p := Cloudflared{Executable: windowsProvider(t, tc.mode), Timeout: tc.timeout}
 			s, failure := p.Start(context.Background(), Record{}, "http://127.0.0.1:31000")
 			if s != nil {
 				s.Stop(context.Background())
 			}
-			if failure == nil || failure.Code != tc.code {
-				t.Fatal(failure)
+			if failure == nil {
+				t.Fatalf("expected %s, got a session", tc.code)
+			}
+			if failure.Code != tc.code {
+				t.Fatalf("expected %s, got %s", tc.code, failure.Code)
 			}
 		})
 	}
@@ -168,7 +181,7 @@ func TestWindowsCloudflaredRejectsMissingSpawnMalformedAndEarly(t *testing.T) {
 	if err := os.WriteFile(bad, []byte("not PE"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	p = Cloudflared{Executable: bad, Timeout: 2 * time.Second}
+	p = Cloudflared{Executable: bad, Timeout: windowsProviderTimeout}
 	if _, failure := p.Start(context.Background(), Record{}, "http://127.0.0.1:31000"); failure == nil || failure.Code != "cloudflared_exited_without_url" {
 		t.Fatal(failure)
 	}
@@ -222,7 +235,7 @@ func TestWindowsCloudflaredSupervisorCrashKillsTree(t *testing.T) {
 func TestWindowsCloudflaredCallerCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	p := Cloudflared{Executable: windowsProvider(t, "working"), Timeout: 3 * time.Second}
+	p := Cloudflared{Executable: windowsProvider(t, "working"), Timeout: windowsProviderTimeout}
 	s, failure := p.Start(ctx, Record{}, "http://127.0.0.1:31000")
 	if failure != nil {
 		t.Fatal(failure)

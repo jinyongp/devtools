@@ -285,6 +285,22 @@ func TestUnreadableLinksCanBeDiscarded(t *testing.T) {
 	}
 }
 
+// Older devtools do not know links, so they remove an environment without them.
+func TestLinkOfRemovedEnvironmentIsIgnored(t *testing.T) {
+	s, _, _ := syncStore(t)
+	updateSync(t, s, "", func(state *SyncState, _ *Editor) *protocol.Error {
+		state.Links = append(state.Links, link("", nil), link("removed", nil))
+		return nil
+	})
+	if outline, failure := s.OutlineSync(context.Background(), ""); failure != nil || len(outline.Links) != 1 || outline.Links[0].Env != "" {
+		t.Errorf("outline %+v, %v", outline.Links, failure)
+	}
+	updateSync(t, s, "", func(*SyncState, *Editor) *protocol.Error { return nil })
+	if links := readSync(t, s, "").Links; len(links) != 1 || links[0].Env != "" {
+		t.Errorf("the next change keeps %+v", links)
+	}
+}
+
 func TestSyncNamesInheritedKeys(t *testing.T) {
 	s, _, _ := syncStore(t)
 	setValue(t, s, Secret, "COMMON", "", "1")

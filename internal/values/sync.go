@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/jinyongp/devtools/internal/maintenance"
 	"github.com/jinyongp/devtools/internal/profilekey"
@@ -111,6 +112,8 @@ func (s ModernStore) OutlineSync(ctx context.Context, env string) (outline SyncO
 	if err != nil {
 		return SyncOutline{}, VaultError(ctx, err)
 	}
+	// Older devtools remove an environment without its link.
+	outline.Links = slices.DeleteFunc(outline.Links, func(link valuesync.Summary) bool { return metadata.CheckEnv(link.Env) != nil })
 	return outline, nil
 }
 
@@ -309,6 +312,7 @@ func (s ModernStore) loadSync(ctx context.Context, editor *Editor, env string, d
 	if err != nil {
 		return state, err
 	}
+	state.Links = state.Links.Without(func(link valuesync.Link) bool { return editor.state.CheckEnv(link.Env) != nil })
 	editor.links.loaded = true
 	err = state.read(editor.source, editor.mutation, env)
 	return state, err

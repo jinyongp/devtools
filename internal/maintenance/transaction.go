@@ -90,6 +90,10 @@ func validReplacementPath(path string) bool {
 		name := strings.TrimSuffix(parts[1], ".json")
 		return strings.HasSuffix(parts[1], ".json") && name == strings.ToLower(name) && validTransactionID(name)
 	}
+	if len(parts) == 2 && parts[0] == "value-links" {
+		name := strings.TrimSuffix(parts[1], ".json")
+		return strings.HasSuffix(parts[1], ".json") && name == strings.ToLower(name) && validVaultID(name)
+	}
 	if len(parts) == 2 && parts[0] == "vault" {
 		if parts[1] == "legacy-verification.json" {
 			return true

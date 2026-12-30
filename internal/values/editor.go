@@ -21,6 +21,8 @@ type Editor struct {
 	vaultID     string
 	promoted    bool
 	generateNow func() time.Time
+	links       linkEdit
+	removedEnvs map[string]bool
 }
 
 func newEditor(ctx context.Context, p *vault.Profile, m *vault.Mutation, key, master *vault.Material, vaultID string) *Editor {
@@ -109,6 +111,12 @@ func (e *Editor) RemoveEnv(env string) (bool, *protocol.Error) {
 	changed, err := e.mutation.RemoveEnv(env)
 	if err != nil {
 		return false, VaultError(e.ctx, err)
+	}
+	if changed {
+		if e.removedEnvs == nil {
+			e.removedEnvs = map[string]bool{}
+		}
+		e.removedEnvs[env] = true
 	}
 	return changed, nil
 }

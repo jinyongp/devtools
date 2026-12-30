@@ -550,6 +550,13 @@ func (s ModernStore) applyOnce(ctx context.Context, c Change, retry *bool) (Chan
 		}
 	}
 	extra[s.receiptRelative(c.RequestID)] = body
+	links, err := s.linkFilesHeld(ctx, editor)
+	if err != nil {
+		return out, VaultError(ctx, err)
+	}
+	for path, data := range links {
+		extra[path] = data
+	}
 	err = publish(ctx, extra)
 	if err != nil {
 		return out, VaultError(ctx, err)

@@ -312,8 +312,9 @@ func (s ModernStore) updateOnce(ctx context.Context, change func(*Editor) (bool,
 	if promoted {
 		key = editor.key
 	}
+	linked := editor != nil && editor.links.changed()
 	var publish func(context.Context, map[string][]byte) error
-	if changed {
+	if changed || linked && !base.exists {
 		publish, err = s.preparePublication(p, key, master, vaultID)
 		if err != nil {
 			return false, VaultError(ctx, err)
@@ -344,10 +345,24 @@ func (s ModernStore) updateOnce(ctx context.Context, change func(*Editor) (bool,
 		}
 		return false, e
 	}
-	if !changed {
+	if !changed && !linked {
 		return false, nil
 	}
-	if err = publish(ctx, nil); err != nil {
+	links, err := s.linkFilesHeld(ctx, editor)
+	if errors.Is(err, errLinksChanged) {
+		if retry != nil {
+			*retry = true
+		}
+		return false, failure("revision_conflict", "Profile changed during preparation; retry with current state.")
+	}
+	if err == nil {
+		if publish != nil {
+			err = publish(ctx, links)
+		} else {
+			err = maintenance.Replace(s.root(), links)
+		}
+	}
+	if err != nil {
 		return false, VaultError(ctx, err)
 	}
 	return true, nil

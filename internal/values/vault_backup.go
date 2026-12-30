@@ -37,5 +37,9 @@ func PrepareVaultRestoreHeld(ctx context.Context, root, vaultID string, master *
 		}
 		defer logical.Destroy()
 	}
-	return (vault.FileStore{Root: root, VaultID: vaultID, CatalogKey: master}).LogicalReplacementHeld(ctx, target, logical)
+	files, err := (vault.FileStore{Root: root, VaultID: vaultID, CatalogKey: master}).LogicalReplacementHeld(ctx, target, logical)
+	if err != nil {
+		return nil, err
+	}
+	return dropLinksHeld(root, target, files)
 }

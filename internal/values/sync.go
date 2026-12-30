@@ -1,0 +1,244 @@
+package values
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+
+	"github.com/jinyongp/devtools/internal/maintenance"
+	"github.com/jinyongp/devtools/internal/project"
+	"github.com/jinyongp/devtools/internal/protocol"
+	"github.com/jinyongp/devtools/internal/valuesync"
+	"github.com/jinyongp/devtools/internal/vault"
+)
+
+// SyncValue is one value stored in the selected environment itself. A value
+// inherited from common is not part of the environment.
+type SyncValue struct {
+	Kind      Kind
+	Text      string
+	ExpiresAt *int64
+}
+
+// SyncState holds what a pull or push compares with the remote.
+type SyncState struct {
+	Values map[string]SyncValue
+	Links  valuesync.Links
+}
+
+// linkEdit carries links through a value update. The committed file must still
+// equal the bytes the decision was based on.
+type linkEdit struct {
+	loaded        bool
+	original      []byte
+	before, after valuesync.Links
+}
+
+func (l linkEdit) changed() bool { return l.loaded && !l.before.Equal(l.after) }
+
+func (s ModernStore) readLinksHeld(profileID string) ([]byte, error) {
+	raw, err := maintenance.Read(filepath.Join(s.root(), filepath.FromSlash(valuesync.LinksPath(profileID))), vault.MaxDocumentBytes)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, vault.ErrRecovery
+	}
+	return raw, nil
+}
+
+func openLinks(ctx context.Context, raw []byte, master *vault.Material, vaultID, profileID string) (valuesync.Links, error) {
+	if raw == nil {
+		return valuesync.Links{}, nil
+	}
+	return valuesync.Open(ctx, master, vaultID, profileID, raw)
+}
+
+func syncValues(p *vault.Profile, m *vault.Mutation, env string) (map[string]SyncValue, error) {
+	result := map[string]SyncValue{}
+	for _, value := range p.Values {
+		for _, slot := range value.Slots {
+			if slot.Env != env {
+				continue
+			}
+			text, _, err := m.Value(value.Name, env)
+			if err != nil {
+				return nil, err
+			}
+			result[value.Name] = SyncValue{Kind: Kind(value.Kind), Text: text, ExpiresAt: slot.ExpiresAt}
+		}
+	}
+	return result, nil
+}
+
+// ReadSync returns one consistent view of env and the profile's links. It
+// needs an unlocked vault because comparing requires the values.
+func (s ModernStore) ReadSync(ctx context.Context, env string) (SyncState, *protocol.Error) {
+	var state SyncState
+	if !project.ValidProfile(s.Profile) {
+		return state, protocol.NewError("invalid_argument", "Invalid profile identifier.", 2, nil)
+	}
+	master, vaultID, err := s.scope(ctx)
+	if err == nil && master == nil {
+		err = vault.ErrKeyMissing
+	}
+	if err != nil {
+		return state, VaultError(ctx, err)
+	}
+	defer master.Destroy()
+	release, err := maintenance.AcquireShared(ctx, s.root())
+	if err != nil {
+		return state, VaultError(ctx, err)
+	}
+	p, key, _, err := s.readHeld(ctx, master, vaultID)
+	var raw []byte
+	if err == nil {
+		raw, err = s.readLinksHeld(p.ID)
+	}
+	release()
+	if err != nil {
+		return state, VaultError(ctx, err)
+	}
+	defer key.Destroy()
+	metadata, err := metadataState(p)
+	if err != nil {
+		return state, VaultError(ctx, err)
+	}
+	if failure := metadata.CheckEnv(env); failure != nil {
+		return state, failure
+	}
+	// The batch only reads; it never changes the profile.
+	if _, err = p.Batch(ctx, key, func(m *vault.Mutation) error {
+		state.Values, err = syncValues(p, m, env)
+		return err
+	}); err == nil {
+		state.Links, err = openLinks(ctx, raw, master, vaultID, p.ID)
+	}
+	if err != nil {
+		return SyncState{}, VaultError(ctx, err)
+	}
+	return state, nil
+}
+
+// UpdateSync saves changed values of env and changed links in one commit. When
+// another command changes either after the read, change runs again with the
+// new state, so it must decide from its argument alone.
+func (s ModernStore) UpdateSync(ctx context.Context, env string, change func(*SyncState, *Editor) *protocol.Error) (bool, *protocol.Error) {
+	if !project.ValidProfile(s.Profile) {
+		return false, protocol.NewError("invalid_argument", "Invalid profile identifier.", 2, nil)
+	}
+	release, failure := s.lockWriter(ctx)
+	if failure != nil {
+		return false, failure
+	}
+	defer release()
+	for attempt := 0; ; attempt++ {
+		retry := false
+		changed, failure := s.updateOnce(ctx, func(editor *Editor) (bool, *protocol.Error) {
+			state, err := s.loadSync(ctx, editor, env)
+			if err != nil {
+				return false, VaultError(ctx, err)
+			}
+			if failure := editor.state.CheckEnv(env); failure != nil {
+				return false, failure
+			}
+			if failure := change(&state, editor); failure != nil {
+				return false, failure
+			}
+			editor.links.after = state.Links
+			return true, nil
+		}, nil, &retry)
+		if !retry || attempt >= 2 {
+			return changed, failure
+		}
+		s.beforeCommit = nil
+	}
+}
+
+func (s ModernStore) loadSync(ctx context.Context, editor *Editor, env string) (SyncState, error) {
+	var state SyncState
+	if editor.master == nil {
+		return state, vault.ErrKeyMissing
+	}
+	release, err := maintenance.AcquireShared(ctx, s.root())
+	if err != nil {
+		return state, err
+	}
+	editor.links.original, err = s.readLinksHeld(editor.source.ID)
+	release()
+	if err != nil {
+		return state, err
+	}
+	// Two separate copies: the caller edits one of them.
+	if editor.links.before, err = openLinks(ctx, editor.links.original, editor.master, editor.vaultID, editor.source.ID); err != nil {
+		return state, err
+	}
+	if state.Links, err = openLinks(ctx, editor.links.original, editor.master, editor.vaultID, editor.source.ID); err != nil {
+		return state, err
+	}
+	editor.links.loaded = true
+	state.Values, err = syncValues(editor.source, editor.mutation, env)
+	return state, err
+}
+
+// linkFilesHeld returns the links file to commit together with the values. The
+// caller holds the exclusive gate. A removed environment loses its links.
+func (s ModernStore) linkFilesHeld(ctx context.Context, editor *Editor) (map[string][]byte, error) {
+	if !editor.links.loaded && len(editor.removedEnvs) == 0 || editor.master == nil {
+		return nil, nil
+	}
+	id := editor.source.ID
+	current, err := s.readLinksHeld(id)
+	if err != nil {
+		return nil, err
+	}
+	after := editor.links.after
+	if editor.links.loaded {
+		if !bytes.Equal(current, editor.links.original) {
+			return nil, errLinksChanged
+		}
+		if !editor.links.changed() {
+			return nil, nil
+		}
+	} else {
+		before, err := openLinks(ctx, current, editor.master, editor.vaultID, id)
+		if err != nil {
+			return nil, err
+		}
+		after = before.Without(func(link valuesync.Link) bool { return editor.removedEnvs[link.Env] })
+		if len(after) == len(before) {
+			return nil, nil
+		}
+	}
+	files := map[string][]byte{valuesync.LinksPath(id): nil}
+	if len(after) > 0 {
+		if files[valuesync.LinksPath(id)], err = after.Seal(ctx, editor.master, editor.vaultID, id); err != nil {
+			return nil, err
+		}
+	}
+	return files, nil
+}
+
+var errLinksChanged = errors.New("links changed")
+
+// dropLinksHeld removes the links of a profile that a restore replaces. The
+// restored profile has a new ID and starts without links.
+func dropLinksHeld(root, name string, files map[string][]byte) (map[string][]byte, error) {
+	store := ModernStore{Directory: filepath.Join(root, "profiles"), Profile: name}
+	p, exists, err := store.readPublicHeld()
+	if err != nil || !exists {
+		// A damaged or older profile is replaced as before; its links, if any,
+		// stay unused because nothing else has its ID.
+		return files, nil
+	}
+	raw, err := store.readLinksHeld(p.ID)
+	if err != nil {
+		return nil, err
+	}
+	if raw != nil {
+		files[valuesync.LinksPath(p.ID)] = nil
+	}
+	return files, nil
+}

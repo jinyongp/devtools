@@ -69,8 +69,10 @@ func (a *App) vaultPassphrase(ctx context.Context, streams IO, options map[strin
 	}
 	return vault.NewMaterial([]byte(text)), nil
 }
+func changedVaultOutput() map[string]any { return changedItemOutput(vaultStatusSchema()) }
+
 func (a *App) registerVault() {
-	a.commands = append(a.commands, Command{Name: "vault status", Description: "Inspect vault protection and key-session state without unlocking or extending its idle timeout.", Options: []Option{}, Output: itemOutput(vaultStatusSchema()), Run: func(ctx context.Context, _ IO, _ Request) (any, *protocol.Error) {
+	a.commands = append(a.commands, Command{Name: "vault status", Description: "Inspect vault protection and key-session state without unlocking or extending its idle timeout.", Options: []Option{}, Output: func() map[string]any { return itemOutput(vaultStatusSchema()) }, Run: func(ctx context.Context, _ IO, _ Request) (any, *protocol.Error) {
 		directory, e := a.vaultDirectory()
 		if e != nil {
 			return nil, e
@@ -82,15 +84,15 @@ func (a *App) registerVault() {
 		return map[string]any{"item": status}, nil
 	}})
 	initOptions := append(vaultPassphraseOptions(), Option{Name: "backend", Default: "native", Pattern: "^(native|passphrase)$", Description: "Use existing OS protection or explicitly choose a passphrase session."}, Option{Name: "interactive", Boolean: true, Description: "Allow native OS authentication UI for this explicit setup operation, even without a terminal. On a terminal with text output it is the default for a human."}, Option{Name: "no-interactive", Boolean: true, Description: noInteractiveDescription})
-	a.commands = append(a.commands, Command{Name: "vault init", Description: "Initialize local key protection and safely migrate all legacy value profiles; original user files remain intact.", Options: initOptions, Output: changedItemOutput(vaultStatusSchema()), Run: a.initializeVault})
-	a.commands = append(a.commands, Command{Name: "vault recover", Description: "Finish an encrypted storage transition or a setup interrupted before migration; requires an unlocked session.", Options: []Option{}, Output: changedItemOutput(vaultStatusSchema()), Run: a.recoverVault})
+	a.commands = append(a.commands, Command{Name: "vault init", Description: "Initialize local key protection and safely migrate all legacy value profiles; original user files remain intact.", Options: initOptions, Output: changedVaultOutput, Run: a.initializeVault})
+	a.commands = append(a.commands, Command{Name: "vault recover", Description: "Finish an encrypted storage transition or a setup interrupted before migration; requires an unlocked session.", Options: []Option{}, Output: changedVaultOutput, Run: a.recoverVault})
 	a.registerVaultRewrap()
 	for _, action := range []string{"unlock", "lock"} {
 		options := []Option{}
 		if action == "unlock" {
 			options = append(vaultPassphraseOptions(), Option{Name: "interactive", Boolean: true, Description: "Allow native OS authentication UI for this explicit unlock operation, even without a terminal. On a terminal with text output it is the default for a human."}, Option{Name: "no-interactive", Boolean: true, Description: noInteractiveDescription})
 		}
-		a.commands = append(a.commands, Command{Name: "vault " + action, Description: action + " the reusable vault key session. Lock cannot revoke environments already delivered to applications.", Options: options, Output: changedItemOutput(vaultStatusSchema()), Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
+		a.commands = append(a.commands, Command{Name: "vault " + action, Description: action + " the reusable vault key session. Lock cannot revoke environments already delivered to applications.", Options: options, Output: changedVaultOutput, Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 			return a.changeVaultLock(ctx, streams, r, action)
 		}})
 	}

@@ -286,10 +286,12 @@ func (a *App) collectionContract(c *Command) {
 		add(Option{Name: "profile", Pattern: project.ProfilePattern, Completion: completeProfile, Description: "Filter archived profile metadata."})
 	}
 	add(Option{Name: "columns", Repeatable: true, Unique: true, Pattern: choicePattern(mapKeys(contract.Columns)), Description: "Text table column; repeat in display order. Requires effective text output."})
-	publicResultField(c.Output, "next_cursor", map[string]any{"type": []string{"string", "null"}}, true)
-	publicResultField(c.Output, "selection", map[string]any{"type": "object"}, true)
-	publicResultField(c.Output, "page", object(map[string]any{"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 200}, "count": map[string]any{"type": "integer", "minimum": 0}, "has_more": boolSchema()}, "limit", "count", "has_more"), true)
-	publicResultField(c.Output, "next_actions", arraySchema(remedySchema()), false)
+	c.extendOutput(func(schema map[string]any) {
+		publicResultField(schema, "next_cursor", map[string]any{"type": []string{"string", "null"}}, true)
+		publicResultField(schema, "selection", map[string]any{"type": "object"}, true)
+		publicResultField(schema, "page", object(map[string]any{"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 200}, "count": map[string]any{"type": "integer", "minimum": 0}, "has_more": boolSchema()}, "limit", "count", "has_more"), true)
+		publicResultField(schema, "next_actions", arraySchema(remedySchema()), false)
+	})
 	run := c.Run
 	c.Run = func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 		return a.collectionResult(ctx, streams, *c, r, run)

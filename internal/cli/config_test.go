@@ -62,7 +62,7 @@ func TestEveryPublishedBodyExampleMatchesItsSchema(t *testing.T) {
 			continue
 		}
 		t.Run(command.Name, func(t *testing.T) {
-			data, err := json.Marshal(command.BodySchema)
+			data, err := json.Marshal(command.BodySchema())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -80,8 +80,9 @@ func TestEveryPublishedBodyExampleMatchesItsSchema(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := compiled.Validate(command.BodyExample); err != nil {
-				t.Fatalf("%v: %#v", err, command.BodyExample)
+			example := bodyExample(command)
+			if err := compiled.Validate(example); err != nil {
+				t.Fatalf("%v: %#v", err, example)
 			}
 		})
 	}
@@ -91,7 +92,7 @@ func TestEveryPublishedInvocationExampleParses(t *testing.T) {
 	app := testApp(t)
 	catalog := app.catalog()["commands"].([]map[string]any)
 	for index, command := range app.commands {
-		for _, example := range command.Examples {
+		for _, example := range commandExamples(command) {
 			t.Run(command.Name, func(t *testing.T) {
 				tokens := reviewedExampleTokens(t, example)
 				var rest []string

@@ -128,10 +128,12 @@ func (a *App) registerCommands() {
 			Aliases:     []string{"cmd list"},
 			Description: "List configured project commands and their execution summary.",
 			Options:     projectOptions,
-			Output: object(map[string]any{
-				"profile": stringSchema(),
-				"items":   map[string]any{"type": "array", "items": projectCommandSummarySchema()},
-			}, "profile", "items"),
+			Output: func() map[string]any {
+				return object(map[string]any{
+					"profile": stringSchema(),
+					"items":   map[string]any{"type": "array", "items": projectCommandSummarySchema()},
+				}, "profile", "items")
+			},
 			Run: a.listProjectCommands,
 		},
 		Command{
@@ -140,11 +142,13 @@ func (a *App) registerCommands() {
 			Description: "Show the effective definition of one configured project command.",
 			Options:     projectOptions,
 			Arguments:   []Argument{{Name: "command", Required: true, Pattern: project.CommandPattern, Completion: completeCommand}},
-			Output: object(map[string]any{
-				"profile": stringSchema(),
-				"item":    projectCommandDetailsSchema(),
-				"values":  inputObservationSchema(),
-			}, "profile", "item"),
+			Output: func() map[string]any {
+				return object(map[string]any{
+					"profile": stringSchema(),
+					"item":    projectCommandDetailsSchema(),
+					"values":  inputObservationSchema(),
+				}, "profile", "item")
+			},
 			Run: a.inspectProjectCommand,
 		},
 		Command{
@@ -155,7 +159,6 @@ func (a *App) registerCommands() {
 			Arguments:   []Argument{{Name: "command", Pattern: project.CommandPattern, Completion: completeCommand}},
 			ChildArgs:   true,
 			OutputMode:  OutputPassthrough,
-			Output:      map[string]any{},
 			Run:         a.runCommand,
 		},
 	)

@@ -137,15 +137,14 @@ func (a *App) discovery(target string, schema bool) (any, string, bool) {
 			b.WriteString(a.commandHelp(target, names))
 		}
 		writeExamples(&b, *exact)
-		if len(exact.Workflow) > 0 {
+		if workflow := commandWorkflow(*exact); len(workflow) > 0 {
 			b.WriteString("\nWorkflow:\n")
-			for i, step := range exact.Workflow {
+			for i, step := range workflow {
 				fmt.Fprintf(&b, "  %d. %s\n", i+1, step)
 			}
 		}
-		bodyObject, _ := exact.BodyExample.(map[string]any)
-		if exact.BodyExample != nil && len(bodyObject) > 0 {
-			body, _ := json.MarshalIndent(exact.BodyExample, "  ", "  ")
+		if example, _ := bodyExample(*exact).(map[string]any); len(example) > 0 {
+			body, _ := json.MarshalIndent(example, "  ", "  ")
 			fmt.Fprintf(&b, "\nJSON input example:\n  %s\n", body)
 		}
 		b.WriteString("\nCommon options:\n  --format auto|text|json   Output format; place before the command.\n                           Overrides DEVTOOLS_FORMAT.\n  --isolated-root PATH     Independent paths; shared OS changes are prohibited.\n")

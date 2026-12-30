@@ -7,9 +7,10 @@ import (
 )
 
 func (a *App) registerNetsetup() {
-	c := Command{Name: "proxy setup", Description: "Explicitly prepare minimal low-port access, or inspect permission intent without changing the OS.", Options: []Option{{Name: "check", Boolean: true, Description: "Read-only executable and setup intent diagnostics."}, {Name: "remove", Boolean: true, Description: "Remove devtools low-port capability and disable intent."}, requestIDOption(uuidPattern, without(activated("check")))}, Output: map[string]any{"type": "object"}}
-	check := object(map[string]any{"mode": stringSchema(), "enabled": boolSchema(), "intent_enabled": boolSchema(), "executable_changed": boolSchema(), "recovery_required": boolSchema(), "bind_check": stringSchema()}, "mode", "enabled", "intent_enabled", "executable_changed", "recovery_required", "bind_check")
-	c.Output = map[string]any{"oneOf": []any{itemOutput(check), mutationSchema(map[string]any{"intent_enabled": boolSchema(), "mode": stringSchema()}, "intent_enabled", "mode")}}
+	c := Command{Name: "proxy setup", Description: "Explicitly prepare minimal low-port access, or inspect permission intent without changing the OS.", Options: []Option{{Name: "check", Boolean: true, Description: "Read-only executable and setup intent diagnostics."}, {Name: "remove", Boolean: true, Description: "Remove devtools low-port capability and disable intent."}, requestIDOption(uuidPattern, without(activated("check")))}, Output: func() map[string]any {
+		check := object(map[string]any{"mode": stringSchema(), "enabled": boolSchema(), "intent_enabled": boolSchema(), "executable_changed": boolSchema(), "recovery_required": boolSchema(), "bind_check": stringSchema()}, "mode", "enabled", "intent_enabled", "executable_changed", "recovery_required", "bind_check")
+		return map[string]any{"oneOf": []any{itemOutput(check), mutationSchema(map[string]any{"intent_enabled": boolSchema(), "mode": stringSchema()}, "intent_enabled", "mode")}}
+	}}
 	c.Run = func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 		d, e := a.currentPaths()
 		if e != nil {

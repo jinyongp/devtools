@@ -31,7 +31,7 @@ func TestOperationIDsAreOptionalAcrossPublishedCommands(t *testing.T) {
 			if o.Required {
 				t.Fatal("operation still requires a caller-generated ID", c.Name)
 			}
-			for _, example := range c.Examples {
+			for _, example := range commandExamples(c) {
 				argv := reviewedExampleTokens(t, example)
 				for i := 1; i < len(argv); i++ {
 					if argv[i] == "--request-id" {

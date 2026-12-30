@@ -10,6 +10,7 @@ import (
 
 	"github.com/jinyongp/devtools/internal/cli/presentation"
 	"github.com/jinyongp/devtools/internal/cliui"
+	"github.com/jinyongp/devtools/internal/configcontract"
 	"github.com/jinyongp/devtools/internal/doctor"
 	"github.com/jinyongp/devtools/internal/hosts"
 	"github.com/jinyongp/devtools/internal/lifecycle"
@@ -52,10 +53,7 @@ type Option struct {
 type Command struct {
 	CompletionAction string                                                    `json:"-"`
 	Collection       *collectionContract                                       `json:"-"`
-	Workflow         []string                                                  `json:"workflow,omitempty"`
-	Examples         []string                                                  `json:"examples"`
-	BodyExample      any                                                       `json:"body_example,omitempty"`
-	BodySchema       map[string]any                                            `json:"body_schema,omitempty"`
+	BodySchema       schemaSource                                              `json:"-"`
 	Aliases          []string                                                  `json:"aliases"`
 	Arguments        []Argument                                                `json:"arguments"`
 	ChildArgs        bool                                                      `json:"accepts_child_args"`
@@ -67,8 +65,26 @@ type Command struct {
 	Name             string                                                    `json:"name"`
 	Description      string                                                    `json:"description"`
 	Options          []Option                                                  `json:"options"`
-	Output           map[string]any                                            `json:"output_schema"`
+	Output           schemaSource                                              `json:"-"`
 	Run              func(context.Context, IO, Request) (any, *protocol.Error) `json:"-"`
+}
+
+// schemaSource builds a published schema. Every process registers all commands,
+// so only schema and help output may pay for building one.
+type schemaSource func() map[string]any
+
+func contractSchema(name string) schemaSource {
+	return func() map[string]any { return configcontract.Definition(name) }
+}
+
+// extendOutput adds to the published result schema.
+func (c *Command) extendOutput(extend func(schema map[string]any)) {
+	build := c.Output
+	c.Output = func() map[string]any {
+		schema := build()
+		extend(schema)
+		return schema
+	}
 }
 
 type App struct {
@@ -151,23 +167,29 @@ func New(version, commit string) *App {
 			{Name: "profile", Description: "Project profile identifier; defaults to the physical directory name for a new configuration.", Pattern: project.ProfilePattern, Completion: completeProfile, MinLength: 1, MaxLength: 128},
 			{Name: "interactive", Boolean: true, Description: "Allow profile questions on real terminals with text output."},
 			{Name: "no-interactive", Boolean: true, Description: "Never read input or ask profile questions."},
-		}, Output: changedItemOutput(object(map[string]any{"config_path": stringSchema(), "profile": stringSchema(), "profile_source": map[string]any{"enum": []string{"flag", "config", "directory", "prompt"}}, "profile_presence": map[string]any{"enum": []string{"existing", "absent", "unchecked"}}}, "config_path", "profile", "profile_source", "profile_presence")), Run: a.initProject},
-		{Name: "help", Description: "Describe commands and their options.", Options: []Option{}, Output: map[string]any{"$ref": "#/$defs/catalog"}, Run: func(context.Context, IO, Request) (any, *protocol.Error) { return a.catalog(), nil }},
-		{Name: "version", Description: "Report build and protocol versions.", Options: []Option{}, Output: object(map[string]any{
-			"version":          stringSchema(),
-			"commit":           stringSchema(),
-			"protocol_version": map[string]any{"type": "integer", "const": protocol.ProtocolVersion},
-		}, "version", "commit", "protocol_version"), Run: func(context.Context, IO, Request) (any, *protocol.Error) {
+		}, Output: func() map[string]any {
+			return changedItemOutput(object(map[string]any{"config_path": stringSchema(), "profile": stringSchema(), "profile_source": map[string]any{"enum": []string{"flag", "config", "directory", "prompt"}}, "profile_presence": map[string]any{"enum": []string{"existing", "absent", "unchecked"}}}, "config_path", "profile", "profile_source", "profile_presence"))
+		}, Run: a.initProject},
+		{Name: "help", Description: "Describe commands and their options.", Options: []Option{}, Run: func(context.Context, IO, Request) (any, *protocol.Error) { return a.catalog(), nil }},
+		{Name: "version", Description: "Report build and protocol versions.", Options: []Option{}, Output: func() map[string]any {
+			return object(map[string]any{
+				"version":          stringSchema(),
+				"commit":           stringSchema(),
+				"protocol_version": map[string]any{"type": "integer", "const": protocol.ProtocolVersion},
+			}, "version", "commit", "protocol_version")
+		}, Run: func(context.Context, IO, Request) (any, *protocol.Error) {
 			return map[string]any{"version": version, "commit": commit, "protocol_version": protocol.ProtocolVersion}, nil
 		}},
-		{Name: "schema", Description: "Describe the machine interface using JSON Schema.", Options: []Option{}, Output: map[string]any{"$ref": "#/$defs/catalog"}, Run: func(context.Context, IO, Request) (any, *protocol.Error) { return a.catalog(), nil }},
+		{Name: "schema", Description: "Describe the machine interface using JSON Schema.", Options: []Option{}, Run: func(context.Context, IO, Request) (any, *protocol.Error) { return a.catalog(), nil }},
 		{Name: "project inspect", Description: "Resolve a project profile and user data paths without reading secrets.", Options: []Option{
 			{Name: "dir", Description: "Directory to search from.", Default: ".", MinLength: 1},
 			{Name: "profile", Description: "Explicit profile; bypasses configuration lookup.", Pattern: project.ProfilePattern, Completion: completeProfile, MinLength: 1, MaxLength: 128},
-		}, Output: object(map[string]any{
-			"item":  object(map[string]any{"profile": stringSchema(), "source": map[string]any{"enum": []string{"flag", "file"}}, "config_path": stringSchema(), "root": stringSchema()}, "profile", "source"),
-			"paths": object(map[string]any{"config": stringSchema(), "data": stringSchema(), "cache": stringSchema(), "runtime": stringSchema()}, "config", "data", "cache"),
-		}, "item", "paths"), Run: a.inspect},
+		}, Output: func() map[string]any {
+			return object(map[string]any{
+				"item":  object(map[string]any{"profile": stringSchema(), "source": map[string]any{"enum": []string{"flag", "file"}}, "config_path": stringSchema(), "root": stringSchema()}, "profile", "source"),
+				"paths": object(map[string]any{"config": stringSchema(), "data": stringSchema(), "cache": stringSchema(), "runtime": stringSchema()}, "config", "data", "cache"),
+			}, "item", "paths")
+		}, Run: a.inspect},
 	}
 	a.registerVault()
 	a.registerTools()
@@ -223,7 +245,7 @@ func New(version, commit string) *App {
 		a.commands[i].Options = append(a.commands[i].Options, Option{Name: "isolated-root", MinLength: 1, Description: "Use independent config/data/cache/runtime; shared OS mutations are prohibited."})
 		if a.commands[i].Name == "schema" || a.commands[i].Name == "help" {
 			a.commands[i].Arguments = []Argument{{Name: "command"}, {Name: "subcommand"}, {Name: "action"}, {Name: "operation"}}
-			a.commands[i].Output = map[string]any{"type": "object"}
+			a.commands[i].Output = func() map[string]any { return map[string]any{"type": "object"} }
 			if a.commands[i].Name == "schema" {
 				a.commands[i].Description = "List command groups or return one command's JSON schema."
 				a.commands[i].Options = []Option{{Name: "all", Boolean: true, Description: "Return the complete catalog (large output)."}}
@@ -246,11 +268,6 @@ func New(version, commit string) *App {
 		}
 		if a.commands[i].Arguments == nil {
 			a.commands[i].Arguments = []Argument{}
-		}
-		a.commands[i].Examples = commandExamples(a.commands[i])
-		a.commands[i].Workflow = commandWorkflow(a.commands[i])
-		if a.commands[i].BodySchema != nil {
-			a.commands[i].BodyExample = bodyExample(a.commands[i])
 		}
 	}
 	return a

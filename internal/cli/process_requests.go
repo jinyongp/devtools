@@ -16,14 +16,15 @@ func savedRequestSchema(result map[string]any) map[string]any {
 
 func (a *App) registerProcessRequests() {
 	for _, group := range []string{"process", "project"} {
-		result := lifecycleOutputSchema()
-		if group == "process" {
-			result = object(map[string]any{"item": processExecutionSchema(), "changed": map[string]any{"type": "boolean"}, "replayed": map[string]any{"type": "boolean"}}, "item", "changed", "replayed")
-		}
 		a.commands = append(a.commands, Command{
 			Name: group + " request show", Description: "Read a saved request without reading current project configuration or resuming work. Saved results describe the original operation; inspect execution status separately.",
 			Arguments: []Argument{{Name: "request-id", Required: true, Pattern: uuidPattern}},
-			Output:    savedRequestSchema(result),
+			Output: func() map[string]any {
+				if group == "process" {
+					return savedRequestSchema(object(map[string]any{"item": processExecutionSchema(), "changed": map[string]any{"type": "boolean"}, "replayed": map[string]any{"type": "boolean"}}, "item", "changed", "replayed"))
+				}
+				return savedRequestSchema(lifecycleOutputSchema())
+			},
 			Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
 				if group == "process" {
 					s, e := a.serviceStore()

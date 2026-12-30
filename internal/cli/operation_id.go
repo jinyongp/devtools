@@ -55,7 +55,7 @@ func operationIDRules(c Command) []staticOptionRule {
 
 func operationIDResultContract(c *Command) {
 	if operationIDPolicyFor(*c) != nil {
-		publicResultField(c.Output, "request_id", stringSchema(), false)
+		c.extendOutput(func(schema map[string]any) { publicResultField(schema, "request_id", stringSchema(), false) })
 	}
 }
 

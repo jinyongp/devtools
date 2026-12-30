@@ -261,6 +261,14 @@ func TestDynamicCompletion(t *testing.T) {
 	}
 }
 
+// Every process registers all commands, including shell completion on each Tab.
+func TestRegisteringCommandsDoesNotBuildSchemas(t *testing.T) {
+	app := New("test", "abc")
+	if register, publish := testing.AllocsPerRun(3, func() { New("test", "abc") }), testing.AllocsPerRun(3, func() { app.catalog() }); register*4 > publish {
+		t.Fatalf("registration built schemas: %.0f allocations, publishing takes %.0f", register, publish)
+	}
+}
+
 func TestCompletionProtocol(t *testing.T) {
 	a := testApp(t)
 	// A fixed provider list exercises NUL parsing, dispatch, sorting, filtering

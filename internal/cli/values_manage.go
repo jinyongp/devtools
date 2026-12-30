@@ -15,9 +15,11 @@ func guardMutation(command *Command, createOnly bool) {
 	if createOnly {
 		command.Options = append(command.Options, Option{Name: "create-only", Boolean: true, Description: "Reject an existing exact-layer slot, including expired values. Requires --if-match or --revision."})
 	}
-	properties := command.Output["properties"].(map[string]any)
-	properties["revision"] = stringSchema()
-	properties["replayed"] = map[string]any{"type": "boolean"}
+	command.extendOutput(func(schema map[string]any) {
+		properties := schema["properties"].(map[string]any)
+		properties["revision"] = stringSchema()
+		properties["replayed"] = map[string]any{"type": "boolean"}
+	})
 }
 
 // This matches the schema constraint before a writer consumes file/stdin input.
@@ -52,7 +54,7 @@ func (a *App) registerValueManagement() {
 		Option{Name: "revision", Pattern: "^[0-9a-f]{64}$", Description: "Expected profile edit revision from values revision."}, editConditionOption(),
 		requestIDOption(uuidPattern),
 		Option{Name: "replace", Boolean: true, Description: "Permit replacing a nonexpired secret slot; preserve its expiry."})
-	a.commands = append(a.commands, Command{Name: "secret generate", Aliases: []string{"sec generate"}, Description: "Store 32 cryptographically random bytes as unpadded base64url; return metadata only. Exact-layer creation is the default.", Options: options, Arguments: []Argument{{Name: "key", Required: true, Pattern: values.KeyPattern}}, Output: managedChangeResultSchema(), Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
+	a.commands = append(a.commands, Command{Name: "secret generate", Aliases: []string{"sec generate"}, Description: "Store 32 cryptographically random bytes as unpadded base64url; return metadata only. Exact-layer creation is the default.", Options: options, Arguments: []Argument{{Name: "key", Required: true, Pattern: values.KeyPattern}}, Output: managedChangeResultSchema, Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
 		store, e := a.store(r.Options)
 		if e != nil {
 			return nil, e
@@ -63,7 +65,9 @@ func (a *App) registerValueManagement() {
 		Option{Name: "key", Pattern: values.KeyPattern, Completion: completeValueKey, Description: "Observe this shared value at the selected layer, including an absent slot."},
 		Option{Name: "target-env", Pattern: project.ProfilePattern, Completion: completeEnv, Description: "Observe an existing or absent environment name."},
 		Option{Name: "bundle", Pattern: project.ProfilePattern, Completion: completeBundle, Description: "Observe an existing or absent shared bundle."})
-	a.commands = append(a.commands, Command{Name: "values revision", Description: "Read the profile edit revision without values or unlocking; this token is not permission.", Options: selectors, Output: object(map[string]any{"edit_token": editTokenSchema(), "profile": stringSchema(), "env": stringSchema(), "revision": stringSchema(), "integrity_verified": map[string]any{"const": false}}, "profile", "env", "revision", "integrity_verified"), Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
+	a.commands = append(a.commands, Command{Name: "values revision", Description: "Read the profile edit revision without values or unlocking; this token is not permission.", Options: selectors, Output: func() map[string]any {
+		return object(map[string]any{"edit_token": editTokenSchema(), "profile": stringSchema(), "env": stringSchema(), "revision": stringSchema(), "integrity_verified": map[string]any{"const": false}}, "profile", "env", "revision", "integrity_verified")
+	}, Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
 		store, e := a.store(r.Options)
 		if e != nil {
 			return nil, e
@@ -78,9 +82,12 @@ func (a *App) registerValueManagement() {
 		}
 		return result, nil
 	}})
-	timestamp := map[string]any{"type": []string{"string", "null"}, "format": "date-time"}
-	item := object(map[string]any{"request_id": stringSchema(), "state": map[string]any{"enum": []string{"completed", "expired"}}, "result": managedChangeResultSchema(), "created_at": timestamp, "expires_at": timestamp}, "request_id", "state", "created_at", "expires_at")
-	a.commands = append(a.commands, Command{Name: "values request show", Description: "Read saved operation metadata using an existing warm session; never executes a missing request.", Options: profileOptions(false), Arguments: []Argument{{Name: "request-id", Required: true, Pattern: uuidPattern}}, Output: object(map[string]any{"profile": stringSchema(), "item": item}, "profile", "item"), Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
+	output := func() map[string]any {
+		timestamp := map[string]any{"type": []string{"string", "null"}, "format": "date-time"}
+		item := object(map[string]any{"request_id": stringSchema(), "state": map[string]any{"enum": []string{"completed", "expired"}}, "result": managedChangeResultSchema(), "created_at": timestamp, "expires_at": timestamp}, "request_id", "state", "created_at", "expires_at")
+		return object(map[string]any{"profile": stringSchema(), "item": item}, "profile", "item")
+	}
+	a.commands = append(a.commands, Command{Name: "values request show", Description: "Read saved operation metadata using an existing warm session; never executes a missing request.", Options: profileOptions(false), Arguments: []Argument{{Name: "request-id", Required: true, Pattern: uuidPattern}}, Output: output, Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
 		store, e := a.store(r.Options)
 		if e != nil {
 			return nil, e

@@ -63,7 +63,7 @@ func (a *App) ResolveAction(argv []string) *protocol.Error {
 // same declared cross-field constraints published in input_schema, including
 // body-source alternatives that cannot be inferred from option patterns.
 func (a *App) validateActionInput(c Command, r Request) *protocol.Error {
-	if c.InputOneOf == nil && c.InputAllOf == nil {
+	if c.InputOneOf == nil && c.InputAllOf == nil && len(c.StaticRules) == 0 {
 		return nil
 	}
 	cache := a.actionContracts
@@ -76,8 +76,8 @@ func (a *App) validateActionInput(c Command, r Request) *protocol.Error {
 		if c.InputOneOf != nil {
 			schema["oneOf"] = c.InputOneOf
 		}
-		if c.InputAllOf != nil {
-			schema["allOf"] = c.InputAllOf
+		if conditions := c.inputConditions(); conditions != nil {
+			schema["allOf"] = conditions
 		}
 		compiler := jsonschema.NewCompiler()
 		if e := compiler.AddResource("urn:devtools:action", publicResultObject(schema)); e != nil {

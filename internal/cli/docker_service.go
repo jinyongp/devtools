@@ -82,7 +82,7 @@ func (a *App) registerDocker(version, commit string) {
 		return dockermode.Status{Role: role, Version: version, Commit: commit, PID: os.Getpid(), StartedAt: time.Now().UTC().Truncate(time.Second), Project: r.Options["project"], Directory: r.Options["project-directory"]}
 	}
 	a.commands = append(a.commands,
-		Command{Name: "docker serve", Description: "Run the devtools service of a Docker mode project inside the official image until it is stopped.", Options: dockerProjectOptions(), Output: dockerStoppedOutput(), Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
+		Command{Name: "docker serve", Description: "Run the devtools service of a Docker mode project inside the official image until it is stopped.", Options: dockerProjectOptions(), Output: dockerStoppedOutput, Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 			status := base(serveService.role, r)
 			gateway := &dockerGateway{app: a, base: status, log: func(line string) {
 				_, _ = fmt.Fprintf(streams.Err, "devtools docker serve: %s\n", line)
@@ -101,13 +101,13 @@ func (a *App) registerDocker(version, commit string) {
 			}
 			return result, e
 		}},
-		Command{Name: "docker serve check", Description: "Report whether Docker mode is ready: the devtools service, the control channel, the engine and the mounted checkout.", Options: []Option{}, Output: itemOutput(dockerReadinessSchema()), Run: func(ctx context.Context, _ IO, _ Request) (any, *protocol.Error) {
+		Command{Name: "docker serve check", Description: "Report whether Docker mode is ready: the devtools service, the control channel, the engine and the mounted checkout.", Options: []Option{}, Output: func() map[string]any { return itemOutput(dockerReadinessSchema()) }, Run: func(ctx context.Context, _ IO, _ Request) (any, *protocol.Error) {
 			return a.dockerServeCheck(ctx)
 		}},
-		Command{Name: "docker controller", Description: "Run the docker-control service of a Docker mode project inside the official image until it is stopped.", Options: dockerProjectOptions(), Output: dockerStoppedOutput(), Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
+		Command{Name: "docker controller", Description: "Run the docker-control service of a Docker mode project inside the official image until it is stopped.", Options: dockerProjectOptions(), Output: dockerStoppedOutput, Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 			return a.runController(ctx, streams, base(controlService.role, r))
 		}},
-		Command{Name: "docker controller check", Description: "Report whether the docker-control service is serving and its engine conditions hold.", Options: []Option{}, Output: itemOutput(dockerStatusSchema()), Run: func(ctx context.Context, _ IO, _ Request) (any, *protocol.Error) {
+		Command{Name: "docker controller check", Description: "Report whether the docker-control service is serving and its engine conditions hold.", Options: []Option{}, Output: func() map[string]any { return itemOutput(dockerStatusSchema()) }, Run: func(ctx context.Context, _ IO, _ Request) (any, *protocol.Error) {
 			path, e := a.dockerSocket(controlService, false)
 			if e != nil {
 				return nil, e

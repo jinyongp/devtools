@@ -25,13 +25,14 @@ func (a *App) registerNetworkPrune() {
 		{Name: "route-ref", Repeatable: true, Unique: true, MinLength: 1, Description: "Route key from a preview; selects its hosts owners and activation record."},
 		{Name: "apply", Description: "Digest returned by the prune preview."},
 		requestIDOption(uuidPattern, supplied("apply")),
+	}, Output: func() map[string]any {
+		strings := arraySchema(stringSchema())
+		plan := object(map[string]any{
+			"digest": stringSchema(), "selection": object(map[string]any{"listener": stringSchema(), "owners": strings, "route_refs": strings}, "listener", "owners", "route_refs"),
+			"hosts_owners": arraySchema(pruneItemSchema()), "activations": arraySchema(pruneItemSchema()), "excluded": arraySchema(pruneItemSchema()),
+		}, "digest", "selection", "hosts_owners", "activations", "excluded")
+		return map[string]any{"oneOf": []any{object(map[string]any{"item": plan}, "item"), mutationSchema(map[string]any{"item": plan}, "item")}}
 	}}
-	strings := arraySchema(stringSchema())
-	plan := object(map[string]any{
-		"digest": stringSchema(), "selection": object(map[string]any{"listener": stringSchema(), "owners": strings, "route_refs": strings}, "listener", "owners", "route_refs"),
-		"hosts_owners": arraySchema(pruneItemSchema()), "activations": arraySchema(pruneItemSchema()), "excluded": arraySchema(pruneItemSchema()),
-	}, "digest", "selection", "hosts_owners", "activations", "excluded")
-	c.Output = map[string]any{"oneOf": []any{object(map[string]any{"item": plan}, "item"), mutationSchema(map[string]any{"item": plan}, "item")}}
 	c.Options[0].Completion = completeListener
 	c.Run = func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 		m, e := a.proxyStore()

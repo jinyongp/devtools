@@ -48,7 +48,7 @@ func TestReviewedExamplesCoverEveryCanonicalCommand(t *testing.T) {
 			t.Fatal("missing reviewed examples", c.Name)
 		}
 		for i, e := range examples {
-			if e.Purpose == "" || e.Command != c.Examples[i] {
+			if e.Purpose == "" || e.Command != commandExamples(c)[i] {
 				t.Fatal(c.Name, e)
 			}
 			if operationIDPolicyFor(c) != nil && strings.Contains(e.Command, "--request-id REQUEST_UUID") {

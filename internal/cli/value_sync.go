@@ -26,8 +26,10 @@ func (a *App) registerValueSync() {
 			{Name: "var", Repeatable: true, Pattern: values.KeyPattern, Description: "Store a new key as a variable; repeat for each public key. Keys that a command declares under vars need no option. Existing kinds are preserved."},
 			{Name: "dry-run", Boolean: true, Description: "Preview the changes and conflicts without saving values or the link."},
 		}, remoteOptions()),
-		Output: transferSchema(map[string]any{"warnings": warningsSchema()}, nil, valuesync.InvalidName, valuesync.InvalidValue, valuesync.ValueHidden),
-		Run:    a.pullValues,
+		Output: func() map[string]any {
+			return transferSchema(map[string]any{"warnings": warningsSchema()}, nil, valuesync.InvalidName, valuesync.InvalidValue, valuesync.ValueHidden)
+		},
+		Run: a.pullValues,
 	}, Command{
 		Name:        "values push",
 		Description: "Copy values from the vault to an external provider. Without options, only shared keys that changed in the vault are sent. Return metadata only.",
@@ -39,8 +41,10 @@ func (a *App) registerValueSync() {
 			{Name: "overwrite", Boolean: true, Description: "Replace or delete provider values that differ or changed. Requires --key, --all or --delete."},
 			{Name: "dry-run", Boolean: true, Description: "Preview the changes and conflicts without changing the provider or saving the link."},
 		}, remoteOptions()),
-		Output: transferSchema(nil, []valuesync.Action{valuesync.Delete}, valuesync.EmptyValue, valuesync.OuterWhitespace, valuesync.Reference, valuesync.RemoteReference, valuesync.Imported, valuesync.Expired, valuesync.ValueHidden),
-		Run:    a.pushValues,
+		Output: func() map[string]any {
+			return transferSchema(nil, []valuesync.Action{valuesync.Delete}, valuesync.EmptyValue, valuesync.OuterWhitespace, valuesync.Reference, valuesync.RemoteReference, valuesync.Imported, valuesync.Expired, valuesync.ValueHidden)
+		},
+		Run: a.pushValues,
 	})
 }
 

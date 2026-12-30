@@ -28,7 +28,7 @@ func configWriteOptions(scoped bool, body bool) []Option {
 	return opts
 }
 func (a *App) registerConfig() {
-	a.commands = append(a.commands, Command{Name: "config schema", Description: "Return the authoritative configuration/edit/diagnostic JSON Schema without project lookup.", Output: configcontract.Definition("SchemaResult"), Run: func(context.Context, IO, Request) (any, *protocol.Error) {
+	a.commands = append(a.commands, Command{Name: "config schema", Description: "Return the authoritative configuration/edit/diagnostic JSON Schema without project lookup.", Output: contractSchema("SchemaResult"), Run: func(context.Context, IO, Request) (any, *protocol.Error) {
 		return map[string]any{"protocol_version": protocol.ProtocolVersion, "schema": configcontract.Schema()}, nil
 	}})
 	for _, action := range []string{"inspect", "check", "fmt", "edit", "migrate"} {
@@ -51,9 +51,9 @@ func (a *App) registerConfig() {
 			opts = append(opts, Option{Name: "apply", Pattern: `^[0-9a-f]{64}$`, Description: "Publish the candidate approved by the migration preview digest; requires --revision."})
 			output = "MigrationResult"
 		}
-		c := Command{Name: "config " + action, Description: map[string]string{"inspect": "Read the declared configuration, source format and revision without reading stored values.", "check": "Validate syntax, declarations and static references; tool presence is checked by doctor.", "fmt": "Format declarations while preserving comments, values and order; never migrate requirements.", "edit": "Apply one atomic typed JSON operation batch; inspect first and supply its revision.", "migrate": "Preview a semantics-preserving legacy migration; apply only with its digest and revision."}[action], Options: opts, Output: configcontract.Definition(output), Run: a.configAction(action)}
+		c := Command{Name: "config " + action, Description: map[string]string{"inspect": "Read the declared configuration, source format and revision without reading stored values.", "check": "Validate syntax, declarations and static references; tool presence is checked by doctor.", "fmt": "Format declarations while preserving comments, values and order; never migrate requirements.", "edit": "Apply one atomic typed JSON operation batch; inspect first and supply its revision.", "migrate": "Preview a semantics-preserving legacy migration; apply only with its digest and revision."}[action], Options: opts, Output: contractSchema(output), Run: a.configAction(action)}
 		if body != "" {
-			c.BodySchema = configcontract.Definition(body)
+			c.BodySchema = contractSchema(body)
 		}
 		configMetadata(&c)
 		a.commands = append(a.commands, c)
@@ -79,7 +79,7 @@ func (a *App) registerConfig() {
 				"remove": "Remove the " + kind + " at its inspected revision; remaining references prevent publication.",
 				"rename": "Rename a literal command key at its inspected revision while preserving its definition.",
 			}[action]
-			c := Command{Name: name, Description: description, Options: opts, Arguments: []Argument{{Name: "name", Required: true, Pattern: pattern}}, Output: configcontract.Definition("EditResult"), Run: a.configResource(kind, action)}
+			c := Command{Name: name, Description: description, Options: opts, Arguments: []Argument{{Name: "name", Required: true, Pattern: pattern}}, Output: contractSchema("EditResult"), Run: a.configResource(kind, action)}
 			if action != "add" {
 				c.Arguments[0].Completion = completionSource(kind)
 			}
@@ -91,7 +91,7 @@ func (a *App) registerConfig() {
 				if action == "update" {
 					def += "Patch"
 				}
-				c.BodySchema = configcontract.Definition(def)
+				c.BodySchema = contractSchema(def)
 			}
 			if kind == "command" && action == "add" {
 				c.ChildArgs = true
@@ -100,7 +100,7 @@ func (a *App) registerConfig() {
 			a.commands = append(a.commands, c)
 		}
 	}
-	a.commands = append(a.commands, Command{Name: "command explain", Description: "Resolve one command and show declaration/default provenance without reading stored values or running probes.", Arguments: []Argument{{Name: "name", Required: true, Pattern: project.CommandPattern, Completion: completeCommand}}, Options: append(configOptions(), Option{Name: "profile", Pattern: project.ProfilePattern, Completion: completeProfile, Description: "Override the selected profile without bypassing configuration lookup."}, Option{Name: "env", Pattern: `^$|` + project.ProfilePattern, Completion: completeEnv, Description: "Override env, including the empty common layer; enables injection."}, Option{Name: "bundle", Pattern: project.ProfilePattern, Completion: completeSelection, Description: "Override value selection (all, none or a named bundle)."}), Output: configcontract.Definition("ExplainResult"), Run: a.explainCommand})
+	a.commands = append(a.commands, Command{Name: "command explain", Description: "Resolve one command and show declaration/default provenance without reading stored values or running probes.", Arguments: []Argument{{Name: "name", Required: true, Pattern: project.CommandPattern, Completion: completeCommand}}, Options: append(configOptions(), Option{Name: "profile", Pattern: project.ProfilePattern, Completion: completeProfile, Description: "Override the selected profile without bypassing configuration lookup."}, Option{Name: "env", Pattern: `^$|` + project.ProfilePattern, Completion: completeEnv, Description: "Override env, including the empty common layer; enables injection."}, Option{Name: "bundle", Pattern: project.ProfilePattern, Completion: completeSelection, Description: "Override value selection (all, none or a named bundle)."}), Output: contractSchema("ExplainResult"), Run: a.explainCommand})
 }
 
 func readConfigBody(ctx context.Context, streams IO, r Request, definition string) (map[string]any, *protocol.Error) {

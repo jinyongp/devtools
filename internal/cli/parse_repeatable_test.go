@@ -17,7 +17,9 @@ func TestRepeatableFinalArgumentParsingAndDiscovery(t *testing.T) {
 		UniqueArgs:  true,
 		Options:     []Option{},
 		OutputMode:  OutputJSON,
-		Output:      object(map[string]any{"items": map[string]any{"type": "array"}}, "items"),
+		Output: func() map[string]any {
+			return object(map[string]any{"items": map[string]any{"type": "array"}}, "items")
+		},
 	}
 	request, err := parseRequest(command, []string{"docs:dev", "@api/dev", "worker job"})
 	if err != nil || !reflect.DeepEqual(request.Args, []string{"docs:dev", "@api/dev", "worker job"}) {

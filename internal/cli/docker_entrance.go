@@ -43,7 +43,9 @@ func (a *App) entranceStores() (entrance.Store, ca.Store, *protocol.Error) {
 
 func (a *App) registerEntrance() {
 	a.commands = append(a.commands,
-		Command{Name: "docker entrance", Description: "Run the HTTPS entrance that Docker mode projects share, until none uses it. The docker-control service creates it.", Options: []Option{}, Output: object(map[string]any{"stopped": map[string]any{"const": true}}, "stopped"), Run: func(ctx context.Context, streams IO, _ Request) (any, *protocol.Error) {
+		Command{Name: "docker entrance", Description: "Run the HTTPS entrance that Docker mode projects share, until none uses it. The docker-control service creates it.", Options: []Option{}, Output: func() map[string]any {
+			return object(map[string]any{"stopped": map[string]any{"const": true}}, "stopped")
+		}, Run: func(ctx context.Context, streams IO, _ Request) (any, *protocol.Error) {
 			routes, _, e := a.entranceStores()
 			if e != nil {
 				return nil, e
@@ -68,7 +70,9 @@ func (a *App) registerEntrance() {
 			{Name: "upstream", Required: true, MinLength: 1, Description: "Address and port of the project's gateway."},
 			{Name: "public-key", Required: true, MinLength: 1, Description: "Base64 PKIX public key of the gateway; its private key stays there."},
 			{Name: "host", Required: true, Repeatable: true, MinLength: 1, Description: "Host name to serve; repeat for each."},
-		}, Output: itemOutput(object(map[string]any{"authority": stringSchema(), "certificates": map[string]any{"type": "object", "additionalProperties": stringSchema()}}, "authority", "certificates")), Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
+		}, Output: func() map[string]any {
+			return itemOutput(object(map[string]any{"authority": stringSchema(), "certificates": map[string]any{"type": "object", "additionalProperties": stringSchema()}}, "authority", "certificates"))
+		}, Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
 			invalid := func(field string) *protocol.Error {
 				return entranceFailure("invalid_registration", "The registration has no usable "+field+".")
 			}

@@ -35,9 +35,10 @@ func exposureSchema() map[string]any {
 var externalExposureProvider = valueIs("provider", "local", "lan", "cloudflared", "tailscale")
 
 func (a *App) registerExpose() {
-	c := Command{Name: "expose start", Description: "Share a selected route through an explicit provider; authentication is read from stdin or a private file.", Arguments: []Argument{{Name: "name", Required: true, Pattern: project.ProfilePattern}}, Options: []Option{{Name: "provider", Default: "local", Pattern: "^(local|lan|cloudflared|tailscale)$", Description: "Sharing provider; local only reads the configured URL."}, {Name: "global", Boolean: true, Description: "Select a projectless global route."}, {Name: "dir", Default: ".", Description: "Project directory."}, {Name: "alias", Description: "LAN .local alias; clients configure DNS themselves."}, {Name: "auth-stdin", Boolean: true, Description: "Read Basic auth user:password from stdin."}, {Name: "auth-file", Description: "Read Basic auth from a private regular file."}, {Name: "no-auth", Boolean: true, Description: "Explicitly allow unauthenticated sharing."}, {Name: "serve-port", Pattern: positiveIntegerPattern, Description: "Tailscale HTTPS port; omission selects 443."}, requestIDOption(uuidPattern, externalExposureProvider)}, Output: map[string]any{"oneOf": []any{object(map[string]any{"item": exposureSchema(), "changed": map[string]any{"type": "boolean"}, "replayed": map[string]any{"type": "boolean"}}, "item", "changed", "replayed"), object(map[string]any{"item": map[string]any{"type": "object"}, "changed": map[string]any{"type": "boolean"}}, "item", "changed")}}}
+	c := Command{Name: "expose start", Description: "Share a selected route through an explicit provider; authentication is read from stdin or a private file.", Arguments: []Argument{{Name: "name", Required: true, Pattern: project.ProfilePattern}}, Options: []Option{{Name: "provider", Default: "local", Pattern: "^(local|lan|cloudflared|tailscale)$", Description: "Sharing provider; local only reads the configured URL."}, {Name: "global", Boolean: true, Description: "Select a projectless global route."}, {Name: "dir", Default: ".", Description: "Project directory."}, {Name: "alias", Description: "LAN .local alias; clients configure DNS themselves."}, {Name: "auth-stdin", Boolean: true, Description: "Read Basic auth user:password from stdin."}, {Name: "auth-file", Description: "Read Basic auth from a private regular file."}, {Name: "no-auth", Boolean: true, Description: "Explicitly allow unauthenticated sharing."}, {Name: "serve-port", Pattern: positiveIntegerPattern, Description: "Tailscale HTTPS port; omission selects 443."}, requestIDOption(uuidPattern, externalExposureProvider)}, Output: func() map[string]any {
+		return map[string]any{"oneOf": []any{mutationSchema(map[string]any{"item": exposureSchema()}, "item"), object(map[string]any{"item": routeEndpointSchema(), "changed": boolSchema()}, "item", "changed")}}
+	}}
 	c.Arguments[0].Completion = completeRoute
-	c.Output = map[string]any{"oneOf": []any{mutationSchema(map[string]any{"item": exposureSchema()}, "item"), object(map[string]any{"item": routeEndpointSchema(), "changed": boolSchema()}, "item", "changed")}}
 	c.Run = func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 		m, e := a.proxyStore()
 		if e != nil {
@@ -97,15 +98,20 @@ func (a *App) registerExpose() {
 	}
 	a.commands = append(a.commands, c)
 	for _, action := range []string{"list", "status", "stop"} {
-		c := Command{Name: "expose " + action, Description: "Inspect or stop an exposure by its stable execution identity.", Output: object(map[string]any{"item": exposureSchema()}, "item")}
-		if action == "list" {
-			c.Output = object(map[string]any{"items": map[string]any{"type": "array", "items": exposureSchema()}}, "items")
-		} else {
+		c := Command{Name: "expose " + action, Description: "Inspect or stop an exposure by its stable execution identity.", Output: func() map[string]any {
+			switch action {
+			case "list":
+				return object(map[string]any{"items": map[string]any{"type": "array", "items": exposureSchema()}}, "items")
+			case "stop":
+				return object(map[string]any{"item": exposureSchema(), "changed": map[string]any{"type": "boolean"}, "replayed": map[string]any{"type": "boolean"}}, "item", "changed", "replayed")
+			}
+			return object(map[string]any{"item": exposureSchema()}, "item")
+		}}
+		if action != "list" {
 			c.Arguments = []Argument{{Name: "id", Required: true, Pattern: idref.UUIDPattern, Completion: completeExposure}}
 		}
 		if action == "stop" {
 			c.Options = []Option{requestIDOption(uuidPattern)}
-			c.Output = object(map[string]any{"item": exposureSchema(), "changed": map[string]any{"type": "boolean"}, "replayed": map[string]any{"type": "boolean"}}, "item", "changed", "replayed")
 		}
 		c.Run = func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
 			m, e := a.proxyStore()

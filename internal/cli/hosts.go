@@ -121,23 +121,28 @@ func (a *App) recoverHosts(ctx context.Context, streams IO, r Request) (any, *pr
 func (a *App) registerHosts() {
 	recoverToken := hostsConfirmationOption()
 	recoverToken.Required = false
-	resolved := mutationSchema(map[string]any{
-		"item": object(map[string]any{
-			"state": enumStrings("resolved"), "method": enumStrings("apply_saved", "finalize", "rebase"), "os_write": hostsWriteSchema(),
-			"origin_request_id": stringSchema(), "step_id": stringSchema(),
-		}, "state", "method", "os_write"), "request_id": stringSchema(),
-	}, "item", "request_id")
-	noPending := mutationSchema(map[string]any{
-		"item": object(map[string]any{"state": enumStrings("none"), "os_write": enumStrings("not_performed")}, "state", "os_write"),
-	}, "item")
+	recoverOutput := func() map[string]any {
+		resolved := mutationSchema(map[string]any{
+			"item": object(map[string]any{
+				"state": enumStrings("resolved"), "method": enumStrings("apply_saved", "finalize", "rebase"), "os_write": hostsWriteSchema(),
+				"origin_request_id": stringSchema(), "step_id": stringSchema(),
+			}, "state", "method", "os_write"), "request_id": stringSchema(),
+		}, "item", "request_id")
+		noPending := mutationSchema(map[string]any{
+			"item": object(map[string]any{"state": enumStrings("none"), "os_write": enumStrings("not_performed")}, "state", "os_write"),
+		}, "item")
+		return map[string]any{"oneOf": []any{resolved, noPending}}
+	}
 	a.commands = append(a.commands,
-		Command{Name: "proxy hosts status", Description: "Inspect the pending hosts operation and the owner of each recorded mapping in the selected data store.", Output: object(map[string]any{
-			"item": hostsRecoveryStatusSchema(), "next_actions": arraySchema(remedySchema()),
-			"owners": arraySchema(object(map[string]any{
-				"owner": stringSchema(), "hosts": arraySchema(stringSchema()), "classification": stringSchema(),
-			}, "owner", "hosts", "classification")),
-			"orphaned_records": recordCountSchema(),
-		}, "item", "next_actions"), Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
+		Command{Name: "proxy hosts status", Description: "Inspect the pending hosts operation and the owner of each recorded mapping in the selected data store.", Output: func() map[string]any {
+			return object(map[string]any{
+				"item": hostsRecoveryStatusSchema(), "next_actions": arraySchema(remedySchema()),
+				"owners": arraySchema(object(map[string]any{
+					"owner": stringSchema(), "hosts": arraySchema(stringSchema()), "classification": stringSchema(),
+				}, "owner", "hosts", "classification")),
+				"orphaned_records": recordCountSchema(),
+			}, "item", "next_actions")
+		}, Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 			hm, e := a.hostsManager(ctx, streams)
 			if e != nil {
 				return nil, e
@@ -175,25 +180,25 @@ func (a *App) registerHosts() {
 		Command{Name: "proxy hosts recover", Description: "Review and resolve a pending hosts change in a terminal, or use the token from hosts status.", Options: []Option{
 			recoverToken, requestIDOption(uuidPattern, supplied("apply")),
 			{Name: "finalize-only", Boolean: true, Description: "Record recovery after verifying that the change is already reflected in the OS hosts file."},
-		}, Output: map[string]any{"oneOf": []any{resolved, noPending}}, Run: a.recoverHosts},
+		}, Output: recoverOutput, Run: a.recoverHosts},
 	)
 	for _, action := range []string{"preview", "apply", "remove"} {
-		c := Command{Name: "proxy hosts " + action, Description: "Inspect or repair only devtools-owned hosts mappings; normal route starts prepare these automatically.", Arguments: []Argument{{Name: "name", Required: true, Pattern: project.ProfilePattern}}, Options: []Option{{Name: "global", Boolean: true, Description: "Select a global route."}, {Name: "dir", MinLength: 1, Description: "Project directory."}}, Output: map[string]any{"type": "object"}}
+		c := Command{Name: "proxy hosts " + action, Description: "Inspect or repair only devtools-owned hosts mappings; normal route starts prepare these automatically.", Arguments: []Argument{{Name: "name", Required: true, Pattern: project.ProfilePattern}}, Options: []Option{{Name: "global", Boolean: true, Description: "Select a global route."}, {Name: "dir", MinLength: 1, Description: "Project directory."}}, Output: func() map[string]any {
+			if action != "preview" {
+				return mutationSchema(map[string]any{"route_ref": routeRefSchema(), "os_write": hostsWriteSchema()}, "route_ref")
+			}
+			return object(map[string]any{
+				"digest": stringSchema(), "changed": boolSchema(), "file_changes": hostsFileChangesSchema(),
+				"mappings":     arraySchema(object(map[string]any{"host": stringSchema(), "address": stringSchema()}, "host", "address")),
+				"next_actions": arraySchema(remedySchema()),
+			}, "digest", "changed", "mappings")
+		}}
 		if action != "preview" {
 			c.Options = append(c.Options, requestIDOption(uuidPattern))
 		}
 		c.Arguments[0].Completion = completeRoute
 		if action == "apply" {
 			c.Options = append(c.Options, hostsConfirmationOption())
-		}
-		if action == "preview" {
-			c.Output = object(map[string]any{
-				"digest": stringSchema(), "changed": boolSchema(), "file_changes": hostsFileChangesSchema(),
-				"mappings": arraySchema(object(map[string]any{"host": stringSchema(), "address": stringSchema()}, "host", "address")),
-			}, "digest", "changed", "mappings")
-			c.Output["properties"].(map[string]any)["next_actions"] = arraySchema(remedySchema())
-		} else {
-			c.Output = mutationSchema(map[string]any{"route_ref": routeRefSchema(), "os_write": hostsWriteSchema()}, "route_ref")
 		}
 		c.Run = func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 			m, e := a.proxyStore()

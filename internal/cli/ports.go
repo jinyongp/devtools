@@ -68,24 +68,24 @@ func (a *App) registerPorts() {
 				cmd.Arguments[0].Completion = completePortDeclaration
 			}
 		}
-		f := assignmentFields()
-		switch action {
-		case "list":
-			cmd.Output = object(map[string]any{"items": map[string]any{"type": "array", "items": fieldsSchema(f)}}, "items")
-		case "allocate":
-			cmd.Output = changedItemOutput(fieldsSchema(f))
-		case "check":
-			f["occupancy"] = map[string]any{"enum": []string{"free", "in_use", "unknown"}}
-			f["tcp_reachable"] = map[string]any{"type": []string{"boolean", "null"}}
-			cmd.Output = itemOutput(fieldsSchema(f))
-		case "release":
-			cmd.Output = object(map[string]any{"changed": map[string]any{"type": "boolean"}}, "changed")
-		case "prune":
-			ret := instanceFields()
-			ret["reason"] = stringSchema()
-			cmd.Output = object(remainingRecordFields(map[string]any{"changed": map[string]any{"type": "boolean"}, "removed": map[string]any{"type": "array", "items": fieldsSchema(instanceFields())}, "retained": map[string]any{"type": "array", "items": fieldsSchema(ret)}}), "changed", "removed", "retained")
-		default:
-			cmd.Output = itemOutput(fieldsSchema(f))
+		cmd.Output = func() map[string]any {
+			f := assignmentFields()
+			switch action {
+			case "list":
+				return object(map[string]any{"items": map[string]any{"type": "array", "items": fieldsSchema(f)}}, "items")
+			case "allocate":
+				return changedItemOutput(fieldsSchema(f))
+			case "check":
+				f["occupancy"] = map[string]any{"enum": []string{"free", "in_use", "unknown"}}
+				f["tcp_reachable"] = map[string]any{"type": []string{"boolean", "null"}}
+			case "release":
+				return object(map[string]any{"changed": map[string]any{"type": "boolean"}}, "changed")
+			case "prune":
+				ret := instanceFields()
+				ret["reason"] = stringSchema()
+				return object(remainingRecordFields(map[string]any{"changed": map[string]any{"type": "boolean"}, "removed": map[string]any{"type": "array", "items": fieldsSchema(instanceFields())}, "retained": map[string]any{"type": "array", "items": fieldsSchema(ret)}}), "changed", "removed", "retained")
+			}
+			return itemOutput(fieldsSchema(f))
 		}
 		cmd.Run = func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 			result, e := a.portCommand(ctx, action, r)
@@ -134,16 +134,17 @@ func (a *App) registerPorts() {
 			}
 			cmd.Options = options
 		}
-		f := instanceFields()
-		switch action {
-		case "list":
-			cmd.Output = object(map[string]any{"items": map[string]any{"type": "array", "items": fieldsSchema(f)}}, "items")
-		case "name", "move":
-			cmd.Output = changedItemOutput(fieldsSchema(f))
-		case "remove":
-			cmd.Output = object(remainingRecordFields(map[string]any{"changed": map[string]any{"type": "boolean"}}), "changed")
-		default:
-			cmd.Output = itemOutput(fieldsSchema(f))
+		cmd.Output = func() map[string]any {
+			f := instanceFields()
+			switch action {
+			case "list":
+				return object(map[string]any{"items": map[string]any{"type": "array", "items": fieldsSchema(f)}}, "items")
+			case "name", "move":
+				return changedItemOutput(fieldsSchema(f))
+			case "remove":
+				return object(remainingRecordFields(map[string]any{"changed": map[string]any{"type": "boolean"}}), "changed")
+			}
+			return itemOutput(fieldsSchema(f))
 		}
 		cmd.Run = func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 			removed := []string{}

@@ -266,7 +266,7 @@ func (a *App) registerTasks() {
 		if def.Target || def.OptionalTarget {
 			args = append(args, Argument{Name: taskTargetArgument(def.Kind), Required: def.Target, Pattern: idref.UUIDPattern, Completion: completionSource(def.Kind)})
 		}
-		a.commands = append(a.commands, Command{Name: "task " + def.Command, CompletionAction: def.Action, Description: taskMutationDescription(def.Action), Options: opts, Arguments: args, BodySchema: taskBody(def), Output: taskOutput(true), Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
+		a.commands = append(a.commands, Command{Name: "task " + def.Command, CompletionAction: def.Action, Description: taskMutationDescription(def.Action), Options: opts, Arguments: args, BodySchema: func() map[string]any { return taskBody(def) }, Output: func() map[string]any { return taskOutput(true) }, Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 			store, _, e := a.taskStore(r)
 			if e != nil {
 				return nil, e
@@ -366,7 +366,7 @@ func (a *App) registerTasks() {
 			}
 			args = append(args, Argument{Name: taskTargetArgument(kind), Required: required, Pattern: idref.UUIDPattern, Completion: completionSource(kind)})
 		}
-		a.commands = append(a.commands, Command{Name: "task " + name, Description: taskQueryDescription(name), Options: opts, Arguments: args, Output: taskQueryOutput(name), Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
+		a.commands = append(a.commands, Command{Name: "task " + name, Description: taskQueryDescription(name), Options: opts, Arguments: args, Output: func() map[string]any { return taskQueryOutput(name) }, Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 			if path, present := r.Options["query-cache-dir"]; present {
 				if e := tasks.ValidateQueryCachePath(path); e != nil {
 					return nil, e

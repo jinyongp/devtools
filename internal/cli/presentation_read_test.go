@@ -85,7 +85,7 @@ func TestReadViewRequiredPathsMatchDeclaredProviderShapes(t *testing.T) {
 	for _, command := range app.commands {
 		definition := presentation.DefinitionFor(command.Name)
 		for _, required := range definition.Required {
-			schema := command.Output
+			schema := command.Output()
 			known := true
 			if required.Path != "" {
 				for _, word := range strings.Split(required.Path, ".") {

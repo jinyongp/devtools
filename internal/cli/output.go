@@ -23,8 +23,10 @@ func previewResultContract(c *Command) {
 	if !previewCommands[c.Name] {
 		return
 	}
-	publicResultField(c.Output, "dry_run", map[string]any{"type": "boolean"}, true)
-	publicResultField(c.Output, "next_actions", arraySchema(remedySchema()), false)
+	c.extendOutput(func(schema map[string]any) {
+		publicResultField(schema, "dry_run", map[string]any{"type": "boolean"}, true)
+		publicResultField(schema, "next_actions", arraySchema(remedySchema()), false)
+	})
 	run := c.Run
 	c.Run = func(ctx context.Context, streams IO, request Request) (any, *protocol.Error) {
 		result, failure := run(ctx, streams, request)

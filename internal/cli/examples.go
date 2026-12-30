@@ -133,9 +133,12 @@ func commandWorkflow(c Command) []string {
 	return nil
 }
 func bodyExample(c Command) any {
+	if c.BodySchema == nil {
+		return nil
+	}
 	// Schemas are assembled from both typed Go slices and decoded JSON. Normalize
 	// them once so example generation follows the same representation as consumers.
-	b, _ := json.Marshal(c.BodySchema)
+	b, _ := json.Marshal(c.BodySchema())
 	var s map[string]any
 	_ = json.Unmarshal(b, &s)
 	defs, _ := s["$defs"].(map[string]any)

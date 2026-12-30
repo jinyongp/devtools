@@ -51,9 +51,11 @@ func (a *App) cleanupRecordActions(ctx context.Context, streams IO, r Request, d
 }
 
 func (a *App) registerCleanup() {
-	maintenanceItem := object(map[string]any{"id": stringSchema(), "kind": stringSchema(), "reason": stringSchema(), "eligible": boolSchema(), "changed": boolSchema()}, "id", "kind", "reason", "eligible", "changed")
-	count := map[string]any{"type": "integer", "minimum": 0}
-	maintenanceOutput := object(map[string]any{"items": arraySchema(maintenanceItem), "examined": count, "changed": count, "reclaimed_bodies": count, "has_more": boolSchema(), "dry_run": boolSchema(), "verification_pending": boolSchema()}, "items", "examined", "changed", "reclaimed_bodies", "has_more", "dry_run", "verification_pending")
+	maintenanceOutput := func() map[string]any {
+		item := object(map[string]any{"id": stringSchema(), "kind": stringSchema(), "reason": stringSchema(), "eligible": boolSchema(), "changed": boolSchema()}, "id", "kind", "reason", "eligible", "changed")
+		count := map[string]any{"type": "integer", "minimum": 0}
+		return object(map[string]any{"items": arraySchema(item), "examined": count, "changed": count, "reclaimed_bodies": count, "has_more": boolSchema(), "dry_run": boolSchema(), "verification_pending": boolSchema()}, "items", "examined", "changed", "reclaimed_bodies", "has_more", "dry_run", "verification_pending")
+	}
 	a.commands = append(a.commands, Command{Name: "cleanup maintain", Description: "Inspect or run a bounded pass of automatic artifact retention; does not purge manual archives or user tasks.", Options: []Option{{Name: "profile", Pattern: project.ProfilePattern, Description: "Restrict maintenance to one profile."}, {Name: "limit", Default: "32", Pattern: positiveIntegerPattern, Description: "Maximum owned artifacts examined, from 1 to 200."}, {Name: "dry-run", Boolean: true, Description: "Report eligibility without changing artifacts or the saved position."}}, Output: maintenanceOutput, Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
 		dirs, err := a.currentPaths()
 		if err != nil {
@@ -80,18 +82,20 @@ func (a *App) registerCleanup() {
 		"purge":    "Permanently remove one eligible cleanup archive payload.",
 	}
 	for _, action := range []string{"preview", "apply", "archives", "restore", "purge"} {
-		entry := map[string]any{"type": "object"}
-		items := map[string]any{"type": "array", "items": entry}
-		output := object(map[string]any{"items": items}, "items")
-		switch action {
-		case "preview":
-			bucket := object(map[string]any{"kind": stringSchema(), "lifecycle": stringSchema(), "scope": map[string]any{"enum": []string{"profile", "root"}}, "verification": stringSchema(), "cleanup_eligible": boolSchema(), "reason": stringSchema(), "files": map[string]any{"type": "integer", "minimum": 0}, "logical_items": map[string]any{"type": "integer", "minimum": 0}, "bytes": map[string]any{"type": "integer", "minimum": 0}}, "kind", "lifecycle", "scope", "verification", "cleanup_eligible", "reason", "files", "logical_items", "bytes")
-			inventory := object(map[string]any{"verification": map[string]any{"enum": []string{"verified", "verification_pending"}}, "profile": stringSchema(), "buckets": arraySchema(bucket)}, "verification")
-			output = object(map[string]any{"id": stringSchema(), "expires": stringSchema(), "items": items, "retention": inventory, "next_actions": arraySchema(remedySchema())}, "id", "expires", "items", "retention")
-		case "apply":
-			output = object(remainingRecordFields(map[string]any{"items": items, "changed": map[string]any{"type": "boolean"}, "replayed": map[string]any{"type": "boolean"}}), "items", "changed", "replayed")
-		case "restore", "purge":
-			output = changedItemOutput(entry)
+		output := func() map[string]any {
+			entry := map[string]any{"type": "object"}
+			items := map[string]any{"type": "array", "items": entry}
+			switch action {
+			case "preview":
+				bucket := object(map[string]any{"kind": stringSchema(), "lifecycle": stringSchema(), "scope": map[string]any{"enum": []string{"profile", "root"}}, "verification": stringSchema(), "cleanup_eligible": boolSchema(), "reason": stringSchema(), "files": map[string]any{"type": "integer", "minimum": 0}, "logical_items": map[string]any{"type": "integer", "minimum": 0}, "bytes": map[string]any{"type": "integer", "minimum": 0}}, "kind", "lifecycle", "scope", "verification", "cleanup_eligible", "reason", "files", "logical_items", "bytes")
+				inventory := object(map[string]any{"verification": map[string]any{"enum": []string{"verified", "verification_pending"}}, "profile": stringSchema(), "buckets": arraySchema(bucket)}, "verification")
+				return object(map[string]any{"id": stringSchema(), "expires": stringSchema(), "items": items, "retention": inventory, "next_actions": arraySchema(remedySchema())}, "id", "expires", "items", "retention")
+			case "apply":
+				return object(remainingRecordFields(map[string]any{"items": items, "changed": map[string]any{"type": "boolean"}, "replayed": map[string]any{"type": "boolean"}}), "items", "changed", "replayed")
+			case "restore", "purge":
+				return changedItemOutput(entry)
+			}
+			return object(map[string]any{"items": items}, "items")
 		}
 		c := Command{Name: "cleanup " + action, Description: descriptions[action], Options: []Option{}, Output: output}
 		if action == "preview" {

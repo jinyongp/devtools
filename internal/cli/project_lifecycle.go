@@ -176,7 +176,7 @@ func (a *App) registerProjectLifecycle() {
 				{Name: "new-volume", Repeatable: true, Unique: true, Pattern: `^[A-Za-z0-9][A-Za-z0-9_.-]*$`, Description: "Docker mode: accept a new empty volume for this Compose volume whose recorded volume is gone; repeat for each."},
 				requestIDOption(uuidPattern),
 			},
-			Output: lifecycleOutputSchema(),
+			Output: lifecycleOutputSchema,
 			Run:    a.projectUp,
 		},
 		Command{
@@ -185,7 +185,7 @@ func (a *App) registerProjectLifecycle() {
 			Description: "Inspect project executions, service claims, TCP listeners and available controls.",
 			Arguments:   []Argument{optionalCommands},
 			Options:     []Option{directory, {Name: "profile", Pattern: project.ProfilePattern, Completion: completeProfile, Description: "Override the configured profile for this project inspection."}, {Name: "timeout", Default: "10s", Description: "Positive Go duration bounding the complete inspection."}},
-			Output:      projectStatusSchema(),
+			Output:      projectStatusSchema,
 			Run:         a.projectStatus,
 		},
 		Command{
@@ -201,7 +201,7 @@ func (a *App) registerProjectLifecycle() {
 				{Name: "timeout", Default: "30s", Description: "Readiness wait per restarted command, greater than zero and at most 10m."},
 				requestIDOption(uuidPattern),
 			},
-			Output: lifecycleOutputSchema(),
+			Output: lifecycleOutputSchema,
 			Run:    a.projectRestart,
 		},
 		Command{
@@ -209,11 +209,13 @@ func (a *App) registerProjectLifecycle() {
 			Description: "Read retained output for one active command in the current project instance.",
 			Arguments:   []Argument{{Name: "command", Required: true, Pattern: project.CommandPattern, Completion: completeCommand}},
 			Options:     []Option{directory},
-			Output: object(map[string]any{
-				"id":      stringSchema(),
-				"command": stringSchema(),
-				"content": stringSchema(),
-			}, "id", "command", "content"),
+			Output: func() map[string]any {
+				return object(map[string]any{
+					"id":      stringSchema(),
+					"command": stringSchema(),
+					"content": stringSchema(),
+				}, "id", "command", "content")
+			},
 			Run: a.projectLogs,
 		},
 		Command{
@@ -221,15 +223,17 @@ func (a *App) registerProjectLifecycle() {
 			Description: "Set a Docker mode PostgreSQL service's role to the stored password its container received, when its data volume keeps an earlier one.",
 			Arguments:   []Argument{{Name: "command", Required: true, Pattern: project.CommandPattern, Completion: completeCommand}},
 			Options:     []Option{directory},
-			Output: object(map[string]any{
-				"command":      stringSchema(),
-				"service":      stringSchema(),
-				"status":       stringSchema(),
-				"changed":      map[string]any{"type": "boolean"},
-				"reason":       stringSchema(),
-				"execution_id": stringSchema(),
-				"container_id": stringSchema(),
-			}, "command", "service", "status", "changed"),
+			Output: func() map[string]any {
+				return object(map[string]any{
+					"command":      stringSchema(),
+					"service":      stringSchema(),
+					"status":       stringSchema(),
+					"changed":      map[string]any{"type": "boolean"},
+					"reason":       stringSchema(),
+					"execution_id": stringSchema(),
+					"container_id": stringSchema(),
+				}, "command", "service", "status", "changed")
+			},
 			Run: a.projectPassword,
 		},
 		Command{
@@ -241,7 +245,7 @@ func (a *App) registerProjectLifecycle() {
 				directory,
 				requestIDOption(uuidPattern),
 			},
-			Output: lifecycleOutputSchema(),
+			Output: lifecycleOutputSchema,
 			Run:    a.projectDown,
 		},
 	)

@@ -14,7 +14,7 @@ func TestPreviewIntentFollowsApplyModeAndStrictAlternatives(t *testing.T) {
 	for _, name := range []string{"backup restore", "profile import", "proxy teardown", "config migrate"} {
 		for _, apply := range []bool{false, true} {
 			schema := map[string]any{"oneOf": []any{object(map[string]any{"item": object(map[string]any{"digest": stringSchema()}, "digest")}, "item"), object(map[string]any{"item": object(map[string]any{"digest": stringSchema()}, "digest"), "changed": boolSchema()}, "item", "changed")}}
-			c := Command{Name: name, Output: schema, Options: []Option{{Name: "request-id"}}, Run: func(_ context.Context, _ IO, r Request) (any, *protocol.Error) {
+			c := Command{Name: name, Output: func() map[string]any { return schema }, Options: []Option{{Name: "request-id"}}, Run: func(_ context.Context, _ IO, r Request) (any, *protocol.Error) {
 				value := map[string]any{"item": map[string]any{"digest": strings.Repeat("a", 64)}}
 				if r.Options["apply"] != "" {
 					value["changed"] = false
@@ -39,7 +39,7 @@ func TestPreviewIntentFollowsApplyModeAndStrictAlternatives(t *testing.T) {
 					t.Fatal(out)
 				}
 			}
-			for _, branch := range c.Output["oneOf"].([]any) {
+			for _, branch := range c.Output()["oneOf"].([]any) {
 				properties := branch.(map[string]any)["properties"].(map[string]any)
 				if properties["dry_run"] == nil || properties["next_actions"] == nil {
 					t.Fatal("strict alternative omitted invocation fields", name)

@@ -10,7 +10,7 @@ import (
 )
 
 func (a *App) registerValueLinks() {
-	kind := map[string]any{"enum": []values.Kind{values.Variable, values.Secret}}
+	kind := func() map[string]any { return map[string]any{"enum": []values.Kind{values.Variable, values.Secret}} }
 	statusOptions := profileOptions(true)
 	statusOptions[1].Description = "Existing env; omission shows every linked env."
 	a.commands = append(a.commands, Command{
@@ -18,17 +18,19 @@ func (a *App) registerValueLinks() {
 		Description: "Show linked providers and which shared keys changed in the vault since the last sync. The provider is not contacted.",
 		Arguments:   []Argument{a.providerArgument()},
 		Options:     statusOptions,
-		Output: object(map[string]any{
-			"profile": stringSchema(), "complete": boolSchema(),
-			"items": arraySchema(object(map[string]any{
-				"provider": stringSchema(), "env": stringSchema(), "remote": remoteSchema(), "last_synced_at": map[string]any{"type": "string", "format": "date-time"},
-				"keys": arraySchema(object(map[string]any{
-					"key": stringSchema(), "kind": kind,
-					"state": map[string]any{"enum": []valuesync.State{valuesync.VaultOnly, valuesync.NoChange, valuesync.VaultChanged, valuesync.VaultDeleted, valuesync.Unknown}},
-				}, "key", "kind", "state")),
-			}, "provider", "env", "remote", "last_synced_at", "keys")),
-			"next_actions": arraySchema(remedySchema()),
-		}, "profile", "complete", "items", "next_actions"),
+		Output: func() map[string]any {
+			return object(map[string]any{
+				"profile": stringSchema(), "complete": boolSchema(),
+				"items": arraySchema(object(map[string]any{
+					"provider": stringSchema(), "env": stringSchema(), "remote": remoteSchema(), "last_synced_at": map[string]any{"type": "string", "format": "date-time"},
+					"keys": arraySchema(object(map[string]any{
+						"key": stringSchema(), "kind": kind(),
+						"state": map[string]any{"enum": []valuesync.State{valuesync.VaultOnly, valuesync.NoChange, valuesync.VaultChanged, valuesync.VaultDeleted, valuesync.Unknown}},
+					}, "key", "kind", "state")),
+				}, "provider", "env", "remote", "last_synced_at", "keys")),
+				"next_actions": arraySchema(remedySchema()),
+			}, "profile", "complete", "items", "next_actions")
+		},
 		Run: a.syncStatus,
 	}, Command{
 		Name:        "values unlink",
@@ -37,10 +39,12 @@ func (a *App) registerValueLinks() {
 		Options: append(profileOptions(true), Option{
 			Name: "key", Repeatable: true, Pattern: values.KeyPattern, Completion: completeSharedKey, Description: "Stop sharing only this key; repeat for each key. Omission removes the link of the environment, or every link of the profile when their record cannot be read.",
 		}),
-		Output: object(map[string]any{
-			"profile": stringSchema(), "env": stringSchema(), "provider": stringSchema(), "remote": remoteSchema(), "unlinked": boolSchema(), "changed": boolSchema(),
-			"items": arraySchema(object(map[string]any{"key": stringSchema(), "kind": kind}, "key", "kind")), "next_actions": arraySchema(remedySchema()),
-		}, "profile", "env", "provider", "unlinked", "changed", "items", "next_actions"),
+		Output: func() map[string]any {
+			return object(map[string]any{
+				"profile": stringSchema(), "env": stringSchema(), "provider": stringSchema(), "remote": remoteSchema(), "unlinked": boolSchema(), "changed": boolSchema(),
+				"items": arraySchema(object(map[string]any{"key": stringSchema(), "kind": kind()}, "key", "kind")), "next_actions": arraySchema(remedySchema()),
+			}, "profile", "env", "provider", "unlinked", "changed", "items", "next_actions")
+		},
 		Run: a.unlinkValues,
 	})
 }

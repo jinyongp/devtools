@@ -12,7 +12,9 @@ func (a *App) registerNetworkProxy() {
 	a.registerNetworkTeardown()
 	a.registerNetworkPrune()
 	a.registerProxyErrors()
-	c := Command{Name: "proxy configure", Description: "Configure a stopped named HTTP/HTTPS listener. HTTPS is opt-in.", Options: []Option{{Name: "listener", Pattern: project.ProfilePattern, Description: "Listener name; omission selects default."}, {Name: "http-address", MinLength: 1, Description: "HTTP IP:port."}, {Name: "https-address", MinLength: 1, Description: "Enable HTTPS at this IP:port."}, {Name: "disable-https", Boolean: true, Description: "Disable HTTPS on a stopped listener."}, requestIDOption(uuidPattern)}, Output: map[string]any{"type": "object"}}
+	c := Command{Name: "proxy configure", Description: "Configure a stopped named HTTP/HTTPS listener. HTTPS is opt-in.", Options: []Option{{Name: "listener", Pattern: project.ProfilePattern, Description: "Listener name; omission selects default."}, {Name: "http-address", MinLength: 1, Description: "HTTP IP:port."}, {Name: "https-address", MinLength: 1, Description: "Enable HTTPS at this IP:port."}, {Name: "disable-https", Boolean: true, Description: "Disable HTTPS on a stopped listener."}, requestIDOption(uuidPattern)}, Output: func() map[string]any {
+		return mutationSchema(map[string]any{"item": listenerDefinitionSchema()}, "item")
+	}}
 	c.Options[0].Completion = completeListener
 	c.Run = func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
 		m, e := a.proxyStore()
@@ -21,19 +23,20 @@ func (a *App) registerNetworkProxy() {
 		}
 		return m.Configure(ctx, r.Options["listener"], r.Options["http-address"], r.Options["https-address"], r.Options["disable-https"] == "true", r.Options["request-id"])
 	}
-	c.Output = mutationSchema(map[string]any{"item": listenerDefinitionSchema()}, "item")
 	a.commands = append(a.commands, c)
 	for _, action := range []string{"restart", "logs"} {
-		c := Command{Name: "proxy " + action, Description: "Operate the selected listener; omission selects default.", Options: []Option{{Name: "listener", Pattern: project.ProfilePattern, Description: "Registered listener name."}, {Name: "all", Boolean: true, Description: "Select all configured listeners."}}, Output: map[string]any{"type": "object"}}
-		if action == "restart" {
-			c.Options = append(c.Options, requestIDOption(uuidPattern))
-			c.Output = listenerOutput(true)
-		} else {
+		c := Command{Name: "proxy " + action, Description: "Operate the selected listener; omission selects default.", Options: []Option{{Name: "listener", Pattern: project.ProfilePattern, Description: "Registered listener name."}, {Name: "all", Boolean: true, Description: "Select all configured listeners."}}, Output: func() map[string]any {
+			if action == "restart" {
+				return listenerOutput(true)
+			}
 			f := map[string]any{}
 			for _, key := range []string{"time", "listener", "generation", "state", "reason"} {
 				f[key] = stringSchema()
 			}
-			c.Output = object(map[string]any{"items": arraySchema(object(f, "time", "listener", "generation", "state", "reason"))}, "items")
+			return object(map[string]any{"items": arraySchema(object(f, "time", "listener", "generation", "state", "reason"))}, "items")
+		}}
+		if action == "restart" {
+			c.Options = append(c.Options, requestIDOption(uuidPattern))
 		}
 		c.Options[0].Completion = completeListener
 		c.Run = func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {

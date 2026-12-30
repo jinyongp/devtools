@@ -43,33 +43,37 @@ func backupPassphraseOptions() []Option {
 	}
 }
 
+func backupOutput(name string) map[string]any {
+	boolean := map[string]any{"type": "boolean"}
+	profiles := map[string]any{"type": "array", "items": object(map[string]any{"profile": stringSchema(), "values": boolean, "tasks": boolean}, "profile", "values", "tasks")}
+	output := object(map[string]any{"created_at": stringSchema(), "profiles": profiles}, "created_at", "profiles")
+	switch name {
+	case "keygen":
+		output = object(map[string]any{"identity_file": stringSchema(), "recipient_file": stringSchema()}, "identity_file", "recipient_file")
+	case "configure":
+		output = object(map[string]any{"directory": stringSchema(), "recipient": stringSchema()}, "directory", "recipient")
+	case "status":
+		output = object(map[string]any{"configured": boolean, "directory": stringSchema(), "recipient": stringSchema()}, "configured", "directory", "recipient")
+	case "create":
+		output = object(map[string]any{"path": stringSchema(), "created_at": stringSchema(), "profiles": profiles}, "path", "created_at", "profiles")
+	case "restore":
+		output = object(map[string]any{"digest": stringSchema(), "applied": boolean, "safety_backup": stringSchema(), "targets": map[string]any{"type": "array", "items": object(map[string]any{"source": stringSchema(), "profile": stringSchema(), "exists": boolean}, "source", "profile", "exists")}}, "digest", "applied", "targets")
+	}
+	if name == "inspect" || name == "status" {
+		output = itemOutput(output)
+	} else if name != "restore" {
+		output = changedItemOutput(output)
+	} else {
+		fields := output["properties"].(map[string]any)
+		fields["changed"], fields["replayed"] = boolean, boolean
+		output["required"] = append(output["required"].([]string), "changed", "replayed")
+	}
+	return output
+}
+
 func (a *App) registerBackup() {
 	add := func(name, description string, opts []Option, run func(context.Context, IO, backup.Engine, Request) (any, *protocol.Error)) {
-		boolean := map[string]any{"type": "boolean"}
-		profiles := map[string]any{"type": "array", "items": object(map[string]any{"profile": stringSchema(), "values": boolean, "tasks": boolean}, "profile", "values", "tasks")}
-		output := object(map[string]any{"created_at": stringSchema(), "profiles": profiles}, "created_at", "profiles")
-		switch name {
-		case "keygen":
-			output = object(map[string]any{"identity_file": stringSchema(), "recipient_file": stringSchema()}, "identity_file", "recipient_file")
-		case "configure":
-			output = object(map[string]any{"directory": stringSchema(), "recipient": stringSchema()}, "directory", "recipient")
-		case "status":
-			output = object(map[string]any{"configured": boolean, "directory": stringSchema(), "recipient": stringSchema()}, "configured", "directory", "recipient")
-		case "create":
-			output = object(map[string]any{"path": stringSchema(), "created_at": stringSchema(), "profiles": profiles}, "path", "created_at", "profiles")
-		case "restore":
-			output = object(map[string]any{"digest": stringSchema(), "applied": boolean, "safety_backup": stringSchema(), "targets": map[string]any{"type": "array", "items": object(map[string]any{"source": stringSchema(), "profile": stringSchema(), "exists": boolean}, "source", "profile", "exists")}}, "digest", "applied", "targets")
-		}
-		if name == "inspect" || name == "status" {
-			output = itemOutput(output)
-		} else if name != "restore" {
-			output = changedItemOutput(output)
-		} else {
-			fields := output["properties"].(map[string]any)
-			fields["changed"], fields["replayed"] = boolean, boolean
-			output["required"] = append(output["required"].([]string), "changed", "replayed")
-		}
-		a.commands = append(a.commands, Command{Name: "backup " + name, Description: description, Options: opts, Output: output, Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
+		a.commands = append(a.commands, Command{Name: "backup " + name, Description: description, Options: opts, Output: func() map[string]any { return backupOutput(name) }, Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 			engine, failure := a.backupEngine()
 			if failure != nil {
 				return nil, failure

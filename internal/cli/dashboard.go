@@ -18,14 +18,17 @@ func (a *App) registerDashboard() {
 			aliases = []string{"dashboard start"}
 		}
 		options := taskOptions()
-		fields := map[string]any{"running": map[string]any{"type": "boolean"}, "server_id": map[string]any{"type": []string{"string", "null"}}}
-		output := itemOutput(fieldsSchema(fields))
-		if action == "start" {
-			fields["url"] = stringSchema()
-			fields["initial_profile"] = stringSchema()
-			output = changedItemOutput(fieldsSchema(fields))
-		} else if action == "stop" {
-			output = object(map[string]any{"changed": map[string]any{"type": "boolean"}}, "changed")
+		output := func() map[string]any {
+			if action == "stop" {
+				return object(map[string]any{"changed": map[string]any{"type": "boolean"}}, "changed")
+			}
+			fields := map[string]any{"running": map[string]any{"type": "boolean"}, "server_id": map[string]any{"type": []string{"string", "null"}}}
+			if action == "start" {
+				fields["url"] = stringSchema()
+				fields["initial_profile"] = stringSchema()
+				return changedItemOutput(fieldsSchema(fields))
+			}
+			return itemOutput(fieldsSchema(fields))
 		}
 		a.commands = append(a.commands, Command{Name: name, Aliases: aliases, Description: "Manage the local D3 Canvas dashboard and editing session.", Options: options, Output: output, Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
 			dirs, e := a.currentPaths()

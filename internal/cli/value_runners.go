@@ -28,7 +28,9 @@ func (a *App) registerValueRunners() {
 	// Registrations and their request namespace belong to the root, not a
 	// selected profile. Do not accept a profile flag that would be ignored.
 	rootInputOptions := []Option{requestIDOption(valuehandoff.UUIDPattern), {Name: "file", Description: "Strict JSON registration body file."}, {Name: "stdin", Boolean: true, Description: "Read a strict JSON registration body from a pipe."}}
-	a.commands = append(a.commands, Command{Name: "values runner address", Description: "Compute the same-user runner endpoint; this metadata grants no execution permission.", Arguments: []Argument{id}, Options: []Option{{Name: "instance", Required: true, Pattern: valuehandoff.UUIDPattern, Description: "Canonical lowercase instance UUID."}}, Output: object(map[string]any{"root_id": stringSchema(), "vault_id": stringSchema(), "runner_id": stringSchema(), "instance_id": stringSchema(), "endpoint": stringSchema(), "protocol": map[string]any{"const": 1}, "redaction_protocol": map[string]any{"const": 1}}, "root_id", "vault_id", "runner_id", "instance_id", "endpoint", "protocol", "redaction_protocol"), Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
+	a.commands = append(a.commands, Command{Name: "values runner address", Description: "Compute the same-user runner endpoint; this metadata grants no execution permission.", Arguments: []Argument{id}, Options: []Option{{Name: "instance", Required: true, Pattern: valuehandoff.UUIDPattern, Description: "Canonical lowercase instance UUID."}}, Output: func() map[string]any {
+		return object(map[string]any{"root_id": stringSchema(), "vault_id": stringSchema(), "runner_id": stringSchema(), "instance_id": stringSchema(), "endpoint": stringSchema(), "protocol": map[string]any{"const": 1}, "redaction_protocol": map[string]any{"const": 1}}, "root_id", "vault_id", "runner_id", "instance_id", "endpoint", "protocol", "redaction_protocol")
+	}, Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
 		s, e := a.runnerStore()
 		if e != nil {
 			return nil, e
@@ -39,8 +41,12 @@ func (a *App) registerValueRunners() {
 		}
 		return address, nil
 	}})
-	output := object(map[string]any{"profile": stringSchema(), "item": runnerSchema(), "changed": map[string]any{"type": "boolean"}, "replayed": map[string]any{"type": "boolean"}}, "profile", "item", "changed", "replayed")
-	a.commands = append(a.commands, Command{Name: "values runner register", Description: "Probe and register an explicit live runner instance with a private retry receipt.", Options: rootInputOptions, InputOneOf: inputSourceSchema(), BodySchema: object(map[string]any{"runner_id": map[string]any{"type": "string", "pattern": valuehandoff.UUIDPattern}, "instance_id": map[string]any{"type": "string", "pattern": valuehandoff.UUIDPattern}, "protocol": map[string]any{"const": 1}, "redaction_protocol": map[string]any{"const": 1}}, "runner_id", "instance_id", "protocol", "redaction_protocol"), Output: output, Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
+	output := func() map[string]any {
+		return object(map[string]any{"profile": stringSchema(), "item": runnerSchema(), "changed": map[string]any{"type": "boolean"}, "replayed": map[string]any{"type": "boolean"}}, "profile", "item", "changed", "replayed")
+	}
+	a.commands = append(a.commands, Command{Name: "values runner register", Description: "Probe and register an explicit live runner instance with a private retry receipt.", Options: rootInputOptions, InputOneOf: inputSourceSchema(), BodySchema: func() map[string]any {
+		return object(map[string]any{"runner_id": map[string]any{"type": "string", "pattern": valuehandoff.UUIDPattern}, "instance_id": map[string]any{"type": "string", "pattern": valuehandoff.UUIDPattern}, "protocol": map[string]any{"const": 1}, "redaction_protocol": map[string]any{"const": 1}}, "runner_id", "instance_id", "protocol", "redaction_protocol")
+	}, Output: output, Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 		var input valuehandoff.RunnerInput
 		if e := executionInput(ctx, streams, r, &input); e != nil {
 			return nil, e
@@ -60,7 +66,9 @@ func (a *App) registerValueRunners() {
 		result, e := s.Unregister(ctx, r.Args[0], r.Options["instance"], r.Options["request-id"])
 		return result, executionRecovery(s, r, e)
 	}})
-	a.commands = append(a.commands, Command{Name: "values runner show", Description: "Passively authenticate the root-wide registration; does not probe or unlock.", Arguments: []Argument{id}, Output: object(map[string]any{"profile": stringSchema(), "item": runnerSchema()}, "profile", "item"), Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
+	a.commands = append(a.commands, Command{Name: "values runner show", Description: "Passively authenticate the root-wide registration; does not probe or unlock.", Arguments: []Argument{id}, Output: func() map[string]any {
+		return object(map[string]any{"profile": stringSchema(), "item": runnerSchema()}, "profile", "item")
+	}, Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
 		s, e := a.runnerStore()
 		if e != nil {
 			return nil, e

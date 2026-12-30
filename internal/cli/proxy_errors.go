@@ -14,7 +14,7 @@ import (
 const proxyErrorActionLimit = 3
 
 func (a *App) registerProxyErrors() {
-	c := Command{Name: "proxy errors", Description: "Show the upstream failures the proxy recorded since it started, for the selected listener; omission selects default. Unavailable diagnostics do not mean that no request failed.", Options: []Option{{Name: "listener", Pattern: project.ProfilePattern, Description: "Registered listener name."}, {Name: "all", Boolean: true, Description: "Select all listeners."}}, Output: proxyErrorsSchema()}
+	c := Command{Name: "proxy errors", Description: "Show the upstream failures the proxy recorded since it started, for the selected listener; omission selects default. Unavailable diagnostics do not mean that no request failed.", Options: []Option{{Name: "listener", Pattern: project.ProfilePattern, Description: "Registered listener name."}, {Name: "all", Boolean: true, Description: "Select all listeners."}}, Output: proxyErrorsSchema}
 	c.Options[0].Completion = completeListener
 	c.Run = func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
 		m, e := a.proxyStore()

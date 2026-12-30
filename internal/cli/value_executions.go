@@ -67,10 +67,12 @@ func (a *App) registerValueExecutions() {
 	a.registerExecutionControls()
 	a.registerExecutionDelivery()
 	a.registerExecutionReport()
-	selection := object(map[string]any{"keys": map[string]any{"type": "array", "items": map[string]any{"type": "string", "pattern": `^[A-Za-z_][A-Za-z0-9_]*$`}, "uniqueItems": true, "maxItems": 5000}, "bundle": map[string]any{"type": "string", "pattern": project.ProfilePattern, "maxLength": 128}}, "keys")
-	opaque := map[string]any{"type": "string", "minLength": 1, "maxLength": 128, "pattern": `^[ -~]+$`}
-	body := object(map[string]any{"external_execution_id": opaque, "selection": selection, "env": stringSchema()}, "external_execution_id", "selection")
-	a.commands = append(a.commands, Command{Name: "values execution prepare", Description: "Freeze explicit scoped inputs for 30 seconds; selection does not approve delivery.", Options: executionOptions(), InputOneOf: inputSourceSchema(), BodySchema: body, Output: executionResultSchema(), Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
+	body := func() map[string]any {
+		selection := object(map[string]any{"keys": map[string]any{"type": "array", "items": map[string]any{"type": "string", "pattern": `^[A-Za-z_][A-Za-z0-9_]*$`}, "uniqueItems": true, "maxItems": 5000}, "bundle": map[string]any{"type": "string", "pattern": project.ProfilePattern, "maxLength": 128}}, "keys")
+		opaque := map[string]any{"type": "string", "minLength": 1, "maxLength": 128, "pattern": `^[ -~]+$`}
+		return object(map[string]any{"external_execution_id": opaque, "selection": selection, "env": stringSchema()}, "external_execution_id", "selection")
+	}
+	a.commands = append(a.commands, Command{Name: "values execution prepare", Description: "Freeze explicit scoped inputs for 30 seconds; selection does not approve delivery.", Options: executionOptions(), InputOneOf: inputSourceSchema(), BodySchema: body, Output: executionResultSchema, Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 		var input valuehandoff.PrepareInput
 		if e := executionInput(ctx, streams, r, &input); e != nil {
 			return nil, e
@@ -85,7 +87,9 @@ func (a *App) registerValueExecutions() {
 	a.commands = append(a.commands, Command{Name: "values execution status", Description: "Passively authenticate current execution metadata; provide exactly one execution ID or original prepare request UUID. Never delivers or starts work.", InputOneOf: []map[string]any{
 		{"required": []string{"args"}, "properties": map[string]any{"args": map[string]any{"minItems": 1}}, "not": map[string]any{"required": []string{"request-id"}}},
 		{"required": []string{"request-id"}, "properties": map[string]any{"args": map[string]any{"maxItems": 0}}},
-	}, Options: append(profileOptions(false), Option{Name: "request-id", Pattern: valuehandoff.UUIDPattern, Description: "Recover the execution selected by its prepare request UUID."}), Arguments: []Argument{{Name: "execution-id", Pattern: valuehandoff.IDPattern}}, Output: object(map[string]any{"profile": stringSchema(), "item": executionSchema()}, "profile", "item"), Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
+	}, Options: append(profileOptions(false), Option{Name: "request-id", Pattern: valuehandoff.UUIDPattern, Description: "Recover the execution selected by its prepare request UUID."}), Arguments: []Argument{{Name: "execution-id", Pattern: valuehandoff.IDPattern}}, Output: func() map[string]any {
+		return object(map[string]any{"profile": stringSchema(), "item": executionSchema()}, "profile", "item")
+	}, Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
 		s, e := a.executionStore(r)
 		if e != nil {
 			return nil, e
@@ -97,7 +101,9 @@ func (a *App) registerValueExecutions() {
 		result, e := s.Status(ctx, id, r.Options["request-id"])
 		return result, executionRecovery(s, r, e)
 	}})
-	a.commands = append(a.commands, Command{Name: "values execution list", Description: "Passively list verified external delivery metadata with revision-bound pagination.", Options: append(profileOptions(false), Option{Name: "limit", Pattern: `^[0-9]+$`, Description: "Page size, default 50, maximum 200."}, Option{Name: "cursor", Description: "Opaque cursor from the previous page."}), Output: object(map[string]any{"profile": stringSchema(), "items": arraySchema(executionSchema()), "next_cursor": map[string]any{"type": []string{"string", "null"}}}, "profile", "items", "next_cursor"), Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
+	a.commands = append(a.commands, Command{Name: "values execution list", Description: "Passively list verified external delivery metadata with revision-bound pagination.", Options: append(profileOptions(false), Option{Name: "limit", Pattern: `^[0-9]+$`, Description: "Page size, default 50, maximum 200."}, Option{Name: "cursor", Description: "Opaque cursor from the previous page."}), Output: func() map[string]any {
+		return object(map[string]any{"profile": stringSchema(), "items": arraySchema(executionSchema()), "next_cursor": map[string]any{"type": []string{"string", "null"}}}, "profile", "items", "next_cursor")
+	}, Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
 		s, e := a.executionStore(r)
 		if e != nil {
 			return nil, e
@@ -108,22 +114,25 @@ func (a *App) registerValueExecutions() {
 }
 
 func (a *App) registerExecutionReport() {
-	opaque := map[string]any{"type": "string", "minLength": 1, "maxLength": 128, "pattern": `^[ -~]+$`}
-	body := object(map[string]any{
-		"revision":              map[string]any{"type": "integer", "minimum": 1, "maximum": uint64(1<<64 - 1)},
-		"runner_id":             map[string]any{"type": "string", "pattern": valuehandoff.UUIDPattern},
-		"input_id":              map[string]any{"type": "string", "pattern": valuehandoff.IDPattern},
-		"external_execution_id": opaque, "external_ref": opaque,
-		"state":     map[string]any{"type": "string", "enum": []string{"started", "finished", "failed", "unknown"}},
-		"exit_code": map[string]any{"type": "integer"},
-		"reason":    map[string]any{"type": "string", "enum": []string{"runner_start_failed", "runner_lost", "execution_failed", "canceled", "outcome_unavailable"}},
-	}, "revision", "runner_id", "external_execution_id", "input_id", "state")
-	body["oneOf"] = []map[string]any{
-		{"properties": map[string]any{"state": map[string]any{"const": "started"}}, "required": []string{"external_ref"}, "not": map[string]any{"anyOf": []map[string]any{{"required": []string{"exit_code"}}, {"required": []string{"reason"}}}}},
-		{"properties": map[string]any{"state": map[string]any{"const": "finished"}}, "required": []string{"external_ref", "exit_code"}},
-		{"properties": map[string]any{"state": map[string]any{"enum": []string{"failed", "unknown"}}}, "required": []string{"reason"}, "not": map[string]any{"required": []string{"exit_code"}}},
+	body := func() map[string]any {
+		opaque := map[string]any{"type": "string", "minLength": 1, "maxLength": 128, "pattern": `^[ -~]+$`}
+		schema := object(map[string]any{
+			"revision":              map[string]any{"type": "integer", "minimum": 1, "maximum": uint64(1<<64 - 1)},
+			"runner_id":             map[string]any{"type": "string", "pattern": valuehandoff.UUIDPattern},
+			"input_id":              map[string]any{"type": "string", "pattern": valuehandoff.IDPattern},
+			"external_execution_id": opaque, "external_ref": opaque,
+			"state":     map[string]any{"type": "string", "enum": []string{"started", "finished", "failed", "unknown"}},
+			"exit_code": map[string]any{"type": "integer"},
+			"reason":    map[string]any{"type": "string", "enum": []string{"runner_start_failed", "runner_lost", "execution_failed", "canceled", "outcome_unavailable"}},
+		}, "revision", "runner_id", "external_execution_id", "input_id", "state")
+		schema["oneOf"] = []map[string]any{
+			{"properties": map[string]any{"state": map[string]any{"const": "started"}}, "required": []string{"external_ref"}, "not": map[string]any{"anyOf": []map[string]any{{"required": []string{"exit_code"}}, {"required": []string{"reason"}}}}},
+			{"properties": map[string]any{"state": map[string]any{"const": "finished"}}, "required": []string{"external_ref", "exit_code"}},
+			{"properties": map[string]any{"state": map[string]any{"enum": []string{"failed", "unknown"}}}, "required": []string{"reason"}, "not": map[string]any{"required": []string{"exit_code"}}},
+		}
+		return schema
 	}
-	a.commands = append(a.commands, Command{Name: "values execution report", Description: "Record runner-reported engine facts without delivering or starting work.", Options: executionOptions(), Arguments: []Argument{{Name: "execution-id", Required: true, Pattern: valuehandoff.IDPattern}}, InputOneOf: inputSourceSchema(), BodySchema: body, Output: executionResultSchema(), Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
+	a.commands = append(a.commands, Command{Name: "values execution report", Description: "Record runner-reported engine facts without delivering or starting work.", Options: executionOptions(), Arguments: []Argument{{Name: "execution-id", Required: true, Pattern: valuehandoff.IDPattern}}, InputOneOf: inputSourceSchema(), BodySchema: body, Output: executionResultSchema, Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 		var input valuehandoff.ReportInput
 		if e := executionInput(ctx, streams, r, &input); e != nil {
 			return nil, e
@@ -138,7 +147,9 @@ func (a *App) registerExecutionReport() {
 }
 
 func (a *App) registerExecutionDelivery() {
-	a.commands = append(a.commands, Command{Name: "values execution deliver", Description: "Initiate at most one approved private send; uncertain attempts never resend.", Options: executionOptions(), Arguments: []Argument{{Name: "execution-id", Required: true, Pattern: valuehandoff.IDPattern}}, InputOneOf: inputSourceSchema(), BodySchema: object(map[string]any{"revision": map[string]any{"type": "integer", "minimum": 1, "maximum": uint64(1<<64 - 1)}}, "revision"), Output: executionResultSchema(), Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
+	a.commands = append(a.commands, Command{Name: "values execution deliver", Description: "Initiate at most one approved private send; uncertain attempts never resend.", Options: executionOptions(), Arguments: []Argument{{Name: "execution-id", Required: true, Pattern: valuehandoff.IDPattern}}, InputOneOf: inputSourceSchema(), BodySchema: func() map[string]any {
+		return object(map[string]any{"revision": map[string]any{"type": "integer", "minimum": 1, "maximum": uint64(1<<64 - 1)}}, "revision")
+	}, Output: executionResultSchema, Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 		var input valuehandoff.RevisionInput
 		if e := executionInput(ctx, streams, r, &input); e != nil {
 			return nil, e
@@ -154,16 +165,19 @@ func (a *App) registerExecutionDelivery() {
 
 func (a *App) registerExecutionControls() {
 	for _, action := range []string{"approve", "cancel"} {
-		fields := map[string]any{"revision": map[string]any{"type": "integer", "minimum": 1, "maximum": uint64(1<<64 - 1)}}
-		required := []string{"revision"}
-		if action == "approve" {
-			fields["runner_id"] = map[string]any{"type": "string", "pattern": valuehandoff.UUIDPattern}
-			fields["runner_instance_id"] = map[string]any{"type": "string", "pattern": valuehandoff.UUIDPattern}
-			fields["input_id"] = map[string]any{"type": "string", "pattern": valuehandoff.IDPattern}
-			fields["external_execution_id"] = map[string]any{"type": "string", "pattern": `^[ -~]+$`, "minLength": 1, "maxLength": 128}
-			required = append(required, "runner_id", "runner_instance_id", "external_execution_id", "input_id")
+		body := func() map[string]any {
+			fields := map[string]any{"revision": map[string]any{"type": "integer", "minimum": 1, "maximum": uint64(1<<64 - 1)}}
+			required := []string{"revision"}
+			if action == "approve" {
+				fields["runner_id"] = map[string]any{"type": "string", "pattern": valuehandoff.UUIDPattern}
+				fields["runner_instance_id"] = map[string]any{"type": "string", "pattern": valuehandoff.UUIDPattern}
+				fields["input_id"] = map[string]any{"type": "string", "pattern": valuehandoff.IDPattern}
+				fields["external_execution_id"] = map[string]any{"type": "string", "pattern": `^[ -~]+$`, "minLength": 1, "maxLength": 128}
+				required = append(required, "runner_id", "runner_instance_id", "external_execution_id", "input_id")
+			}
+			return object(fields, required...)
 		}
-		a.commands = append(a.commands, Command{Name: "values execution " + action, Description: "Explicitly " + action + " a frozen execution input; this does not start or cancel an external job.", Options: executionOptions(), Arguments: []Argument{{Name: "execution-id", Required: true, Pattern: valuehandoff.IDPattern}}, InputOneOf: inputSourceSchema(), BodySchema: object(fields, required...), Output: executionResultSchema(), Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
+		a.commands = append(a.commands, Command{Name: "values execution " + action, Description: "Explicitly " + action + " a frozen execution input; this does not start or cancel an external job.", Options: executionOptions(), Arguments: []Argument{{Name: "execution-id", Required: true, Pattern: valuehandoff.IDPattern}}, InputOneOf: inputSourceSchema(), BodySchema: body, Output: executionResultSchema, Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 			s, e := a.executionStore(r)
 			if e != nil {
 				return nil, e

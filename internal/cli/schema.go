@@ -92,8 +92,8 @@ func (a *App) catalog() map[string]any {
 		if command.InputOneOf != nil {
 			input["oneOf"] = command.InputOneOf
 		}
-		if command.InputAllOf != nil {
-			input["allOf"] = command.InputAllOf
+		if conditions := command.inputConditions(); conditions != nil {
+			input["allOf"] = conditions
 		}
 		if command.ChildArgs {
 			input["anyOf"] = []any{
@@ -101,23 +101,23 @@ func (a *App) catalog() map[string]any {
 				map[string]any{"required": []string{"child_args"}, "properties": map[string]any{"child_args": map[string]any{"minItems": 1}}},
 			}
 		}
-		entry := map[string]any{"name": command.Name, "aliases": command.Aliases, "description": command.Description, "options": command.Options, "arguments": command.Arguments, "accepts_child_args": command.ChildArgs, "output_mode": command.OutputMode, "input_schema": input, "output_schema": command.Output}
+		entry := map[string]any{"name": command.Name, "aliases": command.Aliases, "description": command.Description, "options": command.Options, "arguments": command.Arguments, "accepts_child_args": command.ChildArgs, "output_mode": command.OutputMode, "input_schema": input}
+		if command.OutputMode == OutputJSON {
+			entry["output_schema"] = command.Output()
+		}
 		if collection := command.Collection; collection != nil {
 			entry["collection"] = map[string]any{"scope": collection.Scope, "default_limit": 50, "maximum_limit": 200, "default_sort": collection.Query.DefaultSort, "default_order": collection.Query.DefaultOrder, "time_fields": mapKeys(collection.Query.Times), "columns": collection.Columns, "default_columns": collection.DefaultColumns, "views": collection.View, "snapshot_ttl_seconds": 1800}
 		}
 		entry["presentation"] = commandPresentation(command)
-		entry["examples"] = command.Examples
-		if len(command.Workflow) > 0 {
-			entry["workflow"] = command.Workflow
+		entry["examples"] = commandExamples(command)
+		if workflow := commandWorkflow(command); len(workflow) > 0 {
+			entry["workflow"] = workflow
 		}
-		if command.BodyExample != nil {
-			entry["body_example"] = command.BodyExample
-		}
-		if command.OutputMode != OutputJSON {
-			delete(entry, "output_schema")
+		if example := bodyExample(command); example != nil {
+			entry["body_example"] = example
 		}
 		if command.BodySchema != nil {
-			entry["body_schema"] = command.BodySchema
+			entry["body_schema"] = command.BodySchema()
 		}
 		commands = append(commands, entry)
 	}

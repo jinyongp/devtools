@@ -60,10 +60,12 @@ func (a *App) proxyStore() (proxy.Manager, *protocol.Error) {
 
 func (a *App) registerProxy() {
 	for _, action := range []string{"start", "status", "list", "stop"} {
-		command := Command{Name: "proxy " + action, Output: itemOutput(proxyStatusSchema())}
-		if action == "start" || action == "stop" {
-			command.Output = object(map[string]any{"item": proxyStatusSchema(), "changed": map[string]any{"type": "boolean"}, "replayed": map[string]any{"type": "boolean"}}, "item", "changed", "replayed")
-		}
+		command := Command{Name: "proxy " + action, Output: func() map[string]any {
+			if action == "list" {
+				return object(map[string]any{"items": map[string]any{"type": "array", "items": proxyItemSchema()}}, "items")
+			}
+			return listenerOutput(action != "status")
+		}}
 		switch action {
 		case "start":
 			command.Description = "Start or reuse the user-local reverse proxy daemon."
@@ -77,7 +79,6 @@ func (a *App) registerProxy() {
 			command.Description = "List routes and instance diagnostics from current project state."
 			command.Options = []Option{{Name: "profile", Description: "Filter by profile; omission lists all profiles.", Pattern: project.ProfilePattern, Completion: completeProfile, MinLength: 1, MaxLength: 128}}
 			command.Options = append(command.Options, Option{Name: "global", Boolean: true, Description: "List only global routes; excludes --profile."})
-			command.Output = object(map[string]any{"items": map[string]any{"type": "array", "items": proxyItemSchema()}}, "items")
 		case "stop":
 			command.Description = "Stop the user-local reverse proxy daemon while retaining its port."
 			command.Options = []Option{requestIDOption(uuidPattern)}
@@ -177,7 +178,6 @@ func (a *App) registerProxy() {
 		}
 		if action != "list" {
 			command.Options = append(command.Options, Option{Name: "listener", Pattern: project.ProfilePattern, Completion: completeListener, Description: "Named listener; omission selects default."}, Option{Name: "all", Boolean: true, Description: "Select all configured listeners."})
-			command.Output = listenerOutput(action != "status")
 		}
 		a.commands = append(a.commands, command)
 	}

@@ -28,17 +28,17 @@ func (a *App) registerCA() {
 		if action == "trust" || action == "untrust" {
 			name = "proxy " + action
 		}
-		c := Command{Name: name, Description: "Manage the local CA and explicit OS trust; exports contain public certificates only.", Output: map[string]any{"type": "object"}}
-		switch action {
-		case "status":
-			c.Output = object(map[string]any{"item": caStatusSchema(), "trusted": boolSchema()}, "item", "trusted")
-		case "export":
-			c.Output = itemOutput(object(map[string]any{"fingerprint": stringSchema(), "path": stringSchema(), "certificate": stringSchema()}, "fingerprint"))
-		case "init":
-			c.Output = mutationSchema(map[string]any{"item": object(map[string]any{"fingerprint": stringSchema(), "not_after": stringSchema()}, "fingerprint", "not_after")}, "item")
-		default:
-			c.Output = mutationSchema(map[string]any{"item": object(map[string]any{"fingerprint": stringSchema(), "trust_action": stringSchema(), "client_restart_may_be_required": boolSchema()}, "fingerprint", "trust_action", "client_restart_may_be_required")}, "item")
-		}
+		c := Command{Name: name, Description: "Manage the local CA and explicit OS trust; exports contain public certificates only.", Output: func() map[string]any {
+			switch action {
+			case "status":
+				return object(map[string]any{"item": caStatusSchema(), "trusted": boolSchema()}, "item", "trusted")
+			case "export":
+				return itemOutput(object(map[string]any{"fingerprint": stringSchema(), "path": stringSchema(), "certificate": stringSchema()}, "fingerprint"))
+			case "init":
+				return mutationSchema(map[string]any{"item": object(map[string]any{"fingerprint": stringSchema(), "not_after": stringSchema()}, "fingerprint", "not_after")}, "item")
+			}
+			return mutationSchema(map[string]any{"item": object(map[string]any{"fingerprint": stringSchema(), "trust_action": stringSchema(), "client_restart_may_be_required": boolSchema()}, "fingerprint", "trust_action", "client_restart_may_be_required")}, "item")
+		}}
 		if action == "init" || action == "trust" || action == "untrust" {
 			c.Options = []Option{requestIDOption(uuidPattern)}
 		}

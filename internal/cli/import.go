@@ -18,11 +18,12 @@ func (a *App) registerImport() {
 		Option{Name: "overwrite", Boolean: true, Description: "Replace different values in the selected scope."},
 		Option{Name: "dry-run", Boolean: true, Description: "Preview classification and conflicts with no storage changes or value output."},
 	)
-	item := object(map[string]any{"key": stringSchema(), "kind": map[string]any{"enum": []string{"variable", "secret"}}, "action": map[string]any{"enum": []string{"add", "update", "unchanged", "conflict", "kind_conflict"}}}, "key", "kind", "action")
 	command := Command{Name: "import", Description: "Import dotenv values atomically; new keys default to secret. Return metadata only.", Options: options,
-		Output: object(map[string]any{"profile": stringSchema(), "env": stringSchema(), "dry_run": map[string]any{"type": "boolean"}, "changed": map[string]any{"type": "boolean"}, "applicable": map[string]any{"type": "boolean"}, "items": map[string]any{"type": "array", "items": item}, "warnings": warningsSchema(), "bundle": stringSchema()}, "profile", "env", "dry_run", "changed", "applicable", "items"), Run: a.importCommand}
+		Output: func() map[string]any {
+			item := object(map[string]any{"key": stringSchema(), "kind": map[string]any{"enum": []string{"variable", "secret"}}, "action": map[string]any{"enum": []string{"add", "update", "unchanged", "conflict", "kind_conflict"}}}, "key", "kind", "action")
+			return object(map[string]any{"apply_token": editTokenSchema(), "profile": stringSchema(), "env": stringSchema(), "dry_run": map[string]any{"type": "boolean"}, "changed": map[string]any{"type": "boolean"}, "applicable": map[string]any{"type": "boolean"}, "items": map[string]any{"type": "array", "items": item}, "warnings": warningsSchema(), "bundle": stringSchema()}, "profile", "env", "dry_run", "changed", "applicable", "items")
+		}, Run: a.importCommand}
 	guardMutation(&command, false)
-	command.Output["properties"].(map[string]any)["apply_token"] = editTokenSchema()
 	a.commands = append(a.commands, command)
 }
 

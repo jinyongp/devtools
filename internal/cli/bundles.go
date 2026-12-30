@@ -11,7 +11,9 @@ func bundleSchema() map[string]any {
 	return object(map[string]any{"bundle_id": stringSchema(), "name": stringSchema(), "value_ids": arraySchema(stringSchema())}, "bundle_id", "name", "value_ids")
 }
 func (a *App) registerBundles() {
-	a.commands = append(a.commands, Command{Name: "bundle list", Description: "List shared var/sec bundles and the current edit revision without unlocking values.", Options: profileOptions(false), Output: object(map[string]any{"bundle_tokens": editTokensSchema(), "profile": stringSchema(), "revision": stringSchema(), "integrity_verified": map[string]any{"type": "boolean"}, "items": arraySchema(bundleSchema())}, "profile", "revision", "integrity_verified", "items"), Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
+	a.commands = append(a.commands, Command{Name: "bundle list", Description: "List shared var/sec bundles and the current edit revision without unlocking values.", Options: profileOptions(false), Output: func() map[string]any {
+		return object(map[string]any{"bundle_tokens": editTokensSchema(), "profile": stringSchema(), "revision": stringSchema(), "integrity_verified": map[string]any{"type": "boolean"}, "items": arraySchema(bundleSchema())}, "profile", "revision", "integrity_verified", "items")
+	}, Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
 		store, e := a.store(r.Options)
 		if e != nil {
 			return nil, e
@@ -32,7 +34,9 @@ func (a *App) registerBundles() {
 		if action == "rename" {
 			args = append(args, Argument{Name: "new-name", Required: true, Pattern: project.ProfilePattern})
 		}
-		a.commands = append(a.commands, Command{Name: "bundle " + action, Description: "Atomically " + action + " a shared value bundle; values and slot versions are preserved.", Options: options, Arguments: args, Output: object(map[string]any{"apply_token": editTokenSchema(), "profile": stringSchema(), "changed": map[string]any{"type": "boolean"}, "replayed": map[string]any{"type": "boolean"}, "revision": stringSchema(), "bundle": stringSchema()}, "profile", "changed", "replayed", "revision", "bundle"), Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
+		a.commands = append(a.commands, Command{Name: "bundle " + action, Description: "Atomically " + action + " a shared value bundle; values and slot versions are preserved.", Options: options, Arguments: args, Output: func() map[string]any {
+			return object(map[string]any{"apply_token": editTokenSchema(), "profile": stringSchema(), "changed": map[string]any{"type": "boolean"}, "replayed": map[string]any{"type": "boolean"}, "revision": stringSchema(), "bundle": stringSchema()}, "profile", "changed", "replayed", "revision", "bundle")
+		}, Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
 			store, e := a.store(r.Options)
 			if e != nil {
 				return nil, e

@@ -45,7 +45,21 @@ func (a *App) registerProcesses() {
 		"wait":    "Wait for one controlled execution to become ready.",
 	}
 	for _, action := range []string{"start", "list", "status", "stop", "restart", "logs", "check", "wait"} {
-		c := Command{Name: "process " + action, Description: descriptions[action], Options: []Option{}, Output: map[string]any{"type": "object"}}
+		c := Command{Name: "process " + action, Description: descriptions[action], Options: []Option{}, Output: func() map[string]any {
+			switch action {
+			case "check", "wait":
+				output := processExecutionSchema()
+				output["required"] = append(output["required"].([]string), "readiness")
+				return output
+			case "list":
+				return object(map[string]any{"items": arraySchema(processNavigationSchema()), "values": map[string]any{"type": "object", "additionalProperties": inputObservationSchema()}}, "items", "values")
+			case "status":
+				return object(map[string]any{"item": processExecutionSchema(), "values": inputObservationSchema()}, "item", "values")
+			case "logs":
+				return object(map[string]any{"id": stringSchema(), "content": stringSchema()}, "id", "content")
+			}
+			return object(map[string]any{"item": processExecutionSchema(), "changed": map[string]any{"type": "boolean"}, "replayed": map[string]any{"type": "boolean"}}, "item", "changed", "replayed")
+		}}
 		if action == "list" {
 			c.Options = profileOptions(false)
 		} else {
@@ -64,20 +78,8 @@ func (a *App) registerProcesses() {
 		if action == "wait" {
 			c.Options = append(c.Options, Option{Name: "timeout", Default: "30s", Description: "Overall readiness wait, greater than zero and at most 10m."})
 		}
-		if action == "check" || action == "wait" {
-			c.Output = processExecutionSchema()
-			c.Output["required"] = append(c.Output["required"].([]string), "readiness")
-		}
 		if action == "start" || action == "stop" || action == "restart" {
-			c.Output = object(map[string]any{"item": processExecutionSchema(), "changed": map[string]any{"type": "boolean"}, "replayed": map[string]any{"type": "boolean"}}, "item", "changed", "replayed")
 			c.Options = append(c.Options, requestIDOption(uuidPattern))
-		}
-		if action == "list" {
-			c.Output = object(map[string]any{"items": arraySchema(processNavigationSchema()), "values": map[string]any{"type": "object", "additionalProperties": inputObservationSchema()}}, "items", "values")
-		} else if action == "status" {
-			c.Output = object(map[string]any{"item": processExecutionSchema(), "values": inputObservationSchema()}, "item", "values")
-		} else if action == "logs" {
-			c.Output = object(map[string]any{"id": stringSchema(), "content": stringSchema()}, "id", "content")
 		}
 		c.Run = func(ctx context.Context, streams IO, r Request) (_ any, condition *protocol.Error) {
 			s, e := a.serviceStore()

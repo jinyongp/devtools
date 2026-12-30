@@ -101,7 +101,7 @@ func (a *App) registerDiagnostics() {
 	a.commands = append(a.commands, Command{
 		Name:        "diagnostics",
 		Description: "Summarize local devtools subsystem health without returning secrets, raw logs, or credentials.",
-		Output:      diagnosticsOutputSchema(),
+		Output:      diagnosticsOutputSchema,
 		Run: func(ctx context.Context, _ IO, _ Request) (any, *protocol.Error) {
 			dirs, err := a.currentPaths()
 			if err != nil {

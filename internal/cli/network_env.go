@@ -15,7 +15,7 @@ func publicEnvSchema() map[string]any {
 	return object(map[string]any{"env": map[string]any{"type": "object", "additionalProperties": stringSchema()}, "env_keys": map[string]any{"type": "array", "items": stringSchema()}, "pending": map[string]any{"type": "array", "items": object(map[string]any{"key": stringSchema(), "code": stringSchema()}, "key", "code")}}, "env", "env_keys", "pending")
 }
 func (a *App) registerNetworkEnv() {
-	c := Command{Name: "command env", Aliases: []string{"cmd env"}, Description: "Read only public network bindings; returns pending diagnostics and excludes profile variables, secrets, and parent environment.", Arguments: []Argument{{Name: "command", Required: true, Pattern: project.CommandPattern}}, Options: []Option{{Name: "dir", Default: ".", Description: "Project directory."}}, Output: publicEnvSchema()}
+	c := Command{Name: "command env", Aliases: []string{"cmd env"}, Description: "Read only public network bindings; returns pending diagnostics and excludes profile variables, secrets, and parent environment.", Arguments: []Argument{{Name: "command", Required: true, Pattern: project.CommandPattern}}, Options: []Option{{Name: "dir", Default: ".", Description: "Project directory."}}, Output: publicEnvSchema}
 	c.Arguments[0].Completion = completeCommand
 	c.Run = func(_ context.Context, _ IO, r Request) (any, *protocol.Error) {
 		p, e := a.resolveStoredProject(r.Options["dir"], "")
@@ -52,8 +52,7 @@ func (a *App) registerNetworkEnv() {
 		return map[string]any{"env": env, "env_keys": ports.EnvironmentKeys(env), "pending": pending}, nil
 	}
 	a.commands = append(a.commands, c)
-	c = Command{Name: "proxy env", Description: "Read configured backend and route URLs with separate activation, listener, and upstream diagnostics.", Arguments: []Argument{{Name: "name", Required: true, Pattern: project.ProfilePattern}}, Options: []Option{{Name: "dir", Default: ".", Description: "Project directory."}, {Name: "global", Boolean: true, Description: "Select a global route and its public peer environment."}}, Output: map[string]any{"type": "object"}}
-	c.Output = proxyEnvironmentSchema()
+	c = Command{Name: "proxy env", Description: "Read configured backend and route URLs with separate activation, listener, and upstream diagnostics.", Arguments: []Argument{{Name: "name", Required: true, Pattern: project.ProfilePattern}}, Options: []Option{{Name: "dir", Default: ".", Description: "Project directory."}, {Name: "global", Boolean: true, Description: "Select a global route and its public peer environment."}}, Output: proxyEnvironmentSchema}
 	c.Arguments[0].Completion = completeRoute
 	c.Run = func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
 		m, e := a.proxyStore()

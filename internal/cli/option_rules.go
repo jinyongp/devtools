@@ -304,7 +304,7 @@ func optionRules(c *Command) []staticOptionRule {
 			}
 		}
 		add("forbid", "body-source", "Choose JSON file or stdin.", supplied("file"), activated("stdin"))
-		fields := c.BodySchema["properties"].(map[string]any)
+		fields := c.BodySchema()["properties"].(map[string]any)
 		for _, option := range c.Options {
 			for field := range fields {
 				if taskField(field) == option.Name {

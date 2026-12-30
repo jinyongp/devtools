@@ -41,7 +41,9 @@ func valueUseSchema() map[string]any {
 }
 func (a *App) registerValueUsage() {
 	options := append(profileOptions(true), Option{Name: "bundle", Pattern: project.ProfilePattern, Completion: completeSelection, Default: "all", Description: "Select all, none, or a shared bundle; no per-key arguments are required."})
-	a.commands = append(a.commands, Command{Name: "values inspect", Description: "Inspect selected input identities without values, unlocking, or extending the key session.", Options: options, Output: object(map[string]any{"profile": stringSchema(), "env": stringSchema(), "selection": stringSchema(), "values": inputObservationSchema()}, "profile", "env", "selection", "values"), Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
+	a.commands = append(a.commands, Command{Name: "values inspect", Description: "Inspect selected input identities without values, unlocking, or extending the key session.", Options: options, Output: func() map[string]any {
+		return object(map[string]any{"profile": stringSchema(), "env": stringSchema(), "selection": stringSchema(), "values": inputObservationSchema()}, "profile", "env", "selection", "values")
+	}, Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
 		store, e := a.store(r.Options)
 		if e != nil {
 			return nil, e
@@ -53,7 +55,9 @@ func (a *App) registerValueUsage() {
 		}
 		return map[string]any{"profile": store.Profile, "env": r.Options["env"], "selection": r.Options["bundle"], "values": observation}, nil
 	}})
-	a.commands = append(a.commands, Command{Name: "values uses", Description: "Separate declared selections from recorded deliveries; this does not observe app reads.", Options: []Option{{Name: "dir", Default: ".", MinLength: 1, Description: "Project directory."}}, Output: object(map[string]any{"profile": stringSchema(), "items": arraySchema(valueUseSchema())}, "profile", "items"), Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
+	a.commands = append(a.commands, Command{Name: "values uses", Description: "Separate declared selections from recorded deliveries; this does not observe app reads.", Options: []Option{{Name: "dir", Default: ".", MinLength: 1, Description: "Project directory."}}, Output: func() map[string]any {
+		return object(map[string]any{"profile": stringSchema(), "items": arraySchema(valueUseSchema())}, "profile", "items")
+	}, Run: func(ctx context.Context, _ IO, r Request) (any, *protocol.Error) {
 		p, e := a.resolveStoredProject(r.Options["dir"], "")
 		if e != nil {
 			return nil, e

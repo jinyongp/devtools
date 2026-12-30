@@ -30,7 +30,9 @@ func (a *App) registerVaultRewrap() {
 			Description: "Read this passphrase from piped stdin. Only one side may consume stdin; never use argv or environment."})
 	}
 	a.commands = append(a.commands, Command{Name: "vault rewrap", Description: "Change protection of the same vault root key. Authenticate the original slot before publication, the target slot when resuming, and retain the original request UUID.",
-		Options: options, Output: object(map[string]any{"item": vaultStatusSchema(), "request_id": stringSchema(), "changed": map[string]any{"type": "boolean"}, "replayed": map[string]any{"type": "boolean"}}, "item", "request_id", "changed", "replayed"), Run: a.rewrapVault})
+		Options: options, Output: func() map[string]any {
+			return object(map[string]any{"item": vaultStatusSchema(), "request_id": stringSchema(), "changed": map[string]any{"type": "boolean"}, "replayed": map[string]any{"type": "boolean"}}, "item", "request_id", "changed", "replayed")
+		}, Run: a.rewrapVault})
 }
 
 func rewrapPublicBackend(backend string) string {

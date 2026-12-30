@@ -35,18 +35,20 @@ func (a *App) registerUpdate(version string) {
 	a.commands = append(a.commands, Command{
 		Name: "update", Description: "Update the installed executable while preserving user data.",
 		Options: []Option{{Name: "version", Description: "Release version; defaults to latest stable.", Pattern: `^0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$`}, {Name: "source", Description: "Local release directory or HTTPS artifact directory; requires version.", MinLength: 1}, {Name: "resume", Boolean: true, Description: "Complete the environment upgrade using the installed executable."}},
-		Output: object(map[string]any{
-			"changed":        map[string]any{"type": "boolean"},
-			"binary_changed": map[string]any{"type": "boolean"},
-			"storage":        storageUpdateSchema(),
-			"next_actions":   arraySchema(remedySchema()),
-			"action":         stringSchema(),
-			"version":        stringSchema(),
-			"alias": object(map[string]any{
-				"name":   stringSchema(),
-				"status": map[string]any{"enum": []string{"created", "unchanged", "skipped_conflict", "failed"}},
-			}, "name", "status"),
-		}, "action", "version", "alias", "changed", "binary_changed", "storage"),
+		Output: func() map[string]any {
+			return object(map[string]any{
+				"changed":        map[string]any{"type": "boolean"},
+				"binary_changed": map[string]any{"type": "boolean"},
+				"storage":        storageUpdateSchema(),
+				"next_actions":   arraySchema(remedySchema()),
+				"action":         stringSchema(),
+				"version":        stringSchema(),
+				"alias": object(map[string]any{
+					"name":   stringSchema(),
+					"status": map[string]any{"enum": []string{"created", "unchanged", "skipped_conflict", "failed"}},
+				}, "name", "status"),
+			}, "action", "version", "alias", "changed", "binary_changed", "storage")
+		},
 		Run: func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 			if r.Options["resume"] == "true" {
 				if r.Options["version"] != "" || r.Options["source"] != "" {

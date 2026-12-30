@@ -78,7 +78,7 @@ func (a *App) registerTools() {
 			actions = append(actions, "get")
 		}
 		for _, action := range actions {
-			command := Command{Name: string(kind) + " " + action, Aliases: []string{alias + " " + action}, Description: action + " " + string(kind) + " values in the selected profile scope.", Options: profileOptions(true), Output: changedSchema()}
+			command := Command{Name: string(kind) + " " + action, Aliases: []string{alias + " " + action}, Description: action + " " + string(kind) + " values in the selected profile scope.", Options: profileOptions(true), Output: changedSchema}
 			if action != "list" {
 				command.Arguments = []Argument{{Name: "key", Required: true, Pattern: values.KeyPattern, Completion: completionSource(kind)}}
 			}
@@ -101,10 +101,12 @@ func (a *App) registerTools() {
 				guardMutation(&command, action == "set")
 			}
 			if action == "list" {
-				command.Output = valueListSchema()
+				command.Output = valueListSchema
 			}
 			if action == "get" {
-				command.Output = object(map[string]any{"profile": stringSchema(), "value": stringSchema(), "metadata": metadataSchema(), "integrity_verified": map[string]any{"type": "boolean"}}, "profile", "value", "metadata", "integrity_verified")
+				command.Output = func() map[string]any {
+					return object(map[string]any{"profile": stringSchema(), "value": stringSchema(), "metadata": metadataSchema(), "integrity_verified": map[string]any{"type": "boolean"}}, "profile", "value", "metadata", "integrity_verified")
+				}
 			}
 			command.Run = func(ctx context.Context, streams IO, request Request) (any, *protocol.Error) {
 				return a.valueCommand(ctx, streams, request, kind, action)
@@ -114,13 +116,13 @@ func (a *App) registerTools() {
 	}
 	a.commands = append(a.commands, Command{
 		Name: "values list", Description: "List variables and secrets together in the selected profile scope. Values are never returned.",
-		Options: profileOptions(true), Output: valueListSchema(),
+		Options: profileOptions(true), Output: valueListSchema,
 		Run: func(ctx context.Context, streams IO, request Request) (any, *protocol.Error) {
 			return a.valueCommand(ctx, streams, request, "", "list")
 		},
 	})
 	for _, action := range []string{"create", "list", "remove"} {
-		command := Command{Name: "env " + action, Description: action + " environments in the selected profile.", Options: profileOptions(false), Output: changedSchema()}
+		command := Command{Name: "env " + action, Description: action + " environments in the selected profile.", Options: profileOptions(false), Output: changedSchema}
 		if action != "list" {
 			command.Arguments = []Argument{{Name: "env", Required: true, Pattern: project.ProfilePattern}}
 			if action == "remove" {
@@ -128,7 +130,9 @@ func (a *App) registerTools() {
 			}
 			guardMutation(&command, false)
 		} else {
-			command.Output = object(map[string]any{"env_tokens": editTokensSchema(), "profile": stringSchema(), "items": map[string]any{"type": "array", "items": stringSchema()}}, "profile", "items")
+			command.Output = func() map[string]any {
+				return object(map[string]any{"env_tokens": editTokensSchema(), "profile": stringSchema(), "items": map[string]any{"type": "array", "items": stringSchema()}}, "profile", "items")
+			}
 		}
 		command.Run = func(ctx context.Context, streams IO, request Request) (any, *protocol.Error) {
 			guarded, err := mutationGuard(request.Options)

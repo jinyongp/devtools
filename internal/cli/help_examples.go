@@ -77,7 +77,8 @@ func reviewedExampleWorkflow(c Command) []string {
 }
 
 func writeExamples(b *strings.Builder, c Command) {
-	if len(c.Examples) == 0 {
+	examples := commandExamples(c)
+	if len(examples) == 0 {
 		return
 	}
 	b.WriteString("\nExamples:\n")
@@ -88,7 +89,7 @@ func writeExamples(b *strings.Builder, c Command) {
 			width = max(width, len(e.Command))
 		}
 	}
-	for i, command := range c.Examples {
+	for i, command := range examples {
 		purpose := ""
 		if i < len(reviewed) {
 			purpose = reviewed[i].Purpose
@@ -101,7 +102,7 @@ func writeExamples(b *strings.Builder, c Command) {
 			fmt.Fprintf(b, "  # %s\n  %s\n", purpose, command)
 		}
 	}
-	if strings.Contains(strings.Join(c.Examples, " "), "my-app") {
+	if strings.Contains(strings.Join(examples, " "), "my-app") {
 		b.WriteString("  Replace my-app with your profile name.\n")
 	}
 }

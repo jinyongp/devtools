@@ -162,8 +162,8 @@ func completionInputPossible(command Command, options map[string]string, argumen
 	if command.InputOneOf != nil {
 		schema["oneOf"] = command.InputOneOf
 	}
-	if command.InputAllOf != nil {
-		schema["allOf"] = command.InputAllOf
+	if conditions := command.inputConditions(); conditions != nil {
+		schema["allOf"] = conditions
 	}
 	return completionSchema(schema, input, possible)&completionTrue != 0
 }

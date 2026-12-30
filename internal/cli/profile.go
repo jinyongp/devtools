@@ -167,14 +167,16 @@ func (a *App) registerProfiles() {
 		Command{
 			Name:        "profile list",
 			Description: "List known profiles without returning stored values.",
-			Output:      object(map[string]any{"items": map[string]any{"type": "array", "items": profileSummarySchema()}}, "items"),
-			Run:         a.listProfiles,
+			Output: func() map[string]any {
+				return object(map[string]any{"items": map[string]any{"type": "array", "items": profileSummarySchema()}}, "items")
+			},
+			Run: a.listProfiles,
 		},
 		Command{
 			Name:        "profile inspect",
 			Description: "Inspect one profile's metadata, instances, and managed processes without returning values.",
 			Arguments:   []Argument{{Name: "profile", Required: true, Pattern: project.ProfilePattern, Completion: completeProfile}},
-			Output:      itemOutput(profileDetailSchema()),
+			Output:      func() map[string]any { return itemOutput(profileDetailSchema()) },
 			Run:         a.inspectProfile,
 		},
 		Command{
@@ -184,7 +186,7 @@ func (a *App) registerProfiles() {
 				{Name: "left", Required: true, Pattern: project.ProfilePattern, Completion: completeProfile},
 				{Name: "right", Required: true, Pattern: project.ProfilePattern, Completion: completeProfile},
 			},
-			Output: profileDiffSchema(),
+			Output: profileDiffSchema,
 			Run:    a.diffProfiles,
 		},
 		Command{
@@ -194,15 +196,17 @@ func (a *App) registerProfiles() {
 				{Name: "old", Required: true, Pattern: project.ProfilePattern, Completion: completeProfile},
 				{Name: "new", Required: true, Pattern: project.ProfilePattern},
 			},
-			Output: object(map[string]any{"profile_id": stringSchema(), "previous_profile": stringSchema(), "profile": stringSchema(), "changed": map[string]any{"type": "boolean"}}, "profile_id", "previous_profile", "profile", "changed"),
-			Run:    a.renameProfile,
+			Output: func() map[string]any {
+				return object(map[string]any{"profile_id": stringSchema(), "previous_profile": stringSchema(), "profile": stringSchema(), "changed": map[string]any{"type": "boolean"}}, "profile_id", "previous_profile", "profile", "changed")
+			},
+			Run: a.renameProfile,
 		},
 		Command{
 			Name:        "profile transfer prepare",
 			Description: "Prepare a local age ML-KEM-768 + X25519 identity for recipient-based profile transfers.",
-			Output: changedItemOutput(object(map[string]any{
-				"recipient": stringSchema(),
-			}, "recipient")),
+			Output: func() map[string]any {
+				return changedItemOutput(object(map[string]any{"recipient": stringSchema()}, "recipient"))
+			},
 			Run: a.prepareProfileTransfer,
 		},
 		Command{
@@ -218,7 +222,7 @@ func (a *App) registerProfiles() {
 				{Name: "passphrase-stdin", Boolean: true, Description: "Read the transfer passphrase from piped stdin instead of prompting."},
 			},
 			InputOneOf: exclusiveInputAlternatives("recipient", "recipient-file", "passphrase-file", "passphrase-stdin"),
-			Output:     changedItemOutput(profileExportItemSchema()),
+			Output:     func() map[string]any { return changedItemOutput(profileExportItemSchema()) },
 			Run:        a.exportProfile,
 		},
 		Command{
@@ -236,15 +240,17 @@ func (a *App) registerProfiles() {
 				requestIDOption(uuidPattern, supplied("apply")),
 			},
 			InputOneOf: profileImportInputOneOf(),
-			Output: object(map[string]any{
-				"item":          profileImportItemSchema(),
-				"digest":        stringSchema(),
-				"target_exists": map[string]any{"type": "boolean"},
-				"diff":          profileDiffSchema(),
-				"changed":       map[string]any{"type": "boolean"},
-				"replayed":      map[string]any{"type": "boolean"},
-				"safety_backup": stringSchema(),
-			}, "item", "digest", "target_exists", "diff", "changed", "replayed", "safety_backup"),
+			Output: func() map[string]any {
+				return object(map[string]any{
+					"item":          profileImportItemSchema(),
+					"digest":        stringSchema(),
+					"target_exists": map[string]any{"type": "boolean"},
+					"diff":          profileDiffSchema(),
+					"changed":       map[string]any{"type": "boolean"},
+					"replayed":      map[string]any{"type": "boolean"},
+					"safety_backup": stringSchema(),
+				}, "item", "digest", "target_exists", "diff", "changed", "replayed", "safety_backup")
+			},
 			Run: a.importProfile,
 		},
 	)

@@ -18,11 +18,18 @@ type collectionScope struct {
 	RowsScoped  bool   `json:"-"`
 }
 
-func scopeRequired() *protocol.Error {
-	return protocol.NewError("scope_required", "Select a project directory, a profile, an instance, or explicit --all-profiles for this collection.", 3, map[string]any{"effects": "none", "remedies": []protocol.Remedy{
-		{Relation: protocol.SameStoreAction, Argv: []string{"devtools", "profile", "list"}, RequiredInputs: []string{}, Effect: "read", Message: "Discover available profiles."},
-		{Relation: protocol.SameStoreAction, Argv: []string{"devtools", "instance", "list", "--all-profiles"}, RequiredInputs: []string{}, Effect: "read", Message: "Discover execution locations before selecting a scope."},
-	}})
+// scopeRequired names only the selectors that a collection of this scope accepts.
+func scopeRequired(scope string) *protocol.Error {
+	profiles := protocol.Remedy{Relation: protocol.SameStoreAction, Argv: []string{"devtools", "profile", "list"}, RequiredInputs: []string{}, Effect: "read", Message: "Discover available profiles."}
+	locations := protocol.Remedy{Relation: protocol.SameStoreAction, Argv: []string{"devtools", "instance", "list", "--all-profiles"}, RequiredInputs: []string{}, Effect: "read", Message: "Discover execution locations before selecting a scope."}
+	message, remedies := "Select a project directory, a profile, an instance, or explicit --all-profiles for this collection.", []protocol.Remedy{profiles, locations}
+	switch scope {
+	case "profile":
+		message, remedies = "Select a project directory with --dir or a profile with --profile.", []protocol.Remedy{profiles}
+	case "directory":
+		message, remedies = "Select a project directory with --dir.", []protocol.Remedy{locations}
+	}
+	return protocol.NewError("scope_required", message, 3, map[string]any{"effects": "none", "remedies": remedies})
 }
 
 func (a *App) resolveCollectionScope(ctx context.Context, c Command, r Request) (collectionScope, *protocol.Error) {
@@ -63,7 +70,7 @@ func (a *App) resolveCollectionScope(ctx context.Context, c Command, r Request) 
 		} else if e.Code == "project_not_found" && !implicit && s.Kind == "project" {
 			s.Directory = canonical // An explicitly selected retired location is still queryable.
 		} else if e.Code == "project_not_found" {
-			return s, scopeRequired()
+			return s, scopeRequired(c.Collection.Scope)
 		} else {
 			return s, e
 		}
@@ -103,7 +110,7 @@ func (a *App) resolveCollectionScope(ctx context.Context, c Command, r Request) 
 				return s, argumentError("The instance is missing or conflicts with the selected profile/directory.", "instance")
 			}
 			if matches > 1 {
-				return s, scopeRequired()
+				return s, scopeRequired(c.Collection.Scope)
 			}
 			s.Kind = "instance"
 		}

@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -83,6 +86,30 @@ func TestCollectionScopeOutsideProjectRequiresExplicitSelection(t *testing.T) {
 	code, _, diagnostic := invoke(t, a, "", "process", "list")
 	if code != 3 || !strings.Contains(diagnostic, `"code":"scope_required"`) {
 		t.Fatal(code, diagnostic)
+	}
+	options := regexp.MustCompile(`--[a-z-]+`)
+	checked := map[string]bool{}
+	for _, command := range a.commands {
+		if command.Collection == nil || command.Collection.NativePage || command.Collection.Scope == "global" {
+			continue
+		}
+		code, _, diagnostic := invoke(t, a, "", strings.Fields(command.Name)...)
+		var failure struct {
+			Error struct{ Code, Message string }
+		}
+		if err := json.Unmarshal([]byte(diagnostic), &failure); err != nil || code != 3 || failure.Error.Code != "scope_required" {
+			t.Fatal(command.Name, code, diagnostic, err)
+		}
+		named := options.FindAllString(failure.Error.Message, -1)
+		for _, option := range named {
+			if !slices.ContainsFunc(command.Options, func(o Option) bool { return "--"+o.Name == option }) {
+				t.Errorf("%s suggests %s, which it does not accept", command.Name, option)
+			}
+		}
+		checked[command.Collection.Scope] = len(named) > 0
+	}
+	if !checked["project"] || !checked["profile"] || !checked["directory"] {
+		t.Fatal(checked)
 	}
 	for _, args := range [][]string{{"process", "list", "--all-profiles", "--profile", "app-a"}, {"command", "list", "--limit", "0"}, {"command", "list", "--limit", "201"}} {
 		if code, _, e := invoke(t, a, "", args...); code != 2 {

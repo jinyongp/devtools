@@ -33,7 +33,7 @@ task의 기존 할 일·완료·stale completion 의미는 유지한다.
 프로젝트 자원은 기본 현재 canonical directory다. `--profile`은 해당 profile의
 모든 위치를 고르고, `--dir`과 `--instance`를 함께 주면 교집합이다. `--all-profiles`는
 명시적인 전체 조회다. 프로젝트 밖에서 범위를 알 수 없으면 scope_required로 종료하고
-profile/instance 선택 경로를 안내한다. profile 목록과 보관함은 원래 전역 자원이다.
+그 명령이 받는 선택 옵션과 선택할 대상을 찾는 조회를 안내한다. profile 목록과 보관함은 원래 전역 자원이다.
 
 목록은 필터, 안정 정렬, 페이지 순으로 처리한다. 반복 `--state`는 OR이고 다른 조건은
 AND다. `--query`는 공개 이름·명령만 검색한다. 값·비밀·원문 로그는 검색하지 않는다.

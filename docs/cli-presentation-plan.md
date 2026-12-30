@@ -93,14 +93,14 @@ root parser → format resolver → command dispatcher
 | `internal/cli` | root/command parsing, OS·stream capability 관측, handler 호출, public projection, 인코딩·출력·exit | argv/IO → 기존 handler 결과 → public bytes/exit | 개별 table padding·색 코드·wrap 구현 |
 | `internal/cli/presentation` | format/text options 정책, command별 필수 의미·읽기 순서·요약·생략·상태 role, unknown field fallback | canonical command + public envelope → `cliui.Document` | OS IO, ANSI codes, terminal cell width 계산, store 재조회 |
 | **`internal/cliui`** | 공통 화면 값 타입, spacing·table/stacked·wrap·cell width, 역할별 style, escape·reset | `Document` + `Options` → UTF-8 bytes | command 이름·profile·값/secret 정책·JSON envelope·protocol·환경변수·exit code |
-| `internal/terminal` | OS별 줄·가린 입력, foreground 확인, 터미널 설정 복원 | 터미널 파일 + 문장 → 입력값 또는 입력 오류 | 화면 구성·command·protocol·환경변수 |
-| `internal/prompt` | 터미널 질문의 공통 입구: Line·Confirm·Secret, 물어봐도 되는 조건 | 문장 + 실행 조건 → 답 또는 취소·입력 불가 | command 이름·profile·protocol·public 오류 code |
+| `internal/terminal` | OS별 줄·가린 입력·단일 키, foreground 확인, 터미널 설정 복원 | 터미널 파일 + 문장 → 입력값·키 또는 입력 오류 | 화면 구성·command·protocol·환경변수 |
+| `internal/prompt` | 터미널 질문의 공통 입구: Select·Confirm·Line·Secret, 물어봐도 되는 조건 | 문장 + 실행 조건 → 답 또는 취소·입력 불가 | command 이름·profile·protocol·public 오류 code |
 | `internal/protocol` | 기존 public 오류 projection·JSON wire | 기존 public data/error → canonical envelope | CLI UI·TTY·색·Document |
 
 허용 의존 방향은 `cli → presentation → cliui`와 `cli → protocol`이다. host 출력 조합을 위해
 `cli → cliui`도 허용한다. 터미널 질문은 `cli → prompt → cliui·terminal·progress`로만
 내려가고 command는 키 입력을 직접 읽지 않는다. 질문 문장과 public 오류 변환은 command가
-맡는다. `cliui → cli/presentation/protocol/domain/service/store/OS host API`
+맡는다. 목록 질문의 거르기·커서·화면은 cliui의 `Selection`이 소유한다. `cliui → cli/presentation/protocol/domain/service/store/OS host API`
 방향은 금지한다. presentation도 cli 루트·domain/service/store를 import하지 않는다.
 `cliui`는 Go 표준 데이터/문자열 처리와 기존 x/text/width처럼 순수한 도구만 사용한다.
 JSON 모드는 Document를 만들지 않고 canonical envelope byte를 그대로 출력하므로 CLI UI

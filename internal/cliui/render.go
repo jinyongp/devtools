@@ -48,6 +48,27 @@ func cellWidth(s string) int {
 	return n
 }
 
+// clip shortens s to limit terminal cells and marks the cut with ellipsis.
+func clip(s string, limit int, ellipsis string) string {
+	if cellWidth(s) <= limit {
+		return s
+	}
+	if cellWidth(ellipsis) > limit {
+		ellipsis = ""
+	}
+	var clipped strings.Builder
+	remaining := limit - cellWidth(ellipsis)
+	for _, r := range s {
+		cells := cellWidth(string(r))
+		if cells > remaining {
+			break
+		}
+		clipped.WriteRune(r)
+		remaining -= cells
+	}
+	return clipped.String() + ellipsis
+}
+
 func plain(t Text) string {
 	var b strings.Builder
 	for _, s := range t.Spans {

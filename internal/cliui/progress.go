@@ -150,26 +150,11 @@ func (p *Progress) render(now time.Time) {
 	if limit < 1 {
 		return
 	}
-	if cellWidth(message) > limit {
-		ellipsis := "..."
-		if p.options.Animate {
-			ellipsis = "…"
-		}
-		if cellWidth(ellipsis) > limit {
-			ellipsis = ""
-		}
-		var clipped strings.Builder
-		remaining := limit - cellWidth(ellipsis)
-		for _, r := range message {
-			cells := cellWidth(string(r))
-			if cells > remaining {
-				break
-			}
-			clipped.WriteRune(r)
-			remaining -= cells
-		}
-		message = clipped.String() + ellipsis
+	ellipsis := "..."
+	if p.options.Animate {
+		ellipsis = "…"
 	}
+	message = clip(message, limit, ellipsis)
 	if p.options.Animate {
 		style := renderer{options: Options{SGR: true, Color: p.options.Color}}
 		start := clearProgressLine

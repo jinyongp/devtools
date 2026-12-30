@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"time"
 
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
@@ -18,7 +19,7 @@ func ReadLine(ctx context.Context, in *os.File, out io.Writer, prompt string, li
 	if !InputInForeground(fd) {
 		return "", ErrUnavailable
 	}
-	restore, err := configure(ctx, fd, func(settings *unix.Termios) {
+	restore, err := configure(ctx, fd, writeSettings, func(settings *unix.Termios) {
 		settings.Lflag |= unix.ECHO | unix.ICANON | unix.ISIG
 		settings.Iflag |= unix.ICRNL
 	})
@@ -60,7 +61,7 @@ func ReadSecret(ctx context.Context, in *os.File, out io.Writer, prompt string, 
 	if !term.IsTerminal(fd) {
 		return nil, ErrUnavailable
 	}
-	restore, err := configure(ctx, fd, func(settings *unix.Termios) {
+	restore, err := configure(ctx, fd, writeSettings, func(settings *unix.Termios) {
 		settings.Lflag &^= unix.ECHO | unix.ECHONL
 		settings.Lflag |= unix.ICANON | unix.ISIG
 		settings.Iflag |= unix.ICRNL
@@ -114,16 +115,17 @@ func readSecretLine(ctx context.Context, fd, limit int) ([]byte, error) {
 	}
 }
 
-// configure applies terminal settings and non-blocking reads. The returned
-// function restores both, and drops typed input after a cancellation.
-func configure(ctx context.Context, fd int, change func(*unix.Termios)) (func(), error) {
+// configure applies terminal settings through request and enables non-blocking
+// reads. The returned function restores both, and drops typed input after a
+// cancellation.
+func configure(ctx context.Context, fd int, request uint, change func(*unix.Termios)) (func(), error) {
 	previous, err := unix.IoctlGetTermios(fd, readSettings)
 	if err != nil {
 		return nil, &SetupError{"read terminal settings"}
 	}
 	next := *previous
 	change(&next)
-	if unix.IoctlSetTermios(fd, writeSettings, &next) != nil {
+	if unix.IoctlSetTermios(fd, request, &next) != nil {
 		return nil, &SetupError{"disable terminal echo"}
 	}
 	restore := func() {
@@ -148,35 +150,44 @@ func configure(ctx context.Context, fd int, change func(*unix.Termios)) (func(),
 	}, nil
 }
 
-// readByte polls the terminal directly, so a cancellation leaves no blocked
-// reader that could own the terminal or restore stale settings later.
+// readByte waits for one byte of typed input.
 func readByte(ctx context.Context, fd int) (byte, error) {
+	for {
+		next, ready, err := pollByte(ctx, fd, time.Second)
+		if err != nil || ready {
+			return next, err
+		}
+	}
+}
+
+// pollByte polls the terminal directly, so a cancellation leaves no blocked
+// reader that could own the terminal or restore stale settings later. It
+// reports false when nothing was typed within wait.
+func pollByte(ctx context.Context, fd int, wait time.Duration) (byte, bool, error) {
 	poll := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
 	var buffer [1]byte
-	for {
+	for deadline := time.Now().Add(wait); ; {
 		if err := ctx.Err(); err != nil {
-			return 0, err
+			return 0, false, err
 		}
 		_, err := unix.Poll(poll, 50)
-		if err == unix.EINTR {
-			continue
+		if err != nil && err != unix.EINTR {
+			return 0, false, err
 		}
-		if err != nil {
-			return 0, err
+		if err == nil && poll[0].Revents != 0 {
+			n, err := unix.Read(fd, buffer[:])
+			switch {
+			case err == unix.EINTR || err == unix.EAGAIN || err == unix.EWOULDBLOCK:
+			case err != nil:
+				return 0, false, err
+			case n == 0:
+				return 0, false, io.EOF
+			default:
+				return buffer[0], true, nil
+			}
 		}
-		if poll[0].Revents == 0 {
-			continue
+		if time.Now().After(deadline) {
+			return 0, false, nil
 		}
-		n, err := unix.Read(fd, buffer[:])
-		if err == unix.EINTR || err == unix.EAGAIN || err == unix.EWOULDBLOCK {
-			continue
-		}
-		if err != nil {
-			return 0, err
-		}
-		if n == 0 {
-			return 0, io.EOF
-		}
-		return buffer[0], nil
 	}
 }

@@ -12,21 +12,21 @@ import (
 
 const profileRules = "Use 1–128 ASCII letters, digits, dots, underscores, or hyphens; start with a letter or digit.\n"
 
-func readProfileLine(ctx context.Context, streams IO, question string) (string, *protocol.Error) {
-	value, e := askLine(ctx, streams, question)
+// initQuestionError adds the operation details of init to a question's error.
+func initQuestionError(ctx context.Context, e *protocol.Error) *protocol.Error {
 	if e != nil {
 		switch e.Code {
 		case "input_required":
-			e = initInputError(e.Code, "Profile input is unavailable; provide --profile explicitly.", 3)
+			return initInputError(e.Code, "Profile input is unavailable; provide --profile explicitly.", 3)
 		case "io_error":
-			e = initInputError(e.Code, "Cannot write profile prompt.", 1)
+			return initInputError(e.Code, "Cannot write profile prompt.", 1)
 		case "canceled":
 			if ctx.Err() == nil {
-				e = initInputError(e.Code, "Project initialization canceled.", 130)
+				return initInputError(e.Code, "Project initialization canceled.", 130)
 			}
 		}
 	}
-	return value, e
+	return e
 }
 
 func initInputError(code, message string, exit int) *protocol.Error {
@@ -90,9 +90,9 @@ func (a *App) initDirectory(ctx context.Context, streams IO, r Request, director
 				} else if invalid > 0 {
 					message = "Invalid profile name.\n" + profileRules
 				}
-				value, e := readProfileLine(ctx, streams, message+"Profile name: ")
+				value, e := askLine(ctx, streams, message+"Profile name: ")
 				if e != nil {
-					return nil, e
+					return nil, initQuestionError(ctx, e)
 				}
 				selected.Profile, selected.ProfileSource = value, "prompt"
 				if !project.ValidProfile(value) {
@@ -124,23 +124,22 @@ func (a *App) initDirectory(ctx context.Context, streams IO, r Request, director
 			if !interactive {
 				return nil, initCollision(selected.Profile)
 			}
-			question := fmt.Sprintf("Profile %q already exists.\nProjects using this name share values, secrets, and tasks.\n1) Use existing profile %q\n2) Choose another profile name\n3) Cancel\nChoice [3]: ", selected.Profile, selected.Profile)
-			choice, e := readProfileLine(ctx, streams, question)
+			choice, e := askChoice(ctx, streams, prompt.Question{
+				Notice:  fmt.Sprintf("Profile %q already exists.\nProjects using this name share values, secrets, and tasks.\n", selected.Profile),
+				Label:   "Profile",
+				Choices: []prompt.Choice{{Label: fmt.Sprintf("Use existing profile %q", selected.Profile)}, {Label: "Choose another profile name"}},
+				Cancel:  true,
+			})
 			if e != nil {
-				return nil, e
-			}
-			switch choice {
-			case "1":
-				share = true
-			case "2":
-				selected.Profile, selected.ProfileSource, share = "", "prompt", false
-			case "", "3":
-				return nil, initInputError("canceled", "Project initialization canceled.", 130)
-			default:
-				invalid++
-				if invalid >= 3 {
-					return nil, initInputError("invalid_argument", "Three invalid choices were entered.", 2)
+				if e.Code == "invalid_argument" {
+					e = initInputError(e.Code, e.Message, 2)
 				}
+				return nil, initQuestionError(ctx, e)
+			}
+			if choice == 0 {
+				share = true
+			} else {
+				selected.Profile, selected.ProfileSource, share = "", "prompt", false
 			}
 		}
 	}

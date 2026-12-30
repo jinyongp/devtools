@@ -63,8 +63,8 @@ worktree의 공유 사용을 유지하고, 추가 확인이나 저장소 조회�
 
 기본 대화형 조건은 stdin/stdout/stderr 모두 실제 terminal이고, 최종 출력 형식이 text이며,
 기존 agent 신호와 양수 CI 신호(`CI=1` 또는 `true`)가 없는 경우다. 조건을 만족하더라도
-정상 이름이고 중복이 없으면 질문 없이 생성한다. `TERM=dumb`/`NO_COLOR`는 장식만 바꾸며
-입력 가능 여부의 근거로 사용하지 않는다.
+정상 이름이고 중복이 없으면 질문 없이 생성한다. `TERM=dumb`/`NO_COLOR`는 입력 가능 여부의
+근거로 사용하지 않는다. `TERM=dumb`에서는 목록을 방향키 대신 번호로 고른다.
 
 계획한 추가 옵션:
 
@@ -87,7 +87,7 @@ Windows console/ConPTY와 Unix PTY를 실제 환경에서 검증한다.
 | 자동 후보가 유효하지 않음 | `Profile name: ` 입력 | 유효한 이름을 다시 검사 |
 | 다른 이름도 중복 | 공유 여부를 다시 표시 | 확인 없는 공유 없음 |
 | 조회 자체가 불가능 | 조회 실패 표시, 질문 없음 | 원래 원인과 재실행 안내, 파일 생성 없음 |
-| Ctrl-C / 취소 선택 / 중복 선택에서 빈 Enter | 취소 | `canceled`, exit 130, 파일 생성 없음 |
+| Esc / Ctrl-C / Cancel 선택 (목록은 Cancel에서 시작) | 취소 | `canceled`, exit 130, 파일 생성 없음 |
 | EOF / 입력 terminal 소실 | 질문 중단 | `input_required`, exit 3, 파일 생성 없음 |
 | 이름 입력에서 빈 값 또는 잘못된 이름 | 규칙 표시 후 재입력 | 연속 3회 실패하면 exit 2 |
 
@@ -138,14 +138,26 @@ Config   /work/renamed-app/devtools.toml
 ```text
 Profile "web" already exists.
 Projects using this name share values, secrets, and tasks.
+Profile:
+  Use existing profile "web"
+  Choose another profile name
+> Cancel
+Up/Down move  Enter select  Esc cancel
+```
+
+위아래 키로 움직이고 글자를 치면 목록을 거른다. 고르면 목록을 지우고 고른 답 한 줄만 남긴다.
+화면 제어를 지원하지 않는 터미널에서는 같은 항목을 번호로 고르며 빈 Enter는 취소다.
+
+```text
+Profile:
 1) Use existing profile "web"
 2) Choose another profile name
 3) Cancel
 Choice [3]:
 ```
 
-선택 1 뒤에는 `Created project configuration using existing profile "web".`을 출력한다.
-선택 2는 `Profile name: `을 표시하고 새 입력을 같은 유효성·중복 규칙으로 검사한다.
+기존 profile을 고르면 `Created project configuration using existing profile "web".`을 출력한다.
+다른 이름을 고르면 `Profile name: `을 표시하고 새 입력을 같은 유효성·중복 규칙으로 검사한다.
 새 이름의 기본값으로 충돌한 이름을 재제공하지 않는다.
 
 자동 이름이 유효하지 않은 경우:

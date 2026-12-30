@@ -67,6 +67,9 @@ func TestQuestionsNeedATerminal(t *testing.T) {
 		if value, err := Secret(context.Background(), s, "Passphrase: ", 64); value != nil || !errors.Is(err, ErrUnavailable) {
 			t.Fatalf("%s: Secret returned %v", name, err)
 		}
+		if _, err := Select(context.Background(), s, Question{Notice: "Notice\n", Label: "Name", Choices: []Choice{{Label: "one"}}}); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("%s: Select returned %v", name, err)
+		}
 		if out.Len() != 0 {
 			t.Fatalf("%s: wrote %q", name, out.String())
 		}

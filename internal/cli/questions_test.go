@@ -30,6 +30,7 @@ func TestQuestionErrorsKeepPublicCodes(t *testing.T) {
 	check("line deadline", questionError(context.DeadlineExceeded), result{"deadline_exceeded", "The operation deadline elapsed.", 3})
 	check("line too long", questionError(prompt.ErrTooLong), result{"invalid_argument", "The terminal response is too long.", 2})
 	check("line write", questionError(prompt.ErrWrite), result{"io_error", "Cannot write the terminal prompt.", 1})
+	check("invalid choices", questionError(prompt.ErrInvalidChoice), result{"invalid_argument", "Three invalid choices were entered.", 2})
 	check("line unavailable", questionError(prompt.ErrUnavailable), result{"input_required", "Terminal input is unavailable.", 3})
 
 	check("passphrase Ctrl-C", passphraseInputError(prompt.ErrCanceled), canceled)

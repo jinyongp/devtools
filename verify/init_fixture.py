@@ -120,16 +120,23 @@ def run(binary, directory, environment, terminal=None):
 
     if terminal:
         for label, name, options, extra, steps, expected, selected in (
-            ("share", "web", [], {}, [("Choice [3]: ", "1\n")], 0, "web"),
-            ("rename", "web", [], {}, [("Choice [3]: ", "2\n"), ("Profile name: ", "different\n")], 0, "different"),
-            ("cancel", "web", [], {}, [("Choice [3]: ", "\n")], 130, None),
-            ("interrupt", "web", [], {}, [("Choice [3]: ", "\x03")], 130, None),
+            # The list starts on Cancel, the last of three rows.
+            ("share", "web", [], {}, [("Esc cancel", "\x1b[A\x1b[A\n")], 0, "web"),
+            ("rename", "web", [], {}, [("Esc cancel", "\x1b[A\n"), ("Profile name: ", "different\n")], 0, "different"),
+            ("filter", "web", [], {}, [("Esc cancel", "USE\n")], 0, "web"),
+            ("no-match", "web", [], {}, [("Esc cancel", "zz\n"), ("No matches.", "\x1b")], 130, None),
+            ("cancel", "web", [], {}, [("Esc cancel", "\n")], 130, None),
+            ("escape", "web", [], {}, [("Esc cancel", "\x1b")], 130, None),
+            ("interrupt", "web", [], {}, [("Esc cancel", "\x03")], 130, None),
+            ("number", "web", [], {"TERM": "dumb"}, [("Choice [3]: ", "1\n")], 0, "web"),
+            ("number-cancel", "web", [], {"TERM": "dumb"}, [("Choice [3]: ", "\n")], 130, None),
+            ("number-three", "web", [], {"TERM": "dumb"}, [("Choice [3]: ", "4\n"), ("Choice [3]: ", "x\n"), ("Choice [3]: ", "0\n")], 2, None),
             ("eof", "invalid name", [], {}, [("Profile name: ", "\x1a" if os.name == "nt" else "\x04")], 3, None),
             ("invalid-three", "invalid name", [], {}, [("Profile name: ", "bad name\n"), ("Profile name: ", "bad/name\n"), ("Profile name: ", "\n")], 2, None),
             ("agent", "web", [], {"AI_AGENT":"1"}, [], 3, None),
             ("ci", "web", [], {"CI":"true"}, [], 3, None),
             ("disabled", "web", ["--no-interactive"], {}, [], 3, None),
-            ("forced-agent", "web", ["--interactive"], {"AI_AGENT":"1"}, [("Choice [3]: ", "1\n")], 0, "web"),
+            ("forced-agent", "web", ["--interactive"], {"AI_AGENT":"1"}, [("Esc cancel", "\x1b[A\x1b[A\n")], 0, "web"),
             ("json", "web", ["--interactive"], {}, [], 2, None),
         ):
             path = project("terminal-" + label, name)
@@ -144,7 +151,9 @@ def run(binary, directory, environment, terminal=None):
                 assert "Projects using this profile name share" in output
             else:
                 assert not config.exists(), label
-            if not steps: assert "Choice [3]: " not in output and "Profile name: " not in output, label
+            if not steps: assert "Choice [3]: " not in output and "Esc cancel" not in output and "Profile name: " not in output, label
+            if "Esc cancel" in output and os.name != "nt":
+                assert output.rfind("\x1b[?25h") > output.rfind("\x1b[?25l"), (label, "cursor stayed hidden", output)
             count += 1
     return {"checks":count,"terminal":bool(terminal),"result":"pass"}
 

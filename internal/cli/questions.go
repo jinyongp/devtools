@@ -27,6 +27,11 @@ func askConfirmation(ctx context.Context, streams IO, question string) (bool, *p
 	return confirmed, questionError(err)
 }
 
+func askChoice(ctx context.Context, streams IO, question prompt.Question) (int, *protocol.Error) {
+	index, err := prompt.Select(ctx, prompt.Streams(streams), question)
+	return index, questionError(err)
+}
+
 func questionError(err error) *protocol.Error {
 	switch {
 	case err == nil:
@@ -35,6 +40,8 @@ func questionError(err error) *protocol.Error {
 		return protocol.ContextError(context.Canceled)
 	case errors.Is(err, prompt.ErrTooLong):
 		return protocol.NewError("invalid_argument", "The terminal response is too long.", 2, nil)
+	case errors.Is(err, prompt.ErrInvalidChoice):
+		return protocol.NewError("invalid_argument", "Three invalid choices were entered.", 2, nil)
 	case errors.Is(err, prompt.ErrWrite):
 		return protocol.NewError("io_error", "Cannot write the terminal prompt.", 1, nil)
 	}

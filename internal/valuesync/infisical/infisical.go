@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jinyongp/devtools/internal/process"
 	"github.com/jinyongp/devtools/internal/valuesync"
@@ -33,7 +35,14 @@ const (
 // CLI is the provider. Its zero value finds infisical on PATH.
 type CLI struct {
 	limit time.Duration
-	run   func(context.Context, []string) (result, error)
+	run   func(context.Context, request) (result, error)
+}
+
+// request is one call. Values are passed as KEY=@path, where the path is a
+// pipe, so they appear neither in the arguments nor in a file.
+type request struct {
+	args   []string
+	values map[string]string
 }
 
 type result struct {
@@ -109,6 +118,10 @@ func (b *limitedBuffer) Write(data []byte) (int, error) {
 // call runs one request. Its output may hold values, so callers interpret it
 // and never forward it.
 func (c CLI) call(ctx context.Context, args ...string) (result, error) {
+	return c.send(ctx, request{args: args})
+}
+
+func (c CLI) send(ctx context.Context, r request) (result, error) {
 	limit := c.limit
 	if limit == 0 {
 		limit = 30 * time.Second
@@ -119,7 +132,7 @@ func (c CLI) call(ctx context.Context, args ...string) (result, error) {
 	if run == nil {
 		run = execute
 	}
-	got, err := run(limited, args)
+	got, err := run(limited, r)
 	if ctx.Err() != nil {
 		return result{}, ctx.Err()
 	}
@@ -129,13 +142,25 @@ func (c CLI) call(ctx context.Context, args ...string) (result, error) {
 	return got, err
 }
 
-func execute(ctx context.Context, args []string) (result, error) {
+func execute(ctx context.Context, r request) (result, error) {
 	path, err := locate()
 	if err != nil {
 		return result{}, err
 	}
 	out, notice := &limitedBuffer{limit: vault.MaxDocumentBytes}, &limitedBuffer{limit: 1 << 20}
-	code, failure := process.ExecuteOwned(ctx, append([]string{path}, args...), "", environment(), nil, out, notice, nil)
+	keys := slices.Sorted(maps.Keys(r.values))
+	inputs := make([][]byte, len(keys))
+	for i, key := range keys {
+		inputs[i] = []byte(r.values[key])
+		defer clear(inputs[i])
+	}
+	code, failure := process.ExecuteWithInputs(ctx, inputs, func(paths []string) []string {
+		args := append([]string{path}, r.args...)
+		for i, key := range keys {
+			args = append(args, key+"=@"+paths[i])
+		}
+		return args
+	}, "", environment(), out, notice)
 	if failure != nil || out.full {
 		return result{}, unavailable(valuesync.InvalidResponse)
 	}
@@ -144,6 +169,10 @@ func execute(ctx context.Context, args []string) (result, error) {
 
 func unavailable(reason string) error {
 	return &valuesync.Failure{Code: valuesync.Unavailable, Reason: reason, Program: program}
+}
+
+func accessDenied() error {
+	return &valuesync.Failure{Code: valuesync.AccessDenied, Reason: valuesync.NotFoundOrDenied, Program: program, Fix: []string{program, "login", "status"}}
 }
 
 func loginRequired(reason, host string) error {
@@ -337,7 +366,8 @@ func first(err error) error {
 	return err
 }
 
-var responseCode = regexp.MustCompile(`Response Code: (\d{3})`)
+// responseCode matches the three ways the command writes the server's answer.
+var responseCode = regexp.MustCompile(`(?:Response Code: |\[status-code=|"statusCode": ?)(\d{3})`)
 
 // requestFailure explains a failed request. The command reports most failures
 // as text. It also succeeds with earlier values while offline and only warns
@@ -354,7 +384,7 @@ func requestFailure(got result, host string) error {
 		case code == "401":
 			return loginRequired(valuesync.SessionExpired, host)
 		case code == "403" || code == "404":
-			return &valuesync.Failure{Code: valuesync.AccessDenied, Reason: valuesync.NotFoundOrDenied, Program: program, Fix: []string{program, "login", "status"}}
+			return accessDenied()
 		case code == "429":
 			return unavailable(valuesync.RateLimited)
 		case code[0] == '5':
@@ -365,8 +395,65 @@ func requestFailure(got result, host string) error {
 	switch {
 	case bytes.Contains(got.notice, []byte(`"auth_required"`)):
 		return loginRequired(valuesync.SignedOut, host)
+	case bytes.Contains(got.notice, []byte(`"permission_denied"`)) || bytes.Contains(got.notice, []byte(`"project_not_found"`)):
+		return accessDenied()
 	case bytes.Contains(got.notice, []byte("Unable to complete api request")):
 		return unavailable(valuesync.Offline)
 	}
 	return unavailable(valuesync.InvalidResponse)
+}
+
+// referencePattern matches what the server replaces when a value is read.
+var referencePattern = regexp.MustCompile(`\$\{[^}]*\}`)
+
+// Unsupported follows what the server was seen to do: it removes whitespace
+// around a value, except for one final line break, and reports success.
+func (CLI) Unsupported(value string) valuesync.Reason {
+	trimmed := strings.TrimFunc(value, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' })
+	switch {
+	case trimmed == "":
+		return valuesync.EmptyValue
+	case trimmed != strings.TrimSuffix(value, "\n"):
+		return valuesync.OuterWhitespace
+	case referencePattern.MatchString(value):
+		return valuesync.Reference
+	}
+	return ""
+}
+
+func (CLI) NewProject(name string) []string {
+	return []string{program, "secrets-manager", "projects", "create", "--name", name}
+}
+
+func (c CLI) Create(ctx context.Context, remote valuesync.Remote, values map[string]string) error {
+	return c.change(ctx, remote, values, "create")
+}
+
+func (c CLI) Update(ctx context.Context, remote valuesync.Remote, values map[string]string) error {
+	return c.change(ctx, remote, values, "update")
+}
+
+func (c CLI) Delete(ctx context.Context, remote valuesync.Remote, keys []string) error {
+	return c.change(ctx, remote, nil, append([]string{"delete", "--yes"}, keys...)...)
+}
+
+// change runs a command that writes. JSON output is needed to recognize an
+// error, but it also repeats the values, so nothing of it is kept.
+func (c CLI) change(ctx context.Context, remote valuesync.Remote, values map[string]string, action ...string) error {
+	args := slices.Concat([]string{"secrets-manager", "secrets"}, action, []string{"--type=shared", "-o", "json"}, location(remote))
+	got, err := c.send(ctx, request{args: args, values: values})
+	clear(got.out)
+	if err != nil || got.code == 0 {
+		return err
+	}
+	code := responseCode.FindSubmatch(got.notice)
+	if action[0] == "delete" && code != nil && string(code[1]) == "404" || bytes.Contains(got.notice, []byte(`"secret_exists"`)) || bytes.Contains(got.notice, []byte(`"secret_not_found"`)) {
+		return valuesync.ErrMoved
+	}
+	err = requestFailure(got, remote.Host)
+	var failure *valuesync.Failure
+	if errors.As(err, &failure) && failure.Code == valuesync.AccessDenied {
+		failure.Reason = valuesync.WriteDenied
+	}
+	return err
 }

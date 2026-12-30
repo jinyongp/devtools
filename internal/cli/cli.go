@@ -92,8 +92,8 @@ type App struct {
 	// engine socket.
 	dockerCompose func(context.Context, ...string) ([]byte, error)
 	engineSocket  string
-	// valueProviders are the external services values can be pulled from.
-	valueProviders []valuesync.Source
+	// valueProviders are the external services that exchange values.
+	valueProviders []valuesync.Provider
 }
 
 type Argument struct {
@@ -132,7 +132,7 @@ func New(version, commit string) *App {
 		actionContracts:  &sync.Map{},
 		passphrasePrompt: readTerminalPassphrase,
 		dataDirectory:    userDataDirectory,
-		valueProviders:   []valuesync.Source{infisical.CLI{}},
+		valueProviders:   []valuesync.Provider{infisical.CLI{}},
 		proxyManager: func(data string) proxy.Manager {
 			return proxy.Manager{Data: data, Build: proxy.RuntimeBuild(version, commit)}
 		},

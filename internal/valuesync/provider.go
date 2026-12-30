@@ -1,6 +1,9 @@
 package valuesync
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // Source reads from one external service. Comparing, deciding, storing and
 // running commands stay the same for every provider. Its errors are *Failure
@@ -20,14 +23,27 @@ type Source interface {
 	Read(ctx context.Context, remote Remote, origins bool) (map[string]RemoteValue, error)
 }
 
-// Provider is a source that also accepts changes.
+// Provider is a source that also accepts changes. One call changes at most
+// MaxBatch keys. After an error the caller reads again to learn which of them
+// changed.
 type Provider interface {
 	Source
-	// Write creates and updates values. After an error the caller reads again
-	// to learn which values arrived.
-	Write(ctx context.Context, remote Remote, create, update map[string]string) error
+	// Unsupported explains why the service would not keep value as it is.
+	Unsupported(value string) Reason
+	// Create fails with ErrMoved, changing nothing, when a key already exists.
+	Create(ctx context.Context, remote Remote, values map[string]string) error
+	// Update fails with ErrMoved, changing nothing, when a key does not exist.
+	Update(ctx context.Context, remote Remote, values map[string]string) error
+	// Delete fails with ErrMoved when a key does not exist.
 	Delete(ctx context.Context, remote Remote, keys []string) error
+	// NewProject is the external command that creates a project.
+	NewProject(name string) []string
 }
+
+const MaxBatch = 20
+
+// ErrMoved reports that somebody added or removed a key since the last read.
+var ErrMoved = errors.New("a key was added or removed at the provider")
 
 // Project is a place the signed-in account can link to.
 type Project struct {
@@ -68,6 +84,7 @@ const (
 	SignedOut         = "signed_out"
 	SessionExpired    = "session_expired"
 	NotFoundOrDenied  = "not_found_or_denied"
+	WriteDenied       = "write_denied"
 	Offline           = "offline"
 	Timeout           = "timeout"
 	RateLimited       = "rate_limited"

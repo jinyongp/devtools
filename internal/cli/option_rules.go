@@ -196,6 +196,11 @@ func optionRules(c *Command) []staticOptionRule {
 	case "values pull":
 		add("forbid", "selection", "Choose --key or --all.", supplied("key"), activated("all"))
 		add("when_any", "overwrite-selection", "--overwrite requires --key or --all.", activated("overwrite"), supplied("key"), activated("all"))
+	case "values push":
+		add("forbid", "selection", "Choose --key, --all or --delete.", supplied("key"), activated("all"))
+		add("forbid", "deletion", "Choose --key, --all or --delete.", supplied("delete"), supplied("key"))
+		add("forbid", "deletion-of-all", "Choose --key, --all or --delete.", supplied("delete"), activated("all"))
+		add("when_any", "overwrite-selection", "--overwrite requires --key, --all or --delete.", activated("overwrite"), supplied("key"), activated("all"), supplied("delete"))
 	case "init":
 		add("forbid", "interaction-selection", "Choose either --interactive or --no-interactive.", supplied("interactive"), supplied("no-interactive"))
 	case "profile export", "profile import":

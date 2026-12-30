@@ -287,6 +287,12 @@ var reviewedExamples = map[string][]helpExample{
 		{Purpose: "Pull what changed at the provider", Command: "devtools values pull infisical"},
 		{Purpose: "Preview replacing one key", Command: "devtools values pull infisical --key API_TOKEN --overwrite --dry-run"},
 	},
+	"values push": {
+		{Purpose: "First push, choosing the provider project and environment", Command: "devtools values push infisical --remote-project my-project --remote-env dev --key API_TOKEN"},
+		{Purpose: "Push shared keys that changed in the vault", Command: "devtools values push infisical"},
+		{Purpose: "Preview sharing every key", Command: "devtools values push infisical --all --dry-run"},
+		{Purpose: "Delete a key that was removed from the vault", Command: "devtools values push infisical --delete OLD_KEY"},
+	},
 	"values uses": {
 		{Purpose: "Declared and delivered uses", Command: "devtools values uses"},
 		{Purpose: "Another project", Command: "devtools values uses --dir ./app"},

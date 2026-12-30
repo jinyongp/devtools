@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jinyongp/devtools/internal/protocol"
@@ -15,6 +16,14 @@ const vaultStillWorks = " Nothing was changed, and commands keep using the vault
 // failure turns a stopped transfer into a public error. Store and vault errors
 // already explain themselves.
 func (v valueSync) failure(err error) *protocol.Error {
+	var stopped *valuetransfer.PushError
+	if errors.As(err, &stopped) {
+		return v.stoppedFailure(stopped)
+	}
+	var unrecorded *valuetransfer.UnrecordedError
+	if errors.As(err, &unrecorded) {
+		return v.unrecordedFailure(unrecorded)
+	}
 	var public *protocol.Error
 	if errors.As(err, &public) {
 		return public
@@ -29,12 +38,15 @@ func (v valueSync) failure(err error) *protocol.Error {
 	}
 	var link *valuetransfer.LinkError
 	var blocked *valuetransfer.BlockedError
+	var unsupported *valuetransfer.UnsupportedError
 	var provider *valuesync.Failure
 	switch {
 	case errors.As(err, &link):
 		return v.linkFailure(link)
 	case errors.As(err, &blocked):
 		return v.blockedFailure(blocked)
+	case errors.As(err, &unsupported):
+		return v.unsupportedFailure(unsupported)
 	case errors.As(err, &provider):
 		return v.providerFailure(provider, remote)
 	}
@@ -100,7 +112,11 @@ func (v valueSync) providerFailure(f *valuesync.Failure, remote *valuesync.Remot
 		}
 		return v.newFailure(f.Code, f.Reason, dependency, message, facts, manual("Sign in with the browser, then run this command again.", "system_write", f.Fix))
 	case valuesync.AccessDenied:
-		return v.newFailure(f.Code, f.Reason, dependency, "The signed-in "+title+" account cannot read this location, or it no longer exists.", facts, manual("Check which account is signed in.", "read", f.Fix))
+		message := "The signed-in " + title + " account cannot read this location, or it no longer exists."
+		if f.Reason == valuesync.WriteDenied {
+			message = "The signed-in " + title + " account cannot change values in this location. Nothing was changed."
+		}
+		return v.newFailure(f.Code, f.Reason, dependency, message, facts, manual("Check which account is signed in.", "read", f.Fix))
 	}
 	message, next := title+" could not be reached.", "Run it again when the connection is back."
 	switch f.Reason {
@@ -131,6 +147,10 @@ func (v valueSync) linkFailure(e *valuetransfer.LinkError) *protocol.Error {
 		return v.newFailure("provider_link_conflict", e.Reason, "after_input_change", "This environment is already linked to another "+title+" location.", facts,
 			v.local("Use the existing link by leaving out the remote options.", "value_write", v.argv(v.command, false, v.selection()...)))
 	case valuetransfer.NoProjects:
+		if v.command == "push" {
+			return v.newFailure("provider_not_linked", e.Reason, "after_dependency_change", "This "+title+" account has no projects.", facts,
+				manual("Create a project, then run this command again.", "system_write", v.provider.NewProject(v.store.Profile)))
+		}
 		return v.newFailure("provider_not_linked", e.Reason, "after_dependency_change", "This "+title+" account has no projects, so there is nothing to pull.", facts)
 	case valuesync.NotFoundOrDenied:
 		return v.newFailure(valuesync.AccessDenied, e.Reason, "after_input_change", "The signed-in "+title+" account has no such project or environment.", facts,
@@ -191,12 +211,174 @@ func (v valueSync) blockedFailure(e *valuetransfer.BlockedError) *protocol.Error
 		}
 	}
 	if len(rejected) > 0 {
-		facts["sync_items"] = syncItems(rejected)
-		return v.newFailure("key_not_found", string(rejected[0].Reason), "after_input_change", countKeys(len(rejected), "is", "are")+" not in "+title+". Nothing was changed.", facts,
-			v.local("List the keys that can be pulled.", "read", v.argv("pull", true, "--dry-run")))
+		return v.rejectedFailure(rejected, facts)
 	}
 	facts["sync_items"] = syncItems(e.Items)
+	if len(v.request.ListOptions["delete"]) > 0 {
+		var deletions, restored []string
+		for _, item := range e.Items {
+			deletions, restored = append(deletions, "--delete", item.Key), append(restored, "--key", item.Key)
+		}
+		changed, back := "Preview deleting the changed value.", "Bring the value back to the vault instead."
+		message := "1 key changed in " + title + " after it was deleted in the vault."
+		if len(e.Items) > 1 {
+			changed, back = "Preview deleting the changed values.", "Bring the values back to the vault instead."
+			message = fmt.Sprintf("%d keys changed in %s after they were deleted in the vault.", len(e.Items), title)
+		}
+		return v.newFailure("sync_conflict", "remote_changed_after_delete", "after_input_change", message+" Nothing was changed.", facts,
+			v.local(changed, "read", v.argv("push", false, append(deletions, "--overwrite", "--dry-run")...)),
+			v.local(back, "value_write", v.argv("pull", false, restored...)))
+	}
 	return v.newFailure("sync_conflict", "values_differ", "after_input_change", countKeys(len(e.Items), "has", "have")+" different values in the vault and "+title+". Nothing was changed.", facts, v.conflictActions(e.Items)...)
+}
+
+// rejectedFailure explains keys to which the command does not apply. One
+// reason is reported at a time, so that its next step fits every listed key.
+func (v valueSync) rejectedFailure(rejected []valuetransfer.Item, facts map[string]any) *protocol.Error {
+	title, reason := v.provider.Title(), rejected[0].Reason
+	rejected = slices.DeleteFunc(rejected, func(item valuetransfer.Item) bool { return item.Reason != reason })
+	facts["sync_items"] = syncItems(rejected)
+	code, problem := "key_not_found", ""
+	next := v.local("Compare both sides again.", "read", v.argv("push", true, "--dry-run"))
+	switch reason {
+	case valuesync.NotInRemote:
+		problem = " not in " + title
+		if v.command == "pull" {
+			next = v.local("List the keys that can be pulled.", "read", v.argv("pull", true, "--dry-run"))
+		}
+	case valuesync.NotInVault:
+		problem = " not in the vault"
+		next = v.local("List the keys in the vault.", "read", v.vaultArgv("values", "inspect"))
+	case valuesync.NotShared:
+		problem = " not shared with " + title
+	case valuesync.StillInVault:
+		code, problem = string(reason), " still in the vault"
+		remedies := []protocol.Remedy{}
+		for _, item := range rejected {
+			remedies = append(remedies, v.local("Remove "+item.Key+" from the vault first.", "value_write", v.vaultArgv(string(item.Kind), "unset", item.Key)))
+		}
+		return v.newFailure(code, string(reason), "after_input_change", countKeys(len(rejected), "is", "are")+problem+". Nothing was changed.", facts, remedies...)
+	}
+	return v.newFailure(code, string(reason), "after_input_change", countKeys(len(rejected), "is", "are")+problem+". Nothing was changed.", facts, next)
+}
+
+// vaultArgv builds a command about the same profile and environment that does
+// not talk to the provider.
+func (v valueSync) vaultArgv(words ...string) []string {
+	argv := append([]string{"devtools"}, words...)
+	for _, name := range []string{"profile", "env"} {
+		if value := v.request.Options[name]; value != "" {
+			argv = append(argv, "--"+name, value)
+		}
+	}
+	return argv
+}
+
+func (v valueSync) unsupportedFailure(e *valuetransfer.UnsupportedError) *protocol.Error {
+	facts := map[string]any{"remote": e.Remote, "sync_items": syncItems(e.Items)}
+	return v.newFailure("value_not_supported", "value_not_supported", "after_input_change", countKeys(len(e.Items), "cannot", "cannot")+" be pushed to "+v.provider.Title()+". Nothing was changed.", facts,
+		manual("Change the values, or leave these keys out.", "value_write", nil))
+}
+
+// stoppedFailure reports a push that ended while it was changing the provider.
+func (v valueSync) stoppedFailure(e *valuetransfer.PushError) *protocol.Error {
+	title := v.provider.Title()
+	done, pending, verb := "pushed", "not_pushed", "Pushed"
+	if e.Deletes {
+		done, pending, verb = "deleted", "not_deleted", "Deleted"
+	}
+	outcomes := []map[string]any{}
+	add := func(state string, keys []string) {
+		for _, key := range keys {
+			outcomes = append(outcomes, map[string]any{"kind": "value", "name": key, "state": state})
+		}
+	}
+	add(done, e.Done)
+	add(pending, e.Pending)
+	add("unknown", e.Unknown)
+	facts := map[string]any{"remote": e.Remote, "outcomes": outcomes}
+	compare := v.local("Compare both sides again.", "read", v.argv("push", true, "--dry-run"))
+	if canceled := protocol.ContextError(e.Err); canceled != nil {
+		result := v.newFailure(canceled.Code, canceled.Code, "inspect_first", canceled.Message, facts, compare)
+		result.ExitCode = canceled.ExitCode
+		result.Details["effects"] = pushEffects(e)
+		return result
+	}
+	reason, ended, during := valuesync.InvalidResponse, "the request failed", title+" did not confirm every change"
+	var failure *valuesync.Failure
+	switch {
+	case errors.Is(e.Err, valuesync.ErrMoved):
+		reason, ended = "remote_changed", "another change was made in "+title
+	case errors.As(e.Err, &failure):
+		reason = failure.Reason
+		switch {
+		case failure.Code == valuesync.LoginRequired:
+			ended = "the " + title + " sign-in ended"
+		case failure.Code == valuesync.AccessDenied:
+			ended = title + " refused the rest"
+		case reason == valuesync.RateLimited:
+			ended, during = title+" limited requests", title+" limited requests while keys were being "+done
+		case reason == valuesync.Offline:
+			ended, during = "the connection to "+title+" was lost", "The connection to "+title+" was lost while keys were being "+done
+		case reason == valuesync.Timeout:
+			ended, during = title+" stopped responding", title+" stopped responding while keys were being "+done
+		case reason == valuesync.ServerError:
+			ended, during = title+" reported a server error", title+" reported a server error while keys were being "+done
+		}
+	}
+	if len(e.Unknown) > 0 {
+		result := v.newFailure("push_outcome_unknown", reason, "inspect_first", during+".", facts, compare)
+		result.Details["effects"] = pushEffects(e)
+		return result
+	}
+	total := len(e.Done) + len(e.Pending)
+	remedies := []protocol.Remedy{}
+	when, rest := "", "push"
+	if reason == valuesync.RateLimited {
+		when = " in a minute"
+	}
+	if e.Deletes {
+		rest = "delete"
+	}
+	next := "Run it again" + when + " to " + rest + " the remaining keys."
+	if failure != nil && failure.Code == valuesync.LoginRequired {
+		remedies = append(remedies, manual("Sign in with the browser.", "system_write", failure.Fix))
+	} else if failure != nil && failure.Code == valuesync.AccessDenied {
+		remedies = append(remedies, manual("Check which account is signed in.", "read", failure.Fix))
+	}
+	argv := v.argv("push", true, v.selection()...)
+	if e.Deletes {
+		// Deleted keys are gone, and naming one of them again would be an error.
+		argv = v.argv("push", true)
+		for _, key := range e.Pending {
+			argv = append(argv, "--delete", key)
+		}
+		if v.request.Options["overwrite"] == "true" {
+			argv = append(argv, "--overwrite")
+		}
+	}
+	result := v.newFailure("push_incomplete", reason, "after_dependency_change", fmt.Sprintf("%s %d of %d keys before %s.", verb, len(e.Done), total, ended), facts, append(remedies, v.local(next, "value_write", argv))...)
+	result.Details["effects"] = pushEffects(e)
+	return result
+}
+
+func pushEffects(e *valuetransfer.PushError) string {
+	switch {
+	case len(e.Unknown) > 0:
+		return "unknown"
+	case len(e.Done) > 0:
+		return "partial"
+	}
+	return "none"
+}
+
+// unrecordedFailure keeps the storage error, because that is what has to be
+// solved, but says that the provider already changed.
+func (v valueSync) unrecordedFailure(e *valuetransfer.UnrecordedError) *protocol.Error {
+	cause := v.failure(e.Err)
+	result := v.newFailure(cause.Code, "push_not_recorded", "after_dependency_change", "The values were pushed, but the vault could not record it: "+cause.Message, map[string]any{"remote": e.Remote}, v.again("Run it again to finish."))
+	result.Details["effects"] = "partial"
+	return result
 }
 
 func countKeys(count int, one, many string) string {
@@ -221,5 +403,6 @@ func (v valueSync) conflictActions(items []valuetransfer.Item) []protocol.Remedy
 	selection = append(selection, "--overwrite", "--dry-run")
 	return []protocol.Remedy{
 		v.local("Preview taking the "+v.provider.Title()+" values.", "read", v.argv("pull", true, selection...)),
+		v.local("Preview keeping the vault values.", "read", v.argv("push", true, selection...)),
 	}
 }

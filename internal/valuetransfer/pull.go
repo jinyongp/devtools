@@ -26,25 +26,15 @@ type PullRequest struct {
 	Declared map[string]bool
 }
 
-// Pull copies values from the provider into the vault. It reads the provider
-// without holding any lock, and decides again when the vault changed in the
-// meantime. Nothing is saved when a key blocks the command.
+// Pull copies values from the provider into the vault. The vault can change
+// while the provider is read; the decisions are then made again. Nothing is
+// saved when a key blocks the command.
 func Pull(ctx context.Context, store Store, provider valuesync.Source, r PullRequest) (Result, error) {
-	for {
-		// Every repetition follows a transfer that another command finished.
-		result, err := pullOnce(ctx, store, provider, r)
-		if !errors.Is(err, errSuperseded) {
-			return result, err
-		}
+	state, release, err := begin(ctx, store, r.Env, r.Preview)
+	if err != nil {
+		return Result{}, err
 	}
-}
-
-func pullOnce(ctx context.Context, store Store, provider valuesync.Source, r PullRequest) (Result, error) {
-	// The vault comes first: a locked vault must stop before the network.
-	state, failure := store.ReadSync(ctx, r.Env)
-	if failure != nil {
-		return Result{}, failure
-	}
+	defer release()
 	link, created, err := connect(ctx, provider, state.Links, r.Env, r.Place)
 	if err != nil {
 		return Result{}, err
@@ -65,7 +55,7 @@ func pullOnce(ctx context.Context, store Store, provider valuesync.Source, r Pul
 		return result, err
 	}
 	var stopped error
-	_, failure = store.UpdateSync(ctx, r.Env, func(state *values.SyncState, editor *values.Editor) *protocol.Error {
+	_, failure := store.UpdateSync(ctx, r.Env, func(state *values.SyncState, editor *values.Editor) *protocol.Error {
 		target, err := current(&state.Links, link, created)
 		if err == nil {
 			result.Items, err = r.plan(*target, *state, remote)

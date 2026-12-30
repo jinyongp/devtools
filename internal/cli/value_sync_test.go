@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 
 	"github.com/jinyongp/devtools/internal/configcontract"
 	"github.com/jinyongp/devtools/internal/valuesync"
+	"github.com/jinyongp/devtools/internal/valuesync/infisical"
 )
 
 // syncSource stands for a provider with one project list and one set of values.
@@ -19,7 +21,10 @@ type syncSource struct {
 	values        map[string]valuesync.RemoteValue
 	projects      []valuesync.Project
 	signIn, reads error
-	calls         int
+	// writes ends the request after this many keys.
+	writes   error
+	accepted int
+	calls    int
 }
 
 func (s *syncSource) Name() string  { return "infisical" }
@@ -37,6 +42,29 @@ func (s *syncSource) Projects(context.Context, string) ([]valuesync.Project, err
 func (s *syncSource) Read(context.Context, valuesync.Remote, bool) (map[string]valuesync.RemoteValue, error) {
 	return maps.Clone(s.values), s.reads
 }
+func (s *syncSource) Unsupported(value string) valuesync.Reason {
+	return infisical.CLI{}.Unsupported(value)
+}
+func (s *syncSource) NewProject(name string) []string { return infisical.CLI{}.NewProject(name) }
+func (s *syncSource) change(keys []string, apply func(string)) error {
+	slices.Sort(keys)
+	if s.writes != nil {
+		keys = keys[:s.accepted]
+	}
+	for _, key := range keys {
+		apply(key)
+	}
+	return s.writes
+}
+func (s *syncSource) Create(_ context.Context, _ valuesync.Remote, texts map[string]string) error {
+	return s.change(slices.Collect(maps.Keys(texts)), func(key string) { s.values[key] = valuesync.RemoteValue{Text: texts[key]} })
+}
+func (s *syncSource) Update(ctx context.Context, remote valuesync.Remote, texts map[string]string) error {
+	return s.Create(ctx, remote, texts)
+}
+func (s *syncSource) Delete(_ context.Context, _ valuesync.Remote, keys []string) error {
+	return s.change(slices.Clone(keys), func(key string) { delete(s.values, key) })
+}
 func (s *syncSource) set(texts ...string) {
 	for i := 0; i < len(texts); i += 2 {
 		s.values[texts[i]] = valuesync.RemoteValue{Text: texts[i+1]}
@@ -53,7 +81,7 @@ func syncApp(t *testing.T) (*App, *syncSource) {
 	app := testApp(t)
 	initializeTestVault(t, app)
 	source := &syncSource{values: map[string]valuesync.RemoteValue{}, projects: []valuesync.Project{{ID: "id-1", Slug: "devtools-test-2p-dg", Name: "devtools-test", Envs: []string{"dev", "staging", "prod"}}}}
-	app.valueProviders = []valuesync.Source{source}
+	app.valueProviders = []valuesync.Provider{source}
 	return app, source
 }
 
@@ -63,6 +91,8 @@ const canarySyncValue = "CANARY-SYNC-VALUE"
 func syncText(t *testing.T, app *App, exit int, args ...string) string {
 	t.Helper()
 	code, out, diagnostic := invoke(t, app, "", append([]string{"--format", "text"}, args...)...)
+	// A slow computer also shows progress there, which has its own tests.
+	diagnostic = strings.TrimPrefix(diagnostic, "Running devtools "+strings.Join(args[:2], " ")+"\n")
 	if code != exit || (code == 0) != (diagnostic == "") || (code != 0) != (out == "") {
 		t.Fatalf("%v: exit %d, stdout %q, stderr %q", args, code, out, diagnostic)
 	}
@@ -174,7 +204,10 @@ Not stored: HIDDEN (no permission to read it), my-key (not a valid variable
 name).
 
 Next: Preview sharing the keys that exist on both sides.
-  devtools values pull infisical --all --dry-run`)
+  devtools values pull infisical --all --dry-run
+Put the deleted keys back in Infisical, or remove them from the vault with
+secret unset.
+  devtools values push infisical --key PUBLIC_URL`)
 
 	source.set("A", canarySyncValue+"4", "NEW_KEY", canarySyncValue)
 	delete(source.values, "HIDDEN")
@@ -201,7 +234,9 @@ No changes were applied.
 This preview cannot be applied until its conflicts are resolved.
 
 Next: Preview taking the Infisical values.
-  devtools values pull infisical --key A --overwrite --dry-run`)
+  devtools values pull infisical --key A --overwrite --dry-run
+Preview keeping the vault values.
+  devtools values push infisical --key A --overwrite --dry-run`)
 	wantScreen(t, "conflict", syncText(t, app, 3, append(pull, "--all")...), `
 Error: 2 keys have different values in the vault and Infisical. Nothing was
 changed.
@@ -215,7 +250,9 @@ A        Changed on both sides
 PRIVATE  Not shared
 
 Next: Preview taking the Infisical values.
-  devtools values pull infisical --all --overwrite --dry-run`)
+  devtools values pull infisical --all --overwrite --dry-run
+Preview keeping the vault values.
+  devtools values push infisical --all --overwrite --dry-run`)
 	wantScreen(t, "unknown key", syncText(t, app, 3, append(pull, "--key", "TYPO_KEY")...), `
 Error: 1 key is not in Infisical. Nothing was changed.
 
@@ -337,9 +374,14 @@ Server       https://infisical.example.com
 // checkSyncFailure validates the public error against the published schema.
 func checkSyncFailure(t *testing.T, app *App, code, reason string, args ...string) map[string]any {
 	t.Helper()
+	return checkFailure(t, app, 3, code, reason, args...)
+}
+
+func checkFailure(t *testing.T, app *App, want int, code, reason string, args ...string) map[string]any {
+	t.Helper()
 	exit, out, diagnostic := invoke(t, app, "", args...)
 	decoded, issue := configcontract.Decode([]byte(diagnostic))
-	if exit != 3 || out != "" || issue != nil {
+	if exit != want || out != "" || issue != nil {
 		t.Fatalf("%v: exit %d, stdout %q, stderr %q", args, exit, out, diagnostic)
 	}
 	if issues := configcontract.Validate("Failure", decoded); len(issues) != 0 {

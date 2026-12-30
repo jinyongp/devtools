@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/values"
@@ -25,14 +25,16 @@ var (
 )
 
 // fakeProvider holds one remote. onRead stands for another command that runs
-// while this one waits for the network.
+// while this one waits for the network. onWrite sees each change first: it
+// returns how many of the keys arrive, and an error that ends the request.
 type fakeProvider struct {
 	values                    map[string]valuesync.RemoteValue
 	projects                  []valuesync.Project
 	signInErr, projErr, readE error
 	onRead                    func()
+	onWrite                   func(keys []string) (int, error)
+	afterWrite                func()
 	calls                     []string
-	reads                     int
 	at                        valuesync.Remote
 }
 
@@ -58,7 +60,7 @@ func (p *fakeProvider) Projects(context.Context, string) ([]valuesync.Project, e
 	return p.projects, p.projErr
 }
 func (p *fakeProvider) Read(_ context.Context, at valuesync.Remote, _ bool) (map[string]valuesync.RemoteValue, error) {
-	p.calls, p.at, p.reads = append(p.calls, "read"), at, p.reads+1
+	p.calls, p.at = append(p.calls, "read"), at
 	answer := maps.Clone(p.values)
 	if p.onRead != nil {
 		p.onRead()
@@ -393,58 +395,67 @@ func TestPullDecidesAgainAfterAConcurrentChange(t *testing.T) {
 	}
 }
 
-// Another transfer may finish after this one read the provider. The value read
-// before is then the older one and must not replace the newer.
-func TestPullReadsAgainAfterAnotherTransfer(t *testing.T) {
-	for name, linked := range map[string]bool{"first link": false, "existing link": true} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			store := newStore(t)
-			p := newProvider(map[string]string{"A": "old"})
-			if linked {
-				pull(t, store, p, PullRequest{Place: shop})
-				p.values["A"] = valuesync.RemoteValue{Text: "newer"}
-			}
-			p.reads = 0
-			p.onRead = func() {
-				p.onRead = nil
-				other := newProvider(map[string]string{"A": "newest"})
-				if first := pull(t, store, other, PullRequest{Place: shop}); !first.Changed || first.LinkCreated == linked {
-					t.Errorf("the other pull: %+v", first)
-				}
-				p.values["A"] = valuesync.RemoteValue{Text: "newest"}
-			}
-			result := pull(t, store, p, PullRequest{Place: shop})
-			expect(t, "second pull", result.Items, "A secret in_sync unchanged")
-			if result.Changed || result.LinkCreated {
-				t.Errorf("reported a change that the other pull made: %+v", result)
-			}
-			if p.reads != 2 {
-				t.Errorf("read the provider %d times", p.reads)
-			}
-			if texts, state := read(t, store, ""); texts["A"] != "newest" || len(state.Links) != 1 {
-				t.Errorf("stored %v, links %+v", texts, state.Links)
-			}
-		})
+// A second transfer waits, because its reading could be older than the records
+// of the first.
+func TestTransfersRunOneAtATime(t *testing.T) {
+	store := newStore(t)
+	first, second := newProvider(map[string]string{"A": "old"}), newProvider(map[string]string{"A": "newest"})
+	other := make(chan Result)
+	first.onRead = func() {
+		go func() { other <- pull(t, store, second, PullRequest{Place: shop}) }()
+		select {
+		case <-other:
+			t.Error("the second transfer did not wait")
+		case <-time.After(300 * time.Millisecond):
+		}
+		// A preview changes nothing, so it does not wait.
+		if preview := pull(t, store, newProvider(nil), PullRequest{Place: shop, Preview: true}); preview.Changed {
+			t.Errorf("preview %+v", preview)
+		}
 	}
+	if result := pull(t, store, first, PullRequest{Place: shop}); !result.LinkCreated {
+		t.Errorf("first %+v", result)
+	}
+	if result := <-other; result.LinkCreated || !result.Changed {
+		t.Errorf("second %+v", result)
+	}
+	if texts, state := read(t, store, ""); texts["A"] != "newest" || len(state.Links) != 1 {
+		t.Errorf("stored %v, links %+v", texts, state.Links)
+	}
+
+	release, failure := store.LockSync(context.Background())
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := Pull(ctx, store, first, PullRequest{}); !errors.As(err, &failure) || failure.Code != "deadline_exceeded" {
+		t.Errorf("waiting could not be canceled: %v", err)
+	}
+}
+
+// failingStore cannot save what was decided, as with a full disk.
+type failingStore struct{ values.ModernStore }
+
+var errFull = protocol.NewError("storage_error", "Cannot save.", 3, nil)
+
+func (s failingStore) UpdateSync(ctx context.Context, env string, change func(*values.SyncState, *values.Editor) *protocol.Error) (bool, *protocol.Error) {
+	return s.ModernStore.UpdateSync(ctx, env, func(state *values.SyncState, editor *values.Editor) *protocol.Error {
+		if failure := change(state, editor); failure != nil {
+			return failure
+		}
+		return errFull
+	})
 }
 
 func TestPullKeepsEverythingWhenSavingFails(t *testing.T) {
 	store := newStore(t)
 	set(t, store, values.Secret, "A", "", "before")
 	p := newProvider(map[string]string{"A": "after", "B": "new"})
-	// The directory of the links cannot be created, so the commit has to fail.
-	blocker := filepath.Join(filepath.Dir(store.Directory), valuesync.LinksDirectory)
-	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	request := PullRequest{Place: shop, All: true, Overwrite: true}
-	var failure *protocol.Error
-	if result, err := Pull(context.Background(), store, p, request); !errors.As(err, &failure) || result.Items != nil {
+	if result, err := Pull(context.Background(), failingStore{store}, p, request); !errors.Is(err, errFull) || result.Items != nil {
 		t.Errorf("got %+v, %v", result, err)
-	}
-	if err := os.Remove(blocker); err != nil {
-		t.Fatal(err)
 	}
 	if texts, state := read(t, store, ""); !maps.Equal(texts, map[string]string{"A": "before"}) || len(state.Links) != 0 {
 		t.Errorf("a failed save changed something: %v %+v", texts, state.Links)

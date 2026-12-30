@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 
 	"github.com/jinyongp/devtools/internal/maintenance"
+	"github.com/jinyongp/devtools/internal/profilekey"
+	"github.com/jinyongp/devtools/internal/progress"
 	"github.com/jinyongp/devtools/internal/project"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/valuesync"
@@ -78,6 +80,17 @@ func (s ModernStore) LinkSummaries(ctx context.Context) (links []valuesync.Summa
 		return nil, VaultError(ctx, err)
 	}
 	return links, nil
+}
+
+// LockSync lets one pull or push of the profile run at a time. Other commands
+// keep reading and changing values meanwhile.
+func (s ModernStore) LockSync(ctx context.Context) (func(), *protocol.Error) {
+	defer progress.Begin(ctx, "Waiting for another pull or push")()
+	release, err := maintenance.LockExclusive(ctx, filepath.Join(s.root(), "vault", "sync-"+profilekey.Key(s.Profile)+".lock"))
+	if err != nil {
+		return nil, VaultError(ctx, err)
+	}
+	return release, nil
 }
 
 func openLinks(ctx context.Context, raw []byte, master *vault.Material, vaultID, profileID string) (valuesync.Links, error) {

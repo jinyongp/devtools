@@ -39,6 +39,13 @@ const (
 	InvalidName  Reason = "invalid_name"  // not usable as an environment variable
 	InvalidValue Reason = "invalid_value" // contains a NUL byte
 	ValueHidden  Reason = "value_hidden"  // the account may not read the value
+
+	EmptyValue      Reason = "empty_value"      // the provider has no empty values
+	OuterWhitespace Reason = "outer_whitespace" // the provider would remove it
+	Reference       Reason = "reference"        // the provider would replace a part of it
+	RemoteReference Reason = "remote_reference" // pushing would replace a reference by its result
+	Imported        Reason = "imported"         // the value belongs to another place
+	Expired         Reason = "expired"
 )
 
 // Record is what a command does with the record of the last synced value.

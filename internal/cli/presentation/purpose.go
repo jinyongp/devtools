@@ -29,7 +29,9 @@ func purposeView(d Definition, data map[string]any) (cliui.Document, bool) {
 	case "values inspect":
 		return valueInspectionView(data), true
 	case "values pull":
-		return valuePullView(data), true
+		return transferView(data, false), true
+	case "values push":
+		return transferView(data, true), true
 	case "project status":
 		if _, exists := data["observations"].([]any); exists {
 			return projectInspectionView(data), true

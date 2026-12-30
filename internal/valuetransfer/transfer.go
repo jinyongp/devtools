@@ -5,8 +5,6 @@ package valuetransfer
 
 import (
 	"context"
-	"errors"
-	"maps"
 	"slices"
 	"time"
 
@@ -20,6 +18,8 @@ import (
 type Store interface {
 	ReadSync(ctx context.Context, env string) (values.SyncState, *protocol.Error)
 	UpdateSync(ctx context.Context, env string, change func(*values.SyncState, *values.Editor) *protocol.Error) (bool, *protocol.Error)
+	// LockSync keeps a second transfer of the same profile waiting.
+	LockSync(ctx context.Context) (release func(), failure *protocol.Error)
 }
 
 // Place names the remote to link to. Empty fields were not given.
@@ -143,22 +143,37 @@ func choose(ctx context.Context, provider valuesync.Source, host string, place P
 	return valuesync.Remote{Host: host, ProjectID: project.ID, Project: project.Slug, Name: project.Name, Env: place.Env, Path: path}, nil
 }
 
-// errSuperseded means that another command transferred values through the same
-// link while this one read the provider. The records are then newer than what
-// was read, and an old remote value would look like a remote change.
-var errSuperseded = errors.New("superseded by another transfer")
+// begin returns the values and links of env. The vault comes first: a locked
+// one stops here, before the network and before waiting for another transfer.
+// Records must not change between reading the provider and saving, or an older
+// remote value would look like a remote change.
+func begin(ctx context.Context, store Store, env string, preview bool) (state values.SyncState, release func(), err error) {
+	state, failure := store.ReadSync(ctx, env)
+	if failure != nil {
+		return state, nil, failure
+	}
+	if preview {
+		return state, func() {}, nil
+	}
+	if release, failure = store.LockSync(ctx); failure != nil {
+		return state, nil, failure
+	}
+	if state, failure = store.ReadSync(ctx, env); failure != nil {
+		release()
+		return state, nil, failure
+	}
+	return state, release, nil
+}
 
 // current returns the link to update. Another command may have changed it
 // while the provider was asked, and values must not go to the wrong record.
 func current(links *valuesync.Links, used valuesync.Link, created bool) (*valuesync.Link, error) {
 	found := links.Find(used.Provider, used.Env)
 	switch {
-	case found != nil && found.Remote != used.Remote:
-		return nil, &LinkError{Reason: LinkConflict, Remote: &found.Remote}
-	case found != nil && (created || !maps.Equal(found.Records, used.Records)):
-		return nil, errSuperseded
-	case found != nil:
+	case found != nil && found.Remote == used.Remote:
 		return found, nil
+	case found != nil:
+		return nil, &LinkError{Reason: LinkConflict, Remote: &found.Remote}
 	case !created:
 		return nil, &LinkError{Reason: LinkMissing}
 	}

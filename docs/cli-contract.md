@@ -489,10 +489,62 @@ devtools env를, `--remote-env`는 공급자의 환경을 고른다. 연결된 �
 
 새 키는 secret으로 저장한다. `--var KEY`로 지정했거나 현재 프로젝트가 `vars`로 요구하는 키는
 variable로 저장하며, 이미 있는 키의 종류는 바꾸지 않는다. 값과 연결은 한 번에 저장하므로
-실패하면 둘 다 이전 상태로 남는다. 공급자를 읽는 동안에는 잠금을 잡지 않으며, 그사이 vault가
-바뀌면 새 상태로 다시 판단한다. 오프라인일 때 `infisical`이 돌려주는 예전 값은 쓰지 않는다.
+실패하면 둘 다 이전 상태로 남는다. 같은 profile의 pull과 push는 한 번에 하나씩 실행한다.
+공급자를 읽는 동안에도 다른 명령은 vault를 쓸 수 있으며, 그사이 vault가 바뀌면 새 상태로 다시
+판단한다. 오프라인일 때 `infisical`이 돌려주는 예전 값은 쓰지 않는다.
 
 켜진 서버는 다른 값 변경과 똑같이 `values_update` 설정을 따른다.
+
+### 외부 공급자로 값 보내기: values push
+
+vault의 값을 연결된 공급자에 올린다. 연결, 로그인, `state`와 기준 값은 `values pull`과 같다.
+
+```sh
+# 처음 한 번: 올릴 곳과 공유할 키 지정
+devtools values push infisical --remote-project shop-1a2b --remote-env dev --key API_TOKEN
+
+# 이후: 공유하는 키 중 vault에서 바뀐 것만 올림
+devtools values push
+
+# 모든 키를 공유하기 전에 확인
+devtools values push --all --dry-run
+
+# vault에서 지운 키를 공급자에서도 삭제
+devtools values push --delete OLD_KEY
+```
+
+옵션 없는 push는 `vault_changed`인 키만 `update`한다. `vault_only`와 `same_name`은 공유한 적이
+없으므로 `--key`나 `--all`로 골라야 올린다. 고른 키를 공유한 적이 없는데 값이 다르거나, 공유한
+뒤 공급자에서 바뀌었으면 `--overwrite`가 있어야 바꾼다. 이런 키가 하나라도 있으면 아무것도
+보내지 않고 `sync_conflict`로 끝난다.
+
+삭제는 `--delete KEY`로만 옮긴다. 공유하던 키를 vault에서 먼저 지워야 하며, 마지막으로 맞춘 뒤
+공급자의 값이 바뀌었으면 `--overwrite`가 필요하다. Infisical에서 공유 값을 지우면 그 키에 둔
+개인 override도 함께 사라진다.
+
+공급자가 그대로 보관하지 못하거나 원래 자리를 덮어쓰는 값은 보내지 않는다.
+
+| `reason` | 올리지 않는 값 |
+| --- | --- |
+| `empty_value` | 빈 값 |
+| `outer_whitespace` | 앞뒤에 공백이나 줄바꿈이 있음; 마지막 줄바꿈 하나는 허용 |
+| `reference` | `${...}`가 있어 공급자가 다른 값으로 바꿈 |
+| `remote_reference` | 공급자의 값이 다른 키를 참조함 |
+| `imported` | 공급자가 다른 위치에서 가져온 값 |
+| `expired` | vault에서 만료됨 |
+
+`--key`로 골랐거나 이미 공유하는 키에 이런 값이 있으면 아무것도 보내지 않고
+`value_not_supported`로 끝난다. `--all`로 함께 고른, 공유한 적 없는 키는 `skip`으로 알리고
+나머지를 올린다. 계정이 공급자의 값을 볼 수 없는 키도 `value_hidden`으로 건너뛴다.
+종류(secret·variable)와 만료 시각은 보내지 않는다.
+
+키는 20개씩 보내고, 끝나면 공급자를 다시 읽어 값이 그대로 저장됐는지 확인한다. 중간에 실패하면
+`push_incomplete`가 올라간 키와 남은 키를 `facts.outcomes`에 `pushed`·`not_pushed`로 나누며, 같은
+명령을 다시 실행하면 남은 키만 올린다. 결과를 확인하지 못한 키가 있으면 `push_outcome_unknown`에서
+`unknown`으로 알린다. 도중에 취소해도 이미 올라간 키는 맞춘 것으로 기록한다. Infisical Cloud는 1분에 처리하는 요청 수를
+제한하므로 100개가 넘는 키를 처음 올릴 때는 `rate_limited`로 나뉠 수 있다.
+
+값은 명령 인자나 디스크의 파일에 남기지 않고 `infisical` 프로세스만 읽을 수 있는 통로로 넘긴다.
 
 ## 프로젝트 명령: command
 
@@ -747,7 +799,7 @@ var·sec 목록의 `items`와 var 조회의 `metadata`에는 `key`, `kind`, `sou
 | --- | --- |
 | `env_not_found` | 선택한 env 생성 필요 |
 | `env_not_empty` | 삭제할 env에 직접 설정한 값이 남아 있음 |
-| `key_not_found` | 선택한 범위에 조회할 일반 변수 값이 없음 |
+| `key_not_found` | 선택한 범위에 조회할 일반 변수 값이 없음. `values pull`·`values push`에서는 고른 키가 가져올 쪽에 없거나(`not_in_remote`, `not_in_vault`) 공유한 적이 없음(`not_shared`) |
 | `kind_conflict` | 해당 키가 다른 종류로 등록되어 있음 |
 | `storage_error` | 전역 저장소 접근 또는 권한 확인 실패 |
 | `invalid_storage` | 저장 데이터 형식 오류 |
@@ -755,9 +807,13 @@ var·sec 목록의 `items`와 var 조회의 `metadata`에는 `key`, `kind`, `sou
 | `provider_link_conflict` | 이미 연결된 위치와 다른 위치를 지정함; `facts.remote`가 현재 연결 |
 | `provider_cli_missing` / `provider_cli_outdated` | 공급자의 공식 CLI가 없거나 `facts.expected_version`보다 오래됨; remedies의 설치·업데이트 명령 실행 |
 | `provider_login_required` | 공급자에 로그인하지 않았거나 로그인이 만료됨(`details.reason` `signed_out`·`session_expired`) |
-| `provider_access_denied` | 로그인한 계정으로 해당 위치를 읽을 수 없거나 위치가 없음 |
+| `provider_access_denied` | 로그인한 계정으로 해당 위치를 읽을 수 없거나 위치가 없음; `details.reason`이 `write_denied`면 값을 바꿀 권한이 없음 |
 | `provider_unavailable` | 공급자의 응답을 받지 못함; `details.reason`은 `offline`, `timeout`, `rate_limited`, `server_error`, `invalid_response` |
-| `sync_conflict` | 고른 키의 값이 vault와 공급자에서 서로 다름; `facts.sync_items`에서 키 확인 |
+| `sync_conflict` | 고른 키의 값이 vault와 공급자에서 서로 다름; `facts.sync_items`에서 키 확인. 지우려는 키가 공급자에서 바뀌었으면 `details.reason`이 `remote_changed_after_delete` |
+| `key_still_in_vault` | `values push --delete`로 지정한 키가 vault에 남아 있음; remedies의 명령으로 먼저 삭제 |
+| `value_not_supported` | 공급자가 그대로 보관할 수 없는 값이라 보내지 않음; `facts.sync_items`의 `reason` 확인 |
+| `push_incomplete` | 일부 키만 올리거나 지움; `facts.outcomes`에서 확인하고 같은 명령으로 나머지 처리 |
+| `push_outcome_unknown` | 올렸거나 지웠는지 확인하지 못한 키가 있음; `values push --dry-run`으로 양쪽을 비교 |
 | `command_not_found` | 이름 명령 또는 실행 파일 탐색 실패 |
 | `docker_mode_required` | 선택한 명령이 Compose 대상이라 호스트 바이너리가 실행하지 않음; remedies의 `docker compose exec devtools dvt ...` 실행 |
 | `docker_service_unavailable` | `docker serve check`/`docker controller check`가 서비스 소켓에 연결하지 못함; remedies의 `docker compose logs SERVICE`로 원인 확인 |

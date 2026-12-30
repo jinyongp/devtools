@@ -126,7 +126,7 @@ func conciseError(e map[string]any, inputs []InputHint) cliui.Document {
 			blocks = append(blocks, cliui.Paragraph(cliui.Words("Conflicting keys: "+strings.Join(names, ", ")+".")))
 		}
 	}
-	if outcomes, ok := facts["outcomes"].([]any); ok {
+	if outcomes, ok := facts["outcomes"].([]any); ok && text(facts["provider"]) == "" {
 		for _, value := range outcomes {
 			if outcome, ok := value.(map[string]any); ok {
 				name, _ := outcome["command"].(string)

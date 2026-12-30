@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"maps"
 	"net/url"
 	"path"
 	"slices"
@@ -25,19 +26,40 @@ func (a *App) registerValueSync() {
 			{Name: "var", Repeatable: true, Pattern: values.KeyPattern, Description: "Store a new key as a variable; repeat for each public key. Keys that a command declares under vars need no option. Existing kinds are preserved."},
 			{Name: "dry-run", Boolean: true, Description: "Preview the changes and conflicts without saving values or the link."},
 		}, remoteOptions()),
-		Output: object(map[string]any{
-			"profile": stringSchema(), "env": stringSchema(), "provider": stringSchema(), "remote": remoteSchema(),
-			"link_created": boolSchema(), "dry_run": boolSchema(), "applicable": boolSchema(), "changed": boolSchema(),
-			"items": arraySchema(object(map[string]any{
-				"key": stringSchema(), "kind": map[string]any{"enum": []values.Kind{values.Variable, values.Secret}},
-				"state":  map[string]any{"enum": []valuesync.State{valuesync.VaultOnly, valuesync.RemoteOnly, valuesync.SameName, valuesync.InSync, valuesync.VaultChanged, valuesync.RemoteChanged, valuesync.Conflict, valuesync.RemoteDeleted, valuesync.VaultDeleted, valuesync.Unknown}},
-				"action": map[string]any{"enum": []valuesync.Action{valuesync.Add, valuesync.Update, valuesync.Share, valuesync.Unchanged, valuesync.Stop, valuesync.Skip}},
-				"reason": map[string]any{"enum": []valuesync.Reason{valuesync.InvalidName, valuesync.InvalidValue, valuesync.ValueHidden}},
-			}, "key", "kind", "state", "action")),
-			"warnings": warningsSchema(), "next_actions": arraySchema(remedySchema()),
-		}, "profile", "env", "provider", "remote", "link_created", "dry_run", "applicable", "changed", "items", "next_actions"),
-		Run: a.pullValues,
+		Output: transferSchema(map[string]any{"warnings": warningsSchema()}, nil, valuesync.InvalidName, valuesync.InvalidValue, valuesync.ValueHidden),
+		Run:    a.pullValues,
+	}, Command{
+		Name:        "values push",
+		Description: "Copy values from the vault to an external provider. Without options, only shared keys that changed in the vault are sent. Return metadata only.",
+		Arguments:   []Argument{a.providerArgument()},
+		Options: slices.Concat(profileOptions(true), []Option{
+			{Name: "key", Repeatable: true, Pattern: values.KeyPattern, Completion: completeValueKey, Description: "Push and share this key; repeat for each key."},
+			{Name: "all", Boolean: true, Description: "Push and share every key of the environment."},
+			{Name: "delete", Repeatable: true, Pattern: values.KeyPattern, Description: "Delete this shared key from the provider after it was removed from the vault; repeat for each key."},
+			{Name: "overwrite", Boolean: true, Description: "Replace or delete provider values that differ or changed. Requires --key, --all or --delete."},
+			{Name: "dry-run", Boolean: true, Description: "Preview the changes and conflicts without changing the provider or saving the link."},
+		}, remoteOptions()),
+		Output: transferSchema(nil, []valuesync.Action{valuesync.Delete}, valuesync.EmptyValue, valuesync.OuterWhitespace, valuesync.Reference, valuesync.RemoteReference, valuesync.Imported, valuesync.Expired, valuesync.ValueHidden),
+		Run:    a.pushValues,
 	})
+}
+
+// transferSchema describes the result of a pull or push. Reasons are those of
+// a skipped key.
+func transferSchema(extra map[string]any, actions []valuesync.Action, reasons ...valuesync.Reason) map[string]any {
+	fields := map[string]any{
+		"profile": stringSchema(), "env": stringSchema(), "provider": stringSchema(), "remote": remoteSchema(),
+		"link_created": boolSchema(), "dry_run": boolSchema(), "applicable": boolSchema(), "changed": boolSchema(),
+		"items": arraySchema(object(map[string]any{
+			"key": stringSchema(), "kind": map[string]any{"enum": []values.Kind{values.Variable, values.Secret}},
+			"state":  map[string]any{"enum": []valuesync.State{valuesync.VaultOnly, valuesync.RemoteOnly, valuesync.SameName, valuesync.InSync, valuesync.VaultChanged, valuesync.RemoteChanged, valuesync.Conflict, valuesync.RemoteDeleted, valuesync.VaultDeleted, valuesync.Unknown}},
+			"action": map[string]any{"enum": append([]valuesync.Action{valuesync.Add, valuesync.Update, valuesync.Share, valuesync.Unchanged, valuesync.Stop, valuesync.Skip}, actions...)},
+			"reason": map[string]any{"enum": reasons},
+		}, "key", "kind", "state", "action")),
+		"next_actions": arraySchema(remedySchema()),
+	}
+	maps.Copy(fields, extra)
+	return object(fields, "profile", "env", "provider", "remote", "link_created", "dry_run", "applicable", "changed", "items", "next_actions")
 }
 
 func (a *App) providerArgument() Argument {
@@ -68,7 +90,7 @@ type valueSync struct {
 	command  string // the last word of the command name
 	request  Request
 	store    values.ModernStore
-	provider valuesync.Source
+	provider valuesync.Provider
 	place    valuetransfer.Place
 }
 
@@ -137,11 +159,7 @@ func (a *App) pullValues(ctx context.Context, _ IO, request Request) (any, *prot
 	if err != nil {
 		return nil, v.failure(err)
 	}
-	out := map[string]any{
-		"profile": v.store.Profile, "env": request.Options["env"], "provider": v.provider.Name(), "remote": result.Remote,
-		"link_created": result.LinkCreated, "dry_run": preview, "applicable": result.Applicable, "changed": result.Changed,
-		"items": result.Items, "next_actions": v.pullActions(result, preview),
-	}
+	out := v.result(result, preview, v.pullActions(result, preview))
 	var added []values.ImportItem
 	for _, item := range result.Items {
 		if item.Action == valuesync.Add {
@@ -154,25 +172,86 @@ func (a *App) pullValues(ctx context.Context, _ IO, request Request) (any, *prot
 	return out, nil
 }
 
-func (v valueSync) pullActions(result valuetransfer.Result, preview bool) []protocol.Remedy {
-	actions := []protocol.Remedy{}
-	add := func(message, effect string, argv []string) {
-		actions = append(actions, protocol.LocalAction(argv, nil, message, effect).Remedy(v.store.Invocation))
+func (v valueSync) result(result valuetransfer.Result, preview bool, actions []protocol.Remedy) map[string]any {
+	return map[string]any{
+		"profile": v.store.Profile, "env": v.request.Options["env"], "provider": v.provider.Name(), "remote": result.Remote,
+		"link_created": result.LinkCreated, "dry_run": preview, "applicable": result.Applicable, "changed": result.Changed,
+		"items": result.Items, "next_actions": actions,
 	}
+}
+
+func (a *App) pushValues(ctx context.Context, _ IO, request Request) (any, *protocol.Error) {
+	v, failure := a.valueSync(ctx, "push", request)
+	if failure != nil {
+		return nil, failure
+	}
+	preview := request.Options["dry-run"] == "true"
+	result, err := valuetransfer.Push(ctx, v.store, v.provider, valuetransfer.PushRequest{
+		Env: request.Options["env"], Place: v.place, Preview: preview, Delete: request.ListOptions["delete"],
+		Keys: request.ListOptions["key"], All: request.Options["all"] == "true", Overwrite: request.Options["overwrite"] == "true",
+	})
+	if err != nil {
+		return nil, v.failure(err)
+	}
+	return v.result(result, preview, v.pushActions(result, preview)), nil
+}
+
+func (v valueSync) pushActions(result valuetransfer.Result, preview bool) []protocol.Remedy {
 	if !result.Applicable {
 		return v.conflictActions(result.Items)
 	}
+	actions := []protocol.Remedy{}
+	pending, private, shared := false, false, false
+	var deleted []string
+	for _, item := range result.Items {
+		switch {
+		case item.Action != valuesync.Unchanged && item.Action != valuesync.Skip:
+			pending = true
+		case item.State == valuesync.VaultOnly || item.State == valuesync.SameName:
+			private = true
+		case item.State != valuesync.RemoteOnly:
+			shared = true
+		}
+		if item.State == valuesync.VaultDeleted && item.Action == valuesync.Unchanged {
+			deleted = append(deleted, "--delete", item.Key)
+		}
+	}
+	if preview && pending {
+		actions = append(actions, v.local("Apply this push.", "value_write", v.argv("push", true, v.selection()...)))
+	}
+	if private && !pending && !shared {
+		// A preview saves no link, so its follow-up still has to name the place.
+		actions = append(actions, v.local("Preview sharing every key, or name each one with --key.", "read", v.argv("push", preview, "--all", "--dry-run")))
+	}
+	if deleted != nil {
+		actions = append(actions, v.local("Preview deleting them from "+v.provider.Title()+", or bring them back with values pull --key.", "read", v.argv("push", false, append(deleted, "--dry-run")...)))
+	}
+	return actions
+}
+
+func (v valueSync) pullActions(result valuetransfer.Result, preview bool) []protocol.Remedy {
+	if !result.Applicable {
+		return v.conflictActions(result.Items)
+	}
+	actions := []protocol.Remedy{}
 	pending, unshared := false, false
+	var deleted []string
 	for _, item := range result.Items {
 		pending = pending || item.Action != valuesync.Unchanged && item.Action != valuesync.Skip
 		unshared = unshared || item.State == valuesync.SameName && item.Action == valuesync.Unchanged
+		if item.State == valuesync.RemoteDeleted && item.Action == valuesync.Unchanged {
+			deleted = append(deleted, "--key", item.Key)
+		}
 	}
 	if preview && pending {
-		add("Apply this pull.", "value_write", v.argv("pull", true, v.selection()...))
+		actions = append(actions, v.local("Apply this pull.", "value_write", v.argv("pull", true, v.selection()...)))
 	}
 	if unshared {
 		// A preview saves no link, so its follow-up still has to name the place.
-		add("Preview sharing the keys that exist on both sides.", "read", v.argv("pull", preview, "--all", "--dry-run"))
+		actions = append(actions, v.local("Preview sharing the keys that exist on both sides.", "read", v.argv("pull", preview, "--all", "--dry-run")))
+	}
+	if deleted != nil {
+		actions = append(actions, v.local("Put the deleted keys back in "+v.provider.Title()+", or remove them from the vault with secret unset.", "value_write", v.argv("push", false, deleted...)))
 	}
 	return actions
 }

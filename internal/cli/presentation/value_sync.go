@@ -39,7 +39,30 @@ func syncState(state, provider string) string {
 	return strings.ReplaceAll(state, "_", " ")
 }
 
-var syncReasons = map[string]string{"invalid_name": "not a valid variable name", "invalid_value": "contains a NUL byte", "value_hidden": "no permission to read it"}
+// syncReason explains why a key cannot be copied.
+func syncReason(reason, provider string) string {
+	switch reason {
+	case "invalid_name":
+		return "not a valid variable name"
+	case "invalid_value":
+		return "contains a NUL byte"
+	case "value_hidden":
+		return "no permission to read it"
+	case "empty_value":
+		return "empty values are not accepted"
+	case "outer_whitespace":
+		return "spaces or line breaks around the value would be removed"
+	case "reference":
+		return "${...} in the value would be replaced"
+	case "remote_reference":
+		return "it is a reference in " + provider
+	case "imported":
+		return provider + " imports it from another place"
+	case "expired":
+		return "the value has expired"
+	}
+	return ""
+}
 
 // syncScope shows which environment exchanges values with which place.
 func syncScope(profile, env, provider string, remote map[string]any, linked bool) cliui.Block {
@@ -70,23 +93,29 @@ func countedKeys(count int) string {
 	return fmt.Sprintf("%d keys", count)
 }
 
-func valuePullView(data map[string]any) cliui.Document {
+// transferView shows a finished pull or push, or its preview. A pull names the
+// keys that changed at the provider, a push those that changed in the vault.
+func transferView(data map[string]any, push bool) cliui.Document {
 	provider, preview := title(text(data["provider"])), data["dry_run"] == true
 	var rows []any
 	var bothSides, deleted, skipped []string
-	shared, unchanged := 0, map[string]int{}
+	shared, removed, unchanged := 0, 0, map[string]int{}
+	gone, states := "remote_deleted", []string{"in_sync", "vault_changed", "vault_only", "vault_deleted"}
+	if push {
+		gone, states = "vault_deleted", []string{"in_sync", "remote_changed", "vault_only", "same_name", "remote_only", "remote_deleted"}
+	}
 	items, _ := data["items"].([]any)
 	for _, value := range items {
 		item, _ := value.(map[string]any)
 		key, state := text(item["key"]), text(item["state"])
 		switch action := text(item["action"]); action {
 		case "skip":
-			skipped = append(skipped, key+" ("+syncReasons[text(item["reason"])]+")")
+			skipped = append(skipped, key+" ("+syncReason(text(item["reason"]), provider)+")")
 		case "unchanged":
-			switch state {
-			case "same_name":
+			switch {
+			case state == "same_name" && !push:
 				bothSides = append(bothSides, key)
-			case "remote_deleted":
+			case state == gone:
 				deleted = append(deleted, key)
 			default:
 				unchanged[state]++
@@ -95,18 +124,26 @@ func valuePullView(data map[string]any) cliui.Document {
 			if action == "share" {
 				shared++
 			}
+			if action == "delete" {
+				removed++
+			}
 			rows = append(rows, map[string]any{"kind": item["kind"], "key": key, "change": syncState(state, provider), "action": action})
 		}
 	}
 
-	message := "Pulled " + countedKeys(len(rows)) + " from " + provider + "."
+	message, direction, nothing := "Pulled "+countedKeys(len(rows))+" from "+provider+".", "Pull from ", "No changes to values."
+	if push {
+		message, direction, nothing = "Pushed "+countedKeys(len(rows))+" to "+provider+".", "Push to ", "No changes to "+provider+"."
+	}
 	columns := []ViewColumn{{"kind", "Kind", ""}, {"key", "Key", ""}, {"action", "Action", ""}}
 	switch {
 	case preview:
-		message = "Preview: Pull from " + provider + "."
+		message = "Preview: " + direction + provider + "."
 		columns = []ViewColumn{{"kind", "Kind", ""}, {"key", "Key", ""}, {"change", "State", ""}, {"action", "Action", ""}}
 	case len(rows) == 0:
-		message = "No changes to values."
+		message = nothing
+	case removed > 0:
+		message = "Deleted " + countedKeys(removed) + " from " + provider + "."
 	case shared == len(rows):
 		message = "Shared " + countedKeys(shared) + " with " + provider + ". The values were already the same."
 		if shared == 1 {
@@ -120,7 +157,7 @@ func valuePullView(data map[string]any) cliui.Document {
 	}
 	note := func(text string) { blocks = append(blocks, cliui.Paragraph(cliui.Words(text))) }
 	var counts []string
-	for _, state := range []string{"in_sync", "vault_changed", "vault_only", "vault_deleted"} {
+	for _, state := range states {
 		if count := unchanged[state]; count > 0 {
 			label := syncState(state, provider)
 			counts = append(counts, fmt.Sprintf("%d %s", count, strings.ToLower(label[:1])+label[1:]))
@@ -133,10 +170,18 @@ func valuePullView(data map[string]any) cliui.Document {
 		note("On both sides but not shared: " + strings.Join(bothSides, ", ") + ".")
 	}
 	if len(deleted) > 0 {
-		note("Deleted in " + provider + ", kept in vault: " + strings.Join(deleted, ", ") + ".")
+		where, kept := provider, "vault"
+		if push {
+			where, kept = "vault", provider
+		}
+		note("Deleted in " + where + ", kept in " + kept + ": " + strings.Join(deleted, ", ") + ".")
 	}
 	if len(skipped) > 0 {
-		note("Not stored: " + strings.Join(skipped, ", ") + ".")
+		label := "Not stored: "
+		if push {
+			label = "Not pushed: "
+		}
+		note(label + strings.Join(skipped, ", ") + ".")
 	}
 	if preview {
 		note("No changes were applied.")
@@ -164,9 +209,31 @@ func syncErrorBlocks(target, facts map[string]any) []cliui.Block {
 			blocks = append(blocks, inventoryTable(inventoryLayout{columns: columns}, cells))
 		}
 	}
-	rows(facts["sync_items"], []ViewColumn{{"key", "Key", ""}, {"change", "State", ""}}, func(item map[string]any) map[string]any {
-		return map[string]any{"key": item["key"], "change": syncState(text(item["state"]), provider)}
+	column := ViewColumn{"change", "State", ""}
+	if items, _ := facts["sync_items"].([]any); len(items) > 0 {
+		if first, _ := items[0].(map[string]any); syncReason(text(first["reason"]), provider) != "" {
+			column.Label = "Reason"
+		}
+	}
+	rows(facts["sync_items"], []ViewColumn{{"key", "Key", ""}, column}, func(item map[string]any) map[string]any {
+		change := syncReason(text(item["reason"]), provider)
+		if change == "" {
+			change = syncState(text(item["state"]), provider)
+		}
+		return map[string]any{"key": item["key"], "change": strings.ToUpper(change[:1]) + change[1:]}
 	})
+	// A long list of finished keys helps less than the ones left to do.
+	names := map[string][]string{}
+	outcomes, _ := facts["outcomes"].([]any)
+	for _, value := range outcomes {
+		outcome, _ := value.(map[string]any)
+		names[text(outcome["state"])] = append(names[text(outcome["state"])], text(outcome["name"]))
+	}
+	for _, note := range [][2]string{{"not_pushed", "Not pushed"}, {"not_deleted", "Not deleted"}, {"unknown", "Not confirmed"}} {
+		if keys := names[note[0]]; len(keys) > 0 {
+			blocks = append(blocks, cliui.Paragraph(cliui.Words(note[1]+": "+strings.Join(keys, ", ")+".")))
+		}
+	}
 	rows(facts["remote_choices"], []ViewColumn{{"name", "Name", ""}, {"project", "Project", ""}, {"envs", "Environments", ""}}, func(item map[string]any) map[string]any {
 		envs, _ := stringArray(item["envs"])
 		return map[string]any{"name": item["name"], "project": item["project"], "envs": strings.Join(envs, ", ")}

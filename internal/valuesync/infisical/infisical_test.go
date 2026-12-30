@@ -2,9 +2,12 @@ package infisical
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -25,12 +28,14 @@ type scripted struct {
 	sync.Mutex
 	answers map[string]result
 	calls   []string
+	sent    []map[string]string
 }
 
-func (s *scripted) run(_ context.Context, args []string) (result, error) {
+func (s *scripted) run(_ context.Context, r request) (result, error) {
 	s.Lock()
 	defer s.Unlock()
-	line := strings.Join(args, " ")
+	line := strings.Join(r.args, " ")
+	s.sent = append(s.sent, r.values)
 	s.calls = append(s.calls, line)
 	best := ""
 	for part := range s.answers {
@@ -194,8 +199,70 @@ func TestProjects(t *testing.T) {
 	}
 }
 
+func TestChanges(t *testing.T) {
+	values := map[string]string{"A": "private-value", "B": "private-value"}
+	create := func(c CLI) error { return c.Create(context.Background(), remote, values) }
+	update := func(c CLI) error { return c.Update(context.Background(), remote, values) }
+	remove := func(c CLI) error { return c.Delete(context.Background(), remote, []string{"A", "B"}) }
+	for name, tc := range map[string]struct {
+		change func(CLI) error
+		answer result
+		want   string // the start of the request
+		reason string // of a failure, or "moved"
+	}{
+		"create":            {create, ok(`[{"secretKey":"A","secretValue":"private-value"}]`), "secrets-manager secrets create --type=shared", ""},
+		"update":            {update, ok(`[]`), "secrets-manager secrets update --type=shared", ""},
+		"delete":            {remove, ok(`[]`), "secrets-manager secrets delete --yes A B --type=shared", ""},
+		"already there":     {create, failed(1, `{"error":{"code":"secret_exists","message":"Nothing was written."}}`), "", "moved"},
+		"not there":         {update, failed(1, `{"error":{"code":"secret_not_found","message":"Nothing was written."}}`), "", "moved"},
+		"deleted by others": {remove, failed(1, "Request: DELETE\nResponse Code: 404 Not Found\nMessage: Secret not found"), "", "moved"},
+		"no such place":     {create, failed(1, "Response Code: 404 Not Found"), "", valuesync.WriteDenied},
+		"denied":            {create, failed(1, `{"error":{"code":"permission_denied","message":"x"}}`), "", valuesync.WriteDenied},
+		"denied in text":    {remove, failed(1, "Response Code: 403 Forbidden"), "", valuesync.WriteDenied},
+		"expired":           {update, failed(1, `{"error":{"code":"auth_required"}}`), "", valuesync.SignedOut},
+		"limited":           {remove, failed(1, "Response Code: 429 Too Many Requests"), "", valuesync.RateLimited},
+		"limited early":     {create, failed(1, `error: unable to retrieve secrets [err=CallGetRawSecretsV3 Unsuccessful response [GET https://app.infisical.com/api/v4/secrets?environment=dev] [status-code=429] [request-id=req-1] [message="Rate limit exceeded. Please try again in 32 seconds"]]`), "", valuesync.RateLimited},
+		"broken server":     {create, failed(1, `{"error":{"code":"request_failed","message":"x","statusCode":502}}`), "", valuesync.ServerError},
+		"offline":           {create, failed(1, "Unable to complete api request"), "", valuesync.Offline},
+	} {
+		s := &scripted{answers: map[string]result{"secrets-manager": tc.answer}}
+		err := tc.change(CLI{run: s.run})
+		switch {
+		case tc.reason == "":
+			if err != nil || !strings.HasPrefix(s.calls[0], tc.want) || !strings.Contains(s.calls[0], " -o json --projectId project-id --env dev --path /") {
+				t.Errorf("%s: %q, error %v", name, s.calls, err)
+			}
+			if sent := s.sent[0]; tc.want != "secrets-manager secrets delete --yes A B --type=shared" && !maps.Equal(sent, values) {
+				t.Errorf("%s: sent %v", name, sent)
+			}
+		case tc.reason == "moved":
+			if !errors.Is(err, valuesync.ErrMoved) {
+				t.Errorf("%s: %v", name, err)
+			}
+		case failure(t, err).Reason != tc.reason:
+			t.Errorf("%s: %v", name, err)
+		}
+		if strings.Contains(s.calls[0], "private-value") {
+			t.Errorf("%s: a value is in the arguments", name)
+		}
+	}
+}
+
+func TestUnsupported(t *testing.T) {
+	for value, want := range map[string]valuesync.Reason{
+		"plain": "", "two\nlines": "", "one final break\n": "", "inner  space\t.": "", "$HOME": "", "${open": "", `{"a":"$b"}`: "",
+		"": valuesync.EmptyValue, " ": valuesync.EmptyValue, "\n": valuesync.EmptyValue,
+		" a": valuesync.OuterWhitespace, "a ": valuesync.OuterWhitespace, "a\n\n": valuesync.OuterWhitespace, "a\r\n": valuesync.OuterWhitespace, "\na": valuesync.OuterWhitespace, "\uFEFFa": valuesync.OuterWhitespace, "a\u00a0": valuesync.OuterWhitespace,
+		"${KEY}": valuesync.Reference, "x${dev.folder.KEY}y": valuesync.Reference,
+	} {
+		if got := (CLI{}).Unsupported(value); got != want {
+			t.Errorf("%q: %q, want %q", value, got, want)
+		}
+	}
+}
+
 func TestSlowAndCanceledRequests(t *testing.T) {
-	waiting := CLI{limit: 10 * time.Millisecond, run: func(ctx context.Context, _ []string) (result, error) {
+	waiting := CLI{limit: 10 * time.Millisecond, run: func(ctx context.Context, _ request) (result, error) {
 		<-ctx.Done()
 		return result{}, unavailable(valuesync.InvalidResponse)
 	}}
@@ -217,6 +284,17 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	case "echo":
 		token, set := os.LookupEnv("INFISICAL_TOKEN")
+		for _, arg := range os.Args[1:] {
+			key, path, found := strings.Cut(arg, "=@")
+			if !found {
+				continue
+			}
+			value, err := os.ReadFile(path)
+			if sum := sha256.Sum256(value); err != nil || key != "K"+hex.EncodeToString(sum[:]) {
+				os.Stderr.WriteString("Response Code: 500")
+				os.Exit(1)
+			}
+		}
 		_ = json.NewEncoder(os.Stdout).Encode([]map[string]string{
 			{"key": "ARGS", "value": strings.Join(os.Args[1:], " ")},
 			{"key": "TOKEN", "value": token + map[bool]string{true: "set"}[set]},
@@ -273,6 +351,19 @@ func TestRunsTheInstalledCommand(t *testing.T) {
 	}
 	if !strings.HasPrefix(values["ARGS"].Text, "secrets-manager secrets export ") {
 		t.Errorf("arguments: %q", values["ARGS"].Text)
+	}
+	// Each value arrives unchanged under its own key.
+	sent := map[string]string{}
+	for _, value := range []string{"plain", "two\nlines\n", "한글 '\"$x", strings.Repeat("long", 50_000)} {
+		sum := sha256.Sum256([]byte(value))
+		sent["K"+hex.EncodeToString(sum[:])] = value
+	}
+	if err = (CLI{}).Create(context.Background(), remote, sent); err != nil {
+		t.Errorf("write: %v", err)
+	}
+	sent["K0"] = "another value"
+	if err = (CLI{}).Update(context.Background(), remote, sent); failure(t, err).Reason != valuesync.ServerError {
+		t.Errorf("the check of the received values does not work: %v", err)
 	}
 }
 

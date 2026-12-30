@@ -24,9 +24,10 @@ const (
 	Unchanged Action = "unchanged"
 	Stop      Action = "conflict" // both sides differ and nobody chose one
 	Reject    Action = "reject"   // the command does not apply to this key
+	Skip      Action = "skip"     // the value cannot be stored, so the key is left out
 )
 
-// Reason explains a Reject.
+// Reason explains a Reject or a Skip.
 type Reason string
 
 const (
@@ -34,6 +35,10 @@ const (
 	NotInVault   Reason = "not_in_vault"
 	NotShared    Reason = "not_shared"
 	StillInVault Reason = "key_still_in_vault"
+
+	InvalidName  Reason = "invalid_name"  // not usable as an environment variable
+	InvalidValue Reason = "invalid_value" // contains a NUL byte
+	ValueHidden  Reason = "value_hidden"  // the account may not read the value
 )
 
 // Record is what a command does with the record of the last synced value.

@@ -39,3 +39,33 @@ func TestPlan(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanLeavesOutUnusableKeys(t *testing.T) {
+	link := Link{Records: map[string]Fingerprint{"SHARED": FingerprintOf("a"), "DROPPED": FingerprintOf("a")}}
+	local := map[string]string{"SHARED": "a", "BOTH": "p"}
+	remote := map[string]string{"SHARED": "", "DROPPED": "", "BOTH": "", "HIDDEN": "", "bad-name": "x", "GOOD": "n"}
+	unusable := map[string]Reason{"SHARED": ValueHidden, "DROPPED": ValueHidden, "BOTH": ValueHidden, "HIDDEN": ValueHidden, "bad-name": InvalidName}
+	for name, test := range map[string]struct {
+		request Request
+		want    map[string]Decision
+	}{
+		"pull": {Request{Operation: Pull}, map[string]Decision{
+			"SHARED": {State: Unknown, Action: Skip, Reason: ValueHidden}, "DROPPED": {State: VaultDeleted, Action: Unchanged}, "BOTH": {State: SameName, Action: Unchanged},
+			"HIDDEN": {State: RemoteOnly, Action: Skip, Reason: ValueHidden}, "bad-name": {State: RemoteOnly, Action: Skip, Reason: InvalidName}, "GOOD": {State: RemoteOnly, Action: Add, Record: SaveRecord}}},
+		"pull all": {Request{Operation: PullKey, All: true, Overwrite: true}, map[string]Decision{
+			"SHARED": {State: Unknown, Action: Skip, Reason: ValueHidden}, "DROPPED": {State: VaultDeleted, Action: Skip, Reason: ValueHidden}, "BOTH": {State: SameName, Action: Skip, Reason: ValueHidden},
+			"HIDDEN": {State: RemoteOnly, Action: Skip, Reason: ValueHidden}, "bad-name": {State: RemoteOnly, Action: Skip, Reason: InvalidName}, "GOOD": {State: RemoteOnly, Action: Add, Record: SaveRecord}}},
+		"named key": {Request{Operation: PullKey, Keys: []string{"HIDDEN"}}, map[string]Decision{"HIDDEN": {State: RemoteOnly, Action: Skip, Reason: ValueHidden}}},
+	} {
+		test.request.Unusable = unusable
+		items, blocked := Plan(test.request, link, local, remote)
+		if blocked || len(items) != len(test.want) {
+			t.Errorf("%s: %+v blocked=%v", name, items, blocked)
+		}
+		for _, item := range items {
+			if item.Decision != test.want[item.Key] {
+				t.Errorf("%s: %s is %+v, want %+v", name, item.Key, item.Decision, test.want[item.Key])
+			}
+		}
+	}
+}

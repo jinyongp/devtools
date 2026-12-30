@@ -22,9 +22,11 @@ type SyncValue struct {
 	ExpiresAt *int64
 }
 
-// SyncState holds what a pull or push compares with the remote.
+// SyncState holds what a pull or push compares with the remote. A key has one
+// kind in the whole profile, so Kinds also names keys of other environments.
 type SyncState struct {
 	Values map[string]SyncValue
+	Kinds  map[string]Kind
 	Links  valuesync.Links
 }
 
@@ -49,6 +51,35 @@ func (s ModernStore) readLinksHeld(profileID string) ([]byte, error) {
 	return raw, nil
 }
 
+// LinkSummaries returns the readable part of the profile's links. It needs no
+// key, so it also works while the vault is locked.
+func (s ModernStore) LinkSummaries(ctx context.Context) (links []valuesync.Summary, condition *protocol.Error) {
+	defer func() { Recover(condition, s.root(), s.Profile, s.Invocation.Env, "", s.Invocation) }()
+	if !project.ValidProfile(s.Profile) {
+		return nil, protocol.NewError("invalid_argument", "Invalid profile identifier.", 2, nil)
+	}
+	release, err := maintenance.AcquireShared(ctx, s.root())
+	if err != nil {
+		return nil, VaultError(ctx, err)
+	}
+	defer release()
+	p, exists, err := s.readPublicHeld()
+	if err != nil {
+		return nil, VaultError(ctx, err)
+	}
+	if !exists {
+		return nil, nil
+	}
+	raw, err := s.readLinksHeld(p.ID)
+	if err == nil && raw != nil {
+		links, err = valuesync.Inspect(raw, p.ID)
+	}
+	if err != nil {
+		return nil, VaultError(ctx, err)
+	}
+	return links, nil
+}
+
 func openLinks(ctx context.Context, raw []byte, master *vault.Material, vaultID, profileID string) (valuesync.Links, error) {
 	if raw == nil {
 		return valuesync.Links{}, nil
@@ -56,27 +87,28 @@ func openLinks(ctx context.Context, raw []byte, master *vault.Material, vaultID,
 	return valuesync.Open(ctx, master, vaultID, profileID, raw)
 }
 
-func syncValues(p *vault.Profile, m *vault.Mutation, env string) (map[string]SyncValue, error) {
-	result := map[string]SyncValue{}
+func (s *SyncState) read(p *vault.Profile, m *vault.Mutation, env string) error {
+	s.Values, s.Kinds = map[string]SyncValue{}, map[string]Kind{}
 	for _, value := range p.Values {
+		s.Kinds[value.Name] = Kind(value.Kind)
 		for _, slot := range value.Slots {
 			if slot.Env != env {
 				continue
 			}
 			text, _, err := m.Value(value.Name, env)
 			if err != nil {
-				return nil, err
+				return err
 			}
-			result[value.Name] = SyncValue{Kind: Kind(value.Kind), Text: text, ExpiresAt: slot.ExpiresAt}
+			s.Values[value.Name] = SyncValue{Kind: Kind(value.Kind), Text: text, ExpiresAt: slot.ExpiresAt}
 		}
 	}
-	return result, nil
+	return nil
 }
 
 // ReadSync returns one consistent view of env and the profile's links. It
 // needs an unlocked vault because comparing requires the values.
-func (s ModernStore) ReadSync(ctx context.Context, env string) (SyncState, *protocol.Error) {
-	var state SyncState
+func (s ModernStore) ReadSync(ctx context.Context, env string) (state SyncState, condition *protocol.Error) {
+	defer func() { Recover(condition, s.root(), s.Profile, env, "", s.Invocation) }()
 	if !project.ValidProfile(s.Profile) {
 		return state, protocol.NewError("invalid_argument", "Invalid profile identifier.", 2, nil)
 	}
@@ -111,8 +143,7 @@ func (s ModernStore) ReadSync(ctx context.Context, env string) (SyncState, *prot
 	}
 	// The batch only reads; it never changes the profile.
 	if _, err = p.Batch(ctx, key, func(m *vault.Mutation) error {
-		state.Values, err = syncValues(p, m, env)
-		return err
+		return state.read(p, m, env)
 	}); err == nil {
 		state.Links, err = openLinks(ctx, raw, master, vaultID, p.ID)
 	}
@@ -179,7 +210,7 @@ func (s ModernStore) loadSync(ctx context.Context, editor *Editor, env string) (
 		return state, err
 	}
 	editor.links.loaded = true
-	state.Values, err = syncValues(editor.source, editor.mutation, env)
+	err = state.read(editor.source, editor.mutation, env)
 	return state, err
 }
 

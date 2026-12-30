@@ -197,6 +197,7 @@ command update
 command remove
 command rename
 import
+values pull
 bundle set
 bundle rename
 bundle remove

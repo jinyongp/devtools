@@ -85,6 +85,7 @@ func Public(e *Error, operation string) *Error {
 	}
 	projectCorrectionFacts(facts, old)
 	projectResourceFacts(facts, diagnosticObject(old["facts"]))
+	projectValueSyncFacts(facts, diagnosticObject(old["facts"]))
 	if values, ok := facts["outcomes"]; ok {
 		out := []any{}
 		for _, value := range diagnosticArray(values) {

@@ -13,7 +13,7 @@ var mutationCommands = []string{
 	"variable set", "variable unset", "secret set", "secret unset", "env create", "env remove", "secret generate",
 	"config fmt", "config edit", "config migrate", "config tool add", "config tool update", "config tool remove",
 	"config preset add", "config preset update", "config preset remove", "command add", "command update", "command remove", "command rename",
-	"import", "bundle set", "bundle rename", "bundle remove", "values execution approve", "values execution cancel",
+	"import", "values pull", "bundle set", "bundle rename", "bundle remove", "values execution approve", "values execution cancel",
 	"values execution deliver", "values execution report", "values execution prepare", "values runner address", "values runner register", "values runner unregister",
 	"dashboard", "dashboard stop", "port allocate", "port release", "port prune", "instance name", "instance move", "instance remove",
 	"proxy start", "proxy stop", "proxy setup", "proxy teardown", "proxy prune", "proxy configure", "proxy restart", "proxy hosts apply", "proxy hosts remove", "proxy hosts recover",

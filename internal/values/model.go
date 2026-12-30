@@ -16,6 +16,12 @@ const KeyPattern = `^[A-Za-z_][A-Za-z0-9_]*$`
 
 var keyPattern = regexp.MustCompile(KeyPattern)
 
+// ValidKey reports whether name can be stored as an environment variable.
+func ValidKey(name string) bool { return keyPattern.MatchString(name) }
+
+// ValidText reports whether value can be stored and passed to a program.
+func ValidText(value string) bool { return validValue(value) }
+
 type Kind string
 
 const (

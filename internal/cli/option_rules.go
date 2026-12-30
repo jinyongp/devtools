@@ -193,6 +193,9 @@ func optionRules(c *Command) []staticOptionRule {
 			add("forbid", "target-"+name, "Choose a key, an environment or a bundle.", supplied(name), supplied("key"))
 			add("forbid", "layer-"+name, "Use --env only for a value layer.", supplied(name), supplied("env"))
 		}
+	case "values pull":
+		add("forbid", "selection", "Choose --key or --all.", supplied("key"), activated("all"))
+		add("when_any", "overwrite-selection", "--overwrite requires --key or --all.", activated("overwrite"), supplied("key"), activated("all"))
 	case "init":
 		add("forbid", "interaction-selection", "Choose either --interactive or --no-interactive.", supplied("interactive"), supplied("no-interactive"))
 	case "profile export", "profile import":

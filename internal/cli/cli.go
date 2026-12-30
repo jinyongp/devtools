@@ -20,6 +20,8 @@ import (
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/proxy"
 	"github.com/jinyongp/devtools/internal/services"
+	"github.com/jinyongp/devtools/internal/valuesync"
+	"github.com/jinyongp/devtools/internal/valuesync/infisical"
 	"github.com/jinyongp/devtools/internal/vault"
 )
 
@@ -90,6 +92,8 @@ type App struct {
 	// engine socket.
 	dockerCompose func(context.Context, ...string) ([]byte, error)
 	engineSocket  string
+	// valueProviders are the external services values can be pulled from.
+	valueProviders []valuesync.Source
 }
 
 type Argument struct {
@@ -128,6 +132,7 @@ func New(version, commit string) *App {
 		actionContracts:  &sync.Map{},
 		passphrasePrompt: readTerminalPassphrase,
 		dataDirectory:    userDataDirectory,
+		valueProviders:   []valuesync.Source{infisical.CLI{}},
 		proxyManager: func(data string) proxy.Manager {
 			return proxy.Manager{Data: data, Build: proxy.RuntimeBuild(version, commit)}
 		},
@@ -171,6 +176,7 @@ func New(version, commit string) *App {
 	a.registerImport()
 	a.registerBundles()
 	a.registerValueUsage()
+	a.registerValueSync()
 	a.registerValueExecutions()
 	a.registerValueRunners()
 	a.registerTasks()

@@ -315,12 +315,13 @@ func TestRestoredProfileStartsUnlinked(t *testing.T) {
 // fakeProvider shows that a provider needs no change outside its own code.
 type fakeProvider struct{ values map[string]string }
 
-func (f *fakeProvider) Name() string                              { return "fake" }
-func (f *fakeProvider) CheckSignIn(context.Context, string) error { return nil }
+func (f *fakeProvider) Name() string                                          { return "fake" }
+func (f *fakeProvider) Title() string                                         { return "Fake" }
+func (f *fakeProvider) SignIn(_ context.Context, host string) (string, error) { return host, nil }
 func (f *fakeProvider) Projects(context.Context, string) ([]valuesync.Project, error) {
 	return []valuesync.Project{{ID: "p", Slug: "p", Name: "P", Envs: []string{"dev"}}}, nil
 }
-func (f *fakeProvider) Read(context.Context, valuesync.Remote) (map[string]valuesync.RemoteValue, error) {
+func (f *fakeProvider) Read(context.Context, valuesync.Remote, bool) (map[string]valuesync.RemoteValue, error) {
 	result := map[string]valuesync.RemoteValue{}
 	for key, text := range f.values {
 		result[key] = valuesync.RemoteValue{Text: text}
@@ -352,7 +353,7 @@ func texts(values map[string]SyncValue) map[string]string {
 func syncOnce(t *testing.T, s ModernStore, provider valuesync.Provider, r valuesync.Request, lost bool) (blocked bool) {
 	t.Helper()
 	ctx := context.Background()
-	read, err := provider.Read(ctx, valuesync.Remote{})
+	read, err := provider.Read(ctx, valuesync.Remote{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

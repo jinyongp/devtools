@@ -280,6 +280,7 @@ text 렌더 실패 시 기존 오류는 전체 escaped public 진단과 원 종�
 | `values runner address` | `root_id`, `vault_id`, `runner_id`, `instance_id`, `endpoint`, `protocol`, `redaction_protocol` |
 | `values runner show/register/unregister` | `profile: ""`, `item`; 변경에는 `changed`, `replayed` 추가 |
 | `values inspect`, `values uses` | 각각 `profile`·`env`·`selection`·`values`, `profile`·`items`; 원문 없는 관찰 보고서 |
+| `values pull` | `profile`, `env`, `provider`, `remote`, `link_created`, `dry_run`, `applicable`, `changed`, 값 없는 `items`(`key`·`kind`·`state`·`action`·`reason`), `next_actions`; 해당하면 `warnings` |
 | `proxy` 목록·상태·변경 | `items`, `item`, 또는 `item`·`changed`·`replayed` |
 | `dashboard`·`dashboard start`, status, stop | 각각 `item`·`changed`, `item`, `changed` |
 | `backup keygen/configure/create`, inspect | 각각 `item`·`changed`, `item` |

@@ -28,6 +28,8 @@ func purposeView(d Definition, data map[string]any) (cliui.Document, bool) {
 		return savedExecutionRequestView(d.Title, data["item"].(map[string]any)), true
 	case "values inspect":
 		return valueInspectionView(data), true
+	case "values pull":
+		return valuePullView(data), true
 	case "project status":
 		if _, exists := data["observations"].([]any); exists {
 			return projectInspectionView(data), true

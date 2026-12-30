@@ -437,6 +437,63 @@ project → all 순서로 정한 선택이다. `command inspect`는 최상위 `v
 않는다. 새 bundle 멤버·유효 override·복원된 저장소 세대는 입력을 바꾼다.
 기본 동작은 변경 상태 표시이며 기존 앱을 재시작하지 않는다.
 
+### 외부 공급자에서 값 받기: values pull
+
+값은 vault에서 관리하고, 필요할 때 Infisical 같은 외부 공급자에서 받아 온다.
+공급자에는 이 명령을 실행할 때만 접속한다. `command run`과 프로세스 시작은 vault의
+값만 쓰므로 공급자가 느리거나 끊겨도 달라지지 않는다.
+
+```sh
+# 처음 한 번: 받을 프로젝트와 환경을 정해 공통 값에 연결
+devtools values pull infisical --remote-project shop-1a2b --remote-env dev
+
+# 이후: 연결된 공급자가 하나면 이름도 생략
+devtools values pull
+
+# 저장하기 전에 바뀔 키와 충돌 확인
+devtools values pull --dry-run
+
+# 양쪽 값이 다른 키를 공급자의 값으로 교체
+devtools values pull --key API_TOKEN --overwrite
+```
+
+Infisical은 공식 `infisical` CLI 0.46.4 이상을 사용하며 `infisical login`으로 한 로그인을
+그대로 쓴다. devtools는 토큰이나 Client Secret을 받거나 저장하지 않는다. 부모 환경의
+`INFISICAL_TOKEN`은 전달하지 않는다. 개인 override 값은 받지 않고, 다른 키를 참조하는
+값은 풀어낸 결과를 받는다.
+
+연결(서버, 프로젝트, 환경, 폴더)은 이 PC의 profile과 `--env`마다 하나씩 vault와 함께
+저장한다. `devtools.toml`은 바꾸지 않으며 백업과 profile 전송에도 포함하지 않는다. `--env`는
+devtools env를, `--remote-env`는 공급자의 환경을 고른다. 연결된 뒤에 다른 위치를 지정하면
+`provider_link_conflict`로 멈춘다.
+
+마지막으로 맞춘 값과 비교해 바뀐 쪽을 정한다.
+
+| `state` | 뜻 | 옵션 없는 pull |
+| --- | --- | --- |
+| `remote_only` | 공급자에만 있음 | `add` |
+| `remote_changed` | 공급자에서만 바뀜 | `update` |
+| `in_sync` | 양쪽이 같음 | `unchanged` |
+| `vault_changed` | vault에서만 바뀜 | `unchanged` |
+| `conflict` | 양쪽이 서로 다르게 바뀜 | 전체를 멈춤 |
+| `same_name` | 이름만 같고 공유한 적 없음 | `unchanged` |
+| `vault_only` | vault에만 있음 | `unchanged` |
+| `remote_deleted` | 공유하던 키가 공급자에서 사라짐 | `unchanged` |
+| `vault_deleted` | 공유하던 키를 vault에서 지움 | `unchanged` |
+
+`--key`나 `--all`로 고른 키는 이후에도 공유한다. 고른 키의 값이 서로 다르면 `--overwrite`가
+있어야 vault 값을 바꾼다. 충돌하는 키가 하나라도 있으면 아무것도 저장하지 않고
+`sync_conflict`로 끝난다. 삭제는 자동으로 옮기지 않는다. 저장할 수 없는 키는 건너뛰고
+`action`을 `skip`으로 알린다. `reason`은 환경변수 이름으로 쓸 수 없는 `invalid_name`,
+값에 NUL이 있는 `invalid_value`, 계정이 값을 볼 수 없는 `value_hidden`이다.
+
+새 키는 secret으로 저장한다. `--var KEY`로 지정했거나 현재 프로젝트가 `vars`로 요구하는 키는
+variable로 저장하며, 이미 있는 키의 종류는 바꾸지 않는다. 값과 연결은 한 번에 저장하므로
+실패하면 둘 다 이전 상태로 남는다. 공급자를 읽는 동안에는 잠금을 잡지 않으며, 그사이 vault가
+바뀌면 새 상태로 다시 판단한다. 오프라인일 때 `infisical`이 돌려주는 예전 값은 쓰지 않는다.
+
+켜진 서버는 다른 값 변경과 똑같이 `values_update` 설정을 따른다.
+
 ## 프로젝트 명령: command
 
 `command`는 `devtools.toml`에 등록된 명령을 조회·확인·실행한다. `command list`는 이름과 `exec`, `inject`, `env`, `serve`, `selection`, `output`, `values_update` 요약을 이름순으로 반환하고, `command inspect NAME`은 해당 명령의 `bind`, project와 command 요구 사항을 합친 `requirements`, readiness 설정까지 보여준다. 다른 프로젝트를 조회할 때는 두 조회 명령에 `--dir PATH`를 지정할 수 있다.
@@ -694,6 +751,13 @@ var·sec 목록의 `items`와 var 조회의 `metadata`에는 `key`, `kind`, `sou
 | `kind_conflict` | 해당 키가 다른 종류로 등록되어 있음 |
 | `storage_error` | 전역 저장소 접근 또는 권한 확인 실패 |
 | `invalid_storage` | 저장 데이터 형식 오류 |
+| `provider_not_linked` | 이 env에 연결한 공급자 위치가 없음; `facts.remote_choices`에서 골라 `--remote-project`와 `--remote-env` 지정 |
+| `provider_link_conflict` | 이미 연결된 위치와 다른 위치를 지정함; `facts.remote`가 현재 연결 |
+| `provider_cli_missing` / `provider_cli_outdated` | 공급자의 공식 CLI가 없거나 `facts.expected_version`보다 오래됨; remedies의 설치·업데이트 명령 실행 |
+| `provider_login_required` | 공급자에 로그인하지 않았거나 로그인이 만료됨(`details.reason` `signed_out`·`session_expired`) |
+| `provider_access_denied` | 로그인한 계정으로 해당 위치를 읽을 수 없거나 위치가 없음 |
+| `provider_unavailable` | 공급자의 응답을 받지 못함; `details.reason`은 `offline`, `timeout`, `rate_limited`, `server_error`, `invalid_response` |
+| `sync_conflict` | 고른 키의 값이 vault와 공급자에서 서로 다름; `facts.sync_items`에서 키 확인 |
 | `command_not_found` | 이름 명령 또는 실행 파일 탐색 실패 |
 | `docker_mode_required` | 선택한 명령이 Compose 대상이라 호스트 바이너리가 실행하지 않음; remedies의 `docker compose exec devtools dvt ...` 실행 |
 | `docker_service_unavailable` | `docker serve check`/`docker controller check`가 서비스 소켓에 연결하지 못함; remedies의 `docker compose logs SERVICE`로 원인 확인 |

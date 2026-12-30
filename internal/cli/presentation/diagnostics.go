@@ -103,7 +103,9 @@ func conciseError(e map[string]any, inputs []InputHint) cliui.Document {
 		blocks = append(blocks, cliui.Paragraph(cliui.Words("Did you mean "+strings.Join(choices, " or ")+"?")))
 	}
 	// Scope is useful for a failed operation, but adds nothing to a parse typo.
-	if reason != "unknown_command" && reason != "unknown_option" {
+	if text(facts["provider"]) != "" {
+		blocks = append(blocks, syncErrorBlocks(target, facts)...)
+	} else if reason != "unknown_command" && reason != "unknown_option" {
 		blocks = append(blocks, errorScope(target)...)
 		blocks = append(blocks, selectedFields(target, "config_path"))
 		blocks = append(blocks, diagnosticLocations(details)...)

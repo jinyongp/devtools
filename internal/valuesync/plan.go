@@ -8,6 +8,7 @@ type Request struct {
 	Keys      []string // for operations on named keys
 	All       bool     // every key that PullKey or PushKey can copy
 	Overwrite bool
+	Unusable  map[string]Reason // remote keys whose values cannot be stored
 }
 
 // Item is the decision for one key.
@@ -37,7 +38,11 @@ func Plan(r Request, link Link, vaultValues, remoteValues map[string]string) (it
 	}
 	items = make([]Item, 0, len(keys))
 	for key := range keys {
-		decision := Decide(r.Operation, link.Observe(key, value(vaultValues, key), value(remoteValues, key)), r.Overwrite)
+		observed := link.Observe(key, value(vaultValues, key), value(remoteValues, key))
+		decision := Decide(r.Operation, observed, r.Overwrite)
+		if reason := r.Unusable[key]; reason != "" {
+			decision = decision.skip(observed, reason)
+		}
 		if r.All && decision.Action == Reject {
 			// The key cannot go this way. Nobody named it, so leave it alone.
 			decision.Action, decision.Reason = Unchanged, ""
@@ -47,6 +52,17 @@ func Plan(r Request, link Link, vaultValues, remoteValues map[string]string) (it
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Key < items[j].Key })
 	return items, blocked
+}
+
+// skip leaves out a key that the command would otherwise copy or stop at.
+func (d Decision) skip(o Observation, reason Reason) Decision {
+	switch {
+	case o.Shared && o.Vault && o.Remote:
+		return Decision{State: Unknown, Action: Skip, Reason: reason}
+	case d.Action == Unchanged || d.Action == Reject:
+		return d
+	}
+	return Decision{State: d.State, Action: Skip, Reason: reason}
 }
 
 func value(values map[string]string, key string) *string {

@@ -1,6 +1,7 @@
 package values
 
 import (
+	"errors"
 	"path/filepath"
 
 	"github.com/jinyongp/devtools/internal/protocol"
@@ -56,7 +57,7 @@ func denialReason(err error) string {
 // deniedRecovery chooses the next step for a key-store denial by the reason
 // and the stored protection. Only the macOS Keychain offers a prompt that
 // --interactive can allow.
-func deniedRecovery(root, reason string) recoveryGuidance {
+func deniedRecovery(root, reason string, _ bool) recoveryGuidance {
 	g := recoveryGuidance{retry: "after_dependency_change", reason: reason}
 	slot, err := (vault.KeyFileStore{Directory: filepath.Join(root, "vault")}).Read()
 	switch {
@@ -86,8 +87,9 @@ type vaultGuidanceEntry struct {
 	// remedies is the first remedy, chosen without knowing the store.
 	remedies func() []protocol.Remedy
 	// recovery replaces it once the store is known. Reading the key slot never
-	// starts a session or attempts native authentication.
-	recovery func(root, reason string) recoveryGuidance
+	// starts a session or attempts native authentication. Without an action,
+	// the first guidance stays. An isolated root has no native key store.
+	recovery func(root, reason string, isolated bool) recoveryGuidance
 }
 
 const genericVaultMessage = "Cannot prepare verified profile values."
@@ -108,7 +110,7 @@ func explicitUnlock() []protocol.Remedy {
 	return []protocol.Remedy{{Relation: protocol.SameStoreAction, Effect: "value_write", Argv: []string{"devtools", "vault", "unlock"}, RequiredInputs: []string{}, Message: "Explicitly unlock the existing vault. For passphrase protection, use --passphrase-file or --passphrase-stdin in non-interactive use."}}
 }
 
-func authenticationRecovery(root, _ string) recoveryGuidance {
+func authenticationRecovery(root, _ string, _ bool) recoveryGuidance {
 	g := recoveryGuidance{retry: "after_dependency_change"}
 	slot, err := (vault.KeyFileStore{Directory: filepath.Join(root, "vault")}).Read()
 	switch {
@@ -124,7 +126,7 @@ func authenticationRecovery(root, _ string) recoveryGuidance {
 	return g
 }
 
-func integrityRecovery(string, string) recoveryGuidance {
+func integrityRecovery(string, string, bool) recoveryGuidance {
 	return recoveryGuidance{
 		message: "Cannot authenticate protected data. The passphrase may be incorrect or protected data may be damaged. Preserve the original keys and storage; do not delete or reinitialize them.",
 		retry:   "inspect_first",
@@ -132,9 +134,29 @@ func integrityRecovery(string, string) recoveryGuidance {
 	}
 }
 
+// missingKeyRecovery asks for the first setup of a vault that never existed.
+// Otherwise the first guidance stays, because a lost key has no single remedy.
+func missingKeyRecovery(root, _ string, isolated bool) recoveryGuidance {
+	_, err := (vault.KeyFileStore{Directory: filepath.Join(root, "vault")}).Read()
+	if !errors.Is(err, vault.ErrKeyMissing) || missingKey(root) != nil {
+		return recoveryGuidance{}
+	}
+	argv, next := []string{"devtools", "vault", "init"}, "Set up the vault once, then run this command again."
+	if isolated {
+		argv = append(argv, "--backend", "passphrase")
+		next = "Set up the vault once with a passphrase, then run this command again. Without a terminal, add --passphrase-stdin or --passphrase-file."
+	}
+	return recoveryGuidance{
+		message: "The vault is not set up yet.",
+		reason:  "vault_uninitialized",
+		retry:   "after_dependency_change",
+		action:  protocol.LocalAction(argv, nil, next, "value_write"),
+	}
+}
+
 var vaultGuidance = map[string]vaultGuidanceEntry{
 	vault.ErrLocked.Error():              {message: "The vault is locked. Unlock its existing protection before retrying.", remedies: explicitUnlock, recovery: authenticationRecovery},
-	vault.ErrKeyMissing.Error():          {message: "The vault key is missing. Inspect the existing protection and recover its original key.", remedies: inspectExistingProtection},
+	vault.ErrKeyMissing.Error():          {message: "The vault key is missing. Inspect the existing protection and recover its original key.", remedies: inspectExistingProtection, recovery: missingKeyRecovery},
 	vault.ErrIntegrity.Error():           {remedies: inspectExistingProtection, recovery: integrityRecovery},
 	vault.ErrInvalid.Error():             {},
 	vault.ErrTooLarge.Error():            {},

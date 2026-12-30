@@ -39,6 +39,7 @@ var (
 	remedyIntegrity = pinnedRemedy{protocol.SameStoreAction, "read", "devtools vault status", emptyInputs, "Inspect the same vault state and verify the authentication input and original data before retrying."}
 	remedyPassStdin = pinnedRemedy{protocol.SameStoreAction, "value_write", "devtools vault unlock --passphrase-stdin", `[]string{"stdin"}`, "Provide the vault passphrase through private stdin (or a private passphrase file), unlock this vault, then retry. Never put it in argv or chat."}
 	remedyInteract  = pinnedRemedy{protocol.SameStoreAction, "value_write", "devtools vault unlock --interactive", emptyInputs, "Allow the OS authentication prompt to unlock this vault, then retry. Complete any prompt in your desktop session."}
+	remedyInit      = pinnedRemedy{protocol.SameStoreAction, "value_write", "devtools vault init", emptyInputs, "Set up the vault once, then run this command again."}
 	remedyPlainOpen = pinnedRemedy{protocol.SameStoreAction, "value_write", "devtools vault unlock", emptyInputs, "Explicitly unlock the existing vault. For passphrase protection, use --passphrase-file or --passphrase-stdin in non-interactive use."}
 )
 
@@ -55,7 +56,7 @@ var vaultGuidanceRows = []struct {
 	remedyWithoutRecover  pinnedRemedy
 }{
 	{vault.ErrLocked, "The vault is locked. Unlock its existing protection before retrying.", remedyStatusOwn, remedyPassStdin, remedyInteract, "after_dependency_change", remedyPlainOpen},
-	{vault.ErrKeyMissing, "The vault key is missing. Inspect the existing protection and recover its original key.", remedyStatusKey, remedyStatusKey, remedyStatusKey, "", remedyStatusKey},
+	{vault.ErrKeyMissing, "The vault key is missing. Inspect the existing protection and recover its original key.", remedyInit, remedyStatusKey, remedyStatusKey, "", remedyStatusKey},
 	{vault.ErrIntegrity, "Cannot authenticate protected data. The passphrase may be incorrect or protected data may be damaged. Preserve the original keys and storage; do not delete or reinitialize them.", remedyIntegrity, remedyIntegrity, remedyIntegrity, "inspect_first", remedyStatusKey},
 	{vault.ErrInvalid, genericPrepareMessage, remedyNone, remedyNone, remedyNone, "", remedyNone},
 	{vault.ErrTooLarge, genericPrepareMessage, remedyNone, remedyNone, remedyNone, "", remedyNone},
@@ -126,6 +127,10 @@ func TestVaultFailureGuidanceIsPinned(t *testing.T) {
 			e := VaultError(context.Background(), row.cause)
 			Recover(e, root, "example", "", "", protocol.InvocationContext{})
 			name := slot.name + "/" + row.cause.Error()
+			if slot.backend == "" && row.cause == vault.ErrKeyMissing {
+				// Without a slot and protected data there never was a vault.
+				row.message, row.retry = "The vault is not set up yet.", "after_dependency_change"
+			}
 			if e.Code != row.cause.Error() || e.ExitCode != 3 || e.Message != row.message {
 				t.Errorf("%s: code=%q exit=%d message=%q", name, e.Code, e.ExitCode, e.Message)
 			}
@@ -137,6 +142,26 @@ func TestVaultFailureGuidanceIsPinned(t *testing.T) {
 				t.Errorf("%s: retry %q, want %q", name, retry, row.retry)
 			}
 		}
+	}
+}
+
+// A slot that disappeared must never lead to a new vault over protected data.
+func TestLostKeyIsNotAnUnusedVault(t *testing.T) {
+	root := privateTempDir(t)
+	dir, err := platformfs.OpenRoot(filepath.Join(root, "profiles"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = dir.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = maintenance.Write(filepath.Join(root, "profiles", "vault-catalog.json"), []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	e := VaultError(context.Background(), vault.ErrKeyMissing)
+	Recover(e, root, "example", "", "", protocol.InvocationContext{})
+	if got := pinnedRemedyOf(t, e); got != remedyStatusKey || e.Details["reason"] != nil {
+		t.Errorf("remedy %+v, details %v", got, e.Details)
 	}
 }
 

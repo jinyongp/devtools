@@ -42,7 +42,9 @@ invoke('var', 'set', 'PUBLIC', '--value', 'public value')
 public = invoke('values', 'inspect')['values']['current']
 assert public is not None and public['integrity_verified'] is False
 assert [slot['name'] for slot in public['slots']] == ['PUBLIC']
-invoke('sec', 'set', 'TOKEN', '--stdin', input=secret, error='key_missing')
+failure = invoke('sec', 'set', 'TOKEN', '--stdin', input=secret, error='key_missing')
+assert failure['message'] == 'The vault is not set up yet.', failure
+assert failure['details']['remedies'][0]['argv'] == ['devtools', 'vault', 'init'], failure
 # No implicit terminal input or wait in a noninteractive invocation.
 invoke('vault', 'init', '--backend', 'passphrase', error='passphrase_required')
 invoke('vault', 'init', '--backend', 'passphrase', '--passphrase-stdin', input=passphrase + '\n')

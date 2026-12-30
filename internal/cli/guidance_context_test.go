@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -189,9 +190,14 @@ func TestVaultAndExplainGuidanceKeepExplicitRoot(t *testing.T) {
 	if err := json.Unmarshal([]byte(diagnostic), &failure); err != nil {
 		t.Fatal(err)
 	}
+	// An isolated root refuses the native key store, so the advice must not
+	// lead there. It asks for a passphrase, which only a terminal can add.
 	for _, r := range failure.Error.Details.Remedies {
+		if want := []string{"devtools", "--isolated-root", root, "vault", "init", "--backend", "passphrase"}; !slices.Equal(r.Argv, want) {
+			t.Errorf("remedy %q", r.Argv)
+		}
 		code, out, err := invoke(t, a, "", r.Argv[1:]...)
-		if code != 0 || !strings.Contains(out, `"uninitialized"`) {
+		if code != 3 || !strings.Contains(err, `"passphrase_required"`) {
 			t.Fatal(out, err)
 		}
 	}

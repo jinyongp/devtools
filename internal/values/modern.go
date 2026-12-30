@@ -39,17 +39,7 @@ func (s ModernStore) root() string { return maintenance.Root(s.Directory) }
 func (s ModernStore) scope(ctx context.Context) (*vault.Material, string, error) {
 	slot, err := (vault.KeyFileStore{Directory: filepath.Join(s.root(), "vault")}).Read()
 	if errors.Is(err, vault.ErrKeyMissing) {
-		if _, protected, e := maintenance.ProtectedRootHeld(s.root()); e != nil {
-			return nil, "", vault.ErrRecovery
-		} else if protected {
-			return nil, "", vault.ErrKeyMissing
-		}
-		if _, e := os.Lstat(filepath.Join(s.Directory, "vault-catalog.json")); e == nil {
-			return nil, "", vault.ErrKeyMissing
-		} else if !errors.Is(e, os.ErrNotExist) {
-			return nil, "", vault.ErrRecovery
-		}
-		return nil, "", nil
+		return nil, "", missingKey(s.root())
 	}
 	if err != nil {
 		return nil, "", err
@@ -69,6 +59,22 @@ func (s ModernStore) scope(ctx context.Context) (*vault.Material, string, error)
 		return nil, "", vault.ErrLocked
 	}
 	return master, slot.VaultID, nil
+}
+
+// missingKey tells a lost key from a vault that was never set up, for which it
+// returns nil. The caller found no key slot.
+func missingKey(root string) error {
+	if _, protected, err := maintenance.ProtectedRootHeld(root); err != nil {
+		return vault.ErrRecovery
+	} else if protected {
+		return vault.ErrKeyMissing
+	}
+	if _, err := os.Lstat(filepath.Join(root, "profiles", "vault-catalog.json")); err == nil {
+		return vault.ErrKeyMissing
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return vault.ErrRecovery
+	}
+	return nil
 }
 
 func (s ModernStore) readPublicHeld() (*vault.Profile, bool, error) {

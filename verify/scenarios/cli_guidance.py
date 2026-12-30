@@ -49,11 +49,9 @@ api("vault", "init", "--backend", "passphrase", "--passphrase-stdin", body=passp
 # Explicit B must survive an A environment, a relative flag and a changed cwd.
 failure = api("sec", "set", "TOKEN", "--stdin", "--isolated-root", "../B",
               body=canary, expected=3)
-remedy = failure["details"]["remedies"][0]
-assert remedy["effect"] == "read" and not remedy["required_inputs"]
-assert str(root_b) in remedy["argv"]
-status = api(*remedy["argv"][1:], cwd=home)["item"]
-assert status["state"] == "uninitialized"
+setup = failure["details"]["remedies"][0]["argv"]
+assert setup == ["devtools", "--isolated-root", str(root_b), "vault", "init", "--backend", "passphrase"], setup
+assert api(*setup[1:4], "status", cwd=home)["item"]["state"] == "uninitialized"
 
 # Reopen the actual target from another directory. Only confirmed conflicts
 # use a new request id and a new observation.
@@ -122,7 +120,7 @@ diagnosed = api(*shlex.split(line)[1:], cwd=home)
 assert diagnosed["directory"] == str(explain_project) and diagnosed["profile"] == "explain-fixture", diagnosed
 
 # Direct diagnostics identify the actual argv token, without a fictitious config path.
-api("vault", "init", "--isolated-root", str(root_b), "--backend", "passphrase", "--passphrase-stdin", body=passphrase + "\n")
+api(*setup[1:], "--passphrase-stdin", body=passphrase + "\n", cwd=home)
 direct = ["--isolated-root", str(root_b), "command", "run", "--", "__missing_guidance__"]
 failure = api(*direct, expected=127)
 assert failure["details"]["target"]["kind"] == "direct"

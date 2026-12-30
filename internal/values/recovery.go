@@ -86,7 +86,10 @@ func Recover(e *protocol.Error, root, profile, env, requestID string, scope prot
 			return
 		}
 		reason, _ := e.Details["reason"].(string)
-		refined := guidance.recovery(root, reason)
+		refined := guidance.recovery(root, reason, scope.IsolatedRoot != "")
+		if refined.action.Argv == nil {
+			return
+		}
 		if refined.message != "" {
 			e.Message = refined.message
 		}

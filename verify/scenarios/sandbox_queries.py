@@ -97,6 +97,7 @@ for protected in (False, True):
     queries += [(name, "get", key, *scope) for name in ("variable", "var")
                 for key in ("URL", "EMPTY") for scope in ((), ("--env", "local"))]
     queries += [(name, "list", "--env", "local") for name in ("variable", "var", "secret", "sec")]
+    queries += [("values", "list"), ("values", "list", "--env", "local")]
     queries += [("process", "request", "show", process_request), ("project", "request", "show", project_request)]
     expected = [api(*args) for args in queries]
     for locked in ((False, True) if protected else (False,)):

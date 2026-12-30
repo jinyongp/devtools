@@ -150,6 +150,7 @@ def run(binary, probe=None):
                 ("doctor project none", ["doctor", "--project-only", "--bundle", "none", "--check"]),
                 ("doctor plain", ["doctor", "plain", "--check"]),
                 ("doctor injected", ["doctor", "injected", "--check"]),
+                ("values list", ["values", "list"]),
                 ("values inspect none", ["values", "inspect", "--bundle", "none"]),
                 ("values inspect all", ["values", "inspect"]),
                 ("values uses", ["values", "uses"]),

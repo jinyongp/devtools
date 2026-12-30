@@ -7,7 +7,7 @@
 설치본의 기능은 [version·schema 확인 방법](README.md#check-feature-availability)을 따른다.
 
 - [프로젝트 연결](#profile과-프로젝트-연결), [env 만들기](#env-생성과-삭제).
-- [일반 변수](#일반-변수-variable--var), [secret 등록](#민감한-변수-secret--sec), [dotenv 가져오기](#기존-dotenv-파일-가져오기-import).
+- [일반 변수](#일반-변수-variable--var), [secret 등록](#민감한-변수-secret--sec), [함께 보기](#변수와-secret-함께-보기-values-list), [dotenv 가져오기](#기존-dotenv-파일-가져오기-import).
 - [값 묶음](#재사용할-값-묶음-bundle), [메타데이터와 사용처](#값-메타데이터와-사용처-values).
 - [직접·이름 명령 실행](#프로젝트-명령-command), [추가 인자 전달](#이름-명령에-추가-인자-전달).
 
@@ -109,7 +109,7 @@ profile에는 모든 env가 공유하는 공통 값과 env별 값이 있다. env
 | 등록 | 공통 값을 쓴다. | local의 값을 쓴다. |
 | 조회 | 공통 값만 조회한다. | 공통 값과 local 값을 합친 최종 상태를 조회한다. |
 
-Linux/macOS의 `env list`, `variable list/get`(`var`), `secret list`(`sec`)는
+Linux/macOS의 `env list`, `variable list/get`(`var`), `secret list`(`sec`), `values list`는
 잠금 파일이 준비되어 있고 복구가 필요 없는 기존 저장소를 읽기 전용 샌드박스에서
 조회할 수 있다. 잠금을 생략하지 않으며 writer와 대기·배제 규칙을 공유한다.
 초기화·복구에 쓰기가 필요하면 실패한다. 오류의 `facts.state`와 `value_write` remedy를
@@ -312,6 +312,31 @@ secret에는 값을 명령 인자로 넘기는 `--value`를 제공하지 않는�
 수동 잠금이나 암호 세션 만료 뒤에는 명시 해제가 필요하다. 파일·stdin 입력은 secret 값을 에이전트가 직접 읽거나 명령 문자열에 포함할 필요 없이 등록하는 경로다.
 
 키의 종류는 profile 단위로 고정한다. 같은 키를 어떤 env에서는 var, 다른 env에서는 sec로 취급하지 않는다. env는 값만 덮어쓴다.
+
+## 변수와 secret 함께 보기: values list
+
+`var list`와 `sec list`는 한 종류씩 보여준다. `values list`는 env에 어떤 값이 있는지
+두 종류를 한 목록으로 보여준다.
+
+```sh
+# 공통 variable과 secret
+devtools values list
+
+# local에서 실제로 쓰는 값: 공통 값과 local 값을 합친 최종 상태
+devtools values list --env local
+```
+
+```text
+Kind      Key ↑         Source  Overrides
+secret    API_TOKEN     common  No
+secret    DATABASE_URL  env     No
+variable  LOG_LEVEL     env     Yes
+```
+
+`Source`는 값이 있는 영역이다. `common`은 공통 값, `env`는 선택한 env의 값이며 `Overrides`는
+그 값이 공통 값을 덮어쓰는지를 나타낸다. 값은 variable도 보여주지 않으므로 필요하면
+`var get`으로 읽는다. vault가 잠겨 있어도 조회할 수 있다. 값 하나를 등록하거나 제거할 때는
+`var`와 `sec`를 사용한다.
 
 ## 기존 dotenv 파일 가져오기: import
 

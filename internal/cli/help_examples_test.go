@@ -57,7 +57,7 @@ func TestReviewedExamplesCoverEveryCanonicalCommand(t *testing.T) {
 			count++
 		}
 	}
-	if count != 365 {
+	if count != 367 {
 		t.Fatal("reviewed example inventory changed without a contract update", count)
 	}
 }

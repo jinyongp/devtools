@@ -81,6 +81,10 @@ func collectionFor(name string) *collectionContract {
 		names("key")
 		c.Query.Filters["source"] = "source"
 		columns("key", "source", "overrides")
+	case "values list":
+		names("key")
+		c.Query.Filters["source"] = "source"
+		columns("kind", "key", "source", "overrides")
 	case "env list":
 		names("")
 		columns("name")

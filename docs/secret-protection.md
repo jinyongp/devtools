@@ -159,7 +159,7 @@ profile 본문의 인증은 다르다. public-only profile 본문은 서명하�
 `integrity_verified:false`를 유지한다. secret을 전부 unset해도 한번 sealed가 된
 profile을 자동으로 평문으로 되돌리지 않는다.
 
-Linux/macOS의 준비된 저장소에서 `env list`, `variable list/get`과 `secret list`는
+Linux/macOS의 준비된 저장소에서 `env list`, `variable list/get`, `secret list`와 `values list`는
 기존 유지보수 잠금을 읽기 전용으로 획득한다. 이 메타데이터 조회는 키 세션을 열거나
 유휴 시간을 연장하지 않는다. 보호 root·복구 포인터 검사는 유지하며 초기화·복구에
 쓰기가 필요하면 샌드박스 안에서 실패할 수 있다. 비밀값 반환이나 인증 완료를 뜻하지 않는다.

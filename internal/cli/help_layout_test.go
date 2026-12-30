@@ -64,6 +64,7 @@ func TestSubcommandHelpFollowsWorkflowsIncludingAliasScopes(t *testing.T) {
 		"vault":            {"status", "init", "unlock", "lock", "recover"},
 		"proxy hosts":      {"status", "recover", "preview", "apply", "remove"},
 		"proxy":            {"list", "add", "up", "down", "rm", "status", "start", "restart", "stop", "run", "ca"},
+		"values":           {"list", "inspect", "uses", "revision", "request", "status", "pull", "push", "unlink", "runner", "execution"},
 		"values execution": {"prepare", "approve", "deliver", "report"},
 		"task validation":  {"basis", "record", "accept"},
 		"task workstream":  {"spec", "plan", "check", "activate", "close"},

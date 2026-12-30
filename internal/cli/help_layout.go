@@ -45,7 +45,8 @@ var helpSections = map[string][]helpSection{
 		{"Certificates & hosts", "ca trust untrust hosts"},
 	},
 	"values": {
-		{"Inspect & edit", "inspect uses revision request"},
+		{"Inspect & edit", "list inspect uses revision request"},
+		{"External providers", "status pull push unlink"},
 		{"Approved execution", "runner execution"},
 	},
 }

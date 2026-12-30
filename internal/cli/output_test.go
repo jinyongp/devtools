@@ -87,7 +87,7 @@ func TestJSONQueryEnvelopes(t *testing.T) {
 	}
 	app := testApp(t)
 	for _, args := range [][]string{
-		{"command", "list"}, {"env", "list"}, {"variable", "list"}, {"secret", "list"},
+		{"command", "list"}, {"env", "list"}, {"variable", "list"}, {"secret", "list"}, {"values", "list"},
 		{"port", "list"}, {"instance", "list"}, {"process", "list"}, {"proxy", "list"}, {"profile", "list"},
 		{"task", "list"}, {"task", "workstream", "list"}, {"task", "validation", "list"},
 		{"cleanup", "archives"},

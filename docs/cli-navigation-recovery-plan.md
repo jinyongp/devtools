@@ -131,7 +131,7 @@ serve 선언이 모두 없는 build/check 명령까지 Not started 서비스로 
 | task history | 기존 target / action, workstream, query | 발생 시각 desc |
 | task workstream history | 기존 workstream target / action, query | 발생 시각 desc |
 | task checkpoint list | 기존 run target / checkpoint 종류 | 발생 시각 desc |
-| variable list, secret list | 현재 유효 key metadata / profile, env, source, query | name; 값 내용 검색 없음 |
+| variable list, secret list, values list | 현재 유효 key metadata / profile, env, source, query | name; 값 내용 검색 없음 |
 | env list, bundle list | 현재 정의 / profile, query | name; 없는 시각 필터 없음 |
 | command list | 현재 선언 / dir, query | name; exec 원문 검색 없음 |
 | port list | 현재 할당 / profile, dir, instance, service, protocol, query | 서비스/포트 |

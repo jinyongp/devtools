@@ -168,6 +168,7 @@ func TestDynamicCompletion(t *testing.T) {
 		{[]string{"bundle", "rename", "dev-bundle", ""}, nil},
 		{[]string{"bundle", "set", "new", "--key", ""}, []string{"LOCAL_ONLY", "TOKEN", "_LEVEL"}},
 		{[]string{"bundle", "set", "new", "--key", "TOKEN", "--key", ""}, []string{"LOCAL_ONLY", "_LEVEL"}},
+		{[]string{"values", "list", "--profile", "other", "--env", ""}, []string{"other"}},
 		{[]string{"values", "inspect", "--bundle", ""}, []string{"all", "dev-bundle", "none"}},
 		{[]string{"command", "explain", "web", "--bundle=d"}, []string{"--bundle=dev-bundle"}},
 		{[]string{"run", "--bundle", ""}, []string{"all", "dev-bundle", "none"}},

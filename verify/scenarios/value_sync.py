@@ -212,6 +212,8 @@ try:
     assert link['remote']['project'] == 'shop-b2' and link['remote']['env'] == 'dev' and link['env'] == ''
     assert [(key['key'], key['kind'], key['state']) for key in link['keys']] == [
         ('PUBLIC_URL', 'variable', 'unchanged'), ('TOKEN', 'secret', 'unchanged')], link
+    assert [(item['kind'], item['key']) for item in api('values', 'list')['items']] == [
+        ('variable', 'PUBLIC_URL'), ('secret', 'TOKEN')]
     run_app(SECRET)
 
     # A push sends the vault change through a private pipe.

@@ -22,6 +22,7 @@ secret list
 env list
 command list
 bundle list
+values list
 values uses
 values execution list
 task list
@@ -48,7 +49,7 @@ cleanup archives
 | task / workstream | existing selected profile; title | repeated states OR; existing completion/scope; created/updated |
 | validation | existing selected profile/workstream; title | recorded result, scope; actual created/updated |
 | current / history / checkpoint | existing profile and target | run/task/workstream/action; actual event times |
-| variable / secret | profile/env; key only | source; no value search or invented time |
+| variable / secret / values list | profile/env; key only | source; no value search or invented time |
 | env / bundle / command | profile or project; name only | no invented state or time |
 | port / instance | project/profile/instance; service or alias | protocol/location state where real; no mtime inference |
 | proxy | project/profile or explicit global; host/route | listener and observed route state; preserve global semantics |

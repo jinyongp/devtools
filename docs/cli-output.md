@@ -37,6 +37,7 @@ Protocol 31은 vault의 값을 외부 공급자와 주고받는 `values pull`, `
 `values status`, `values unlink`를 추가합니다. 새 오류 코드는 `provider_*`, `sync_conflict`,
 `value_not_supported`, `key_still_in_vault`, `push_incomplete`, `push_outcome_unknown`입니다.
 [외부 공급자에서 값 받기](cli-contract.md#외부-공급자에서-값-받기-values-pull)를 따릅니다.
+`values list`는 variable과 secret을 한 목록으로 조회합니다.
 기존 명령에서는 저장소 오류만 달라집니다. 디스크가 가득 찼거나 쓰기가 막힌 경우
 메시지 끝에 [원인 문장](#저장소-오류의-원인-문장)이 붙고, `retry`는
 `after_dependency_change`, `remedies`는 그 원인을 푸는 다음 행동입니다.
@@ -288,6 +289,7 @@ text 렌더 실패 시 기존 오류는 전체 escaped public 진단과 원 종�
 | `values execution status/list` | 각각 `profile`·`item`, `profile`·`items`·`next_cursor` |
 | `values runner address` | `root_id`, `vault_id`, `runner_id`, `instance_id`, `endpoint`, `protocol`, `redaction_protocol` |
 | `values runner show/register/unregister` | `profile: ""`, `item`; 변경에는 `changed`, `replayed` 추가 |
+| `values list` | `variable list`, `secret list`와 같은 형태; `items`에 두 종류가 함께 있고 각 항목의 `kind`로 구분 |
 | `values inspect`, `values uses` | 각각 `profile`·`env`·`selection`·`values`, `profile`·`items`; 원문 없는 관찰 보고서 |
 | `values pull`, `values push` | `profile`, `env`, `provider`, `remote`, `link_created`, `dry_run`, `applicable`, `changed`, 값 없는 `items`(`key`·`kind`·`state`·`action`·`reason`), `next_actions`; 해당하면 `warnings` |
 | `values status` | `profile`, `complete`, 연결별 `items`(`provider`·`env`·`remote`·`last_synced_at`과 값 없는 `keys`), `next_actions`; vault가 잠겨 있으면 `complete: false` |

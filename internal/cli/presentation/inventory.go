@@ -28,6 +28,8 @@ func inventoryLayoutFor(d Definition, view string) inventoryLayout {
 		}
 	case "variable list", "secret list":
 		l.optional = []int{2}
+	case "values list":
+		l.optional = []int{3}
 	case "bundle list":
 		l.columns = []ViewColumn{{"name", "Bundle", ""}, {"value_ids", "Keys", "count"}, {"bundle_id", "Bundle ID", ""}}
 		l.optional = []int{1}

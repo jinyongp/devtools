@@ -282,6 +282,10 @@ var reviewedExamples = map[string][]helpExample{
 		{Purpose: "All selected inputs", Command: "devtools values inspect"},
 		{Purpose: "Named bundle and environment", Command: "devtools values inspect --profile my-app --env staging --bundle frontend"},
 	},
+	"values list": {
+		{Purpose: "Common variables and secrets", Command: "devtools values list"},
+		{Purpose: "What an environment uses, with inherited common values", Command: "devtools values list --env staging"},
+	},
 	"values pull": {
 		{Purpose: "First pull, choosing the provider project and environment", Command: "devtools values pull infisical --remote-project my-project --remote-env dev"},
 		{Purpose: "Pull what changed at the provider", Command: "devtools values pull infisical"},

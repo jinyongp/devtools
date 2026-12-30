@@ -49,7 +49,7 @@ func TestQueryCacheOptionOnlyOnQueries(t *testing.T) {
 			}
 		}
 	}
-	if count != 36 {
+	if count != 37 {
 		t.Fatal("query-only option coverage", count)
 	}
 	out.Reset()

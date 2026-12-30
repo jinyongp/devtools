@@ -35,7 +35,7 @@ Windows AppContainer의 생성·검증은 같은 사용자·SYSTEM·해당 컨�
 shared 상태에서 복구가 필요하면 잠금을 놓고 exclusive로 다시 검사한다.
 동일 잠금의 승격을 기다리며 교착시키지 않는다. 잠금 대기는 호출 context의 취소를 따른다.
 
-Linux/macOS의 `env list`, `variable list/get`(`var`), `secret list`(`sec`)는
+Linux/macOS의 `env list`, `variable list/get`(`var`), `secret list`(`sec`), `values list`는
 `AcquireQuery`로 기존 `lock.turnstile`과 `lock`을 읽기 전용으로 열고 같은 shared flock을 잡는다.
 기존 저장소가 정상이고 복구할 transaction이 없으면 쓰기 접근 없이 조회한다.
 잠금 누락은 기존 `AcquireShared`의 초기화 경로로, pending/orphan은 잠금을 놓은 뒤

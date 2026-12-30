@@ -55,6 +55,10 @@ func metadataSchema() map[string]any {
 	return object(map[string]any{"key": stringSchema(), "kind": map[string]any{"enum": []string{"variable", "secret"}}, "source": map[string]any{"enum": []string{"common", "env"}}, "overrides": map[string]any{"type": "boolean"}}, "key", "kind", "source", "overrides")
 }
 
+func valueListSchema() map[string]any {
+	return object(map[string]any{"profile": stringSchema(), "items": arraySchema(metadataSchema()), "integrity_verified": boolSchema()}, "profile", "items", "integrity_verified")
+}
+
 func changedSchema() map[string]any {
 	return object(map[string]any{"profile": stringSchema(), "changed": map[string]any{"type": "boolean"}, "warnings": warningsSchema()}, "profile", "changed")
 }
@@ -97,7 +101,7 @@ func (a *App) registerTools() {
 				guardMutation(&command, action == "set")
 			}
 			if action == "list" {
-				command.Output = object(map[string]any{"profile": stringSchema(), "items": map[string]any{"type": "array", "items": metadataSchema()}, "integrity_verified": map[string]any{"type": "boolean"}}, "profile", "items", "integrity_verified")
+				command.Output = valueListSchema()
 			}
 			if action == "get" {
 				command.Output = object(map[string]any{"profile": stringSchema(), "value": stringSchema(), "metadata": metadataSchema(), "integrity_verified": map[string]any{"type": "boolean"}}, "profile", "value", "metadata", "integrity_verified")
@@ -108,6 +112,13 @@ func (a *App) registerTools() {
 			a.commands = append(a.commands, command)
 		}
 	}
+	a.commands = append(a.commands, Command{
+		Name: "values list", Description: "List variables and secrets together in the selected profile scope. Values are never returned.",
+		Options: profileOptions(true), Output: valueListSchema(),
+		Run: func(ctx context.Context, streams IO, request Request) (any, *protocol.Error) {
+			return a.valueCommand(ctx, streams, request, "", "list")
+		},
+	})
 	for _, action := range []string{"create", "list", "remove"} {
 		command := Command{Name: "env " + action, Description: action + " environments in the selected profile.", Options: profileOptions(false), Output: changedSchema()}
 		if action != "list" {

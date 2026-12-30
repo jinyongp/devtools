@@ -203,7 +203,7 @@ func (a *App) commandSummary(name string) string {
 		"backup":                  "Back up and restore profile data.",
 		"cleanup":                 "Preview and clean up stored data.",
 		"bundle":                  "Group values for scoped execution.",
-		"values":                  "Inspect value inputs and approve external execution.",
+		"values":                  "List values, share them with external providers, and approve external execution.",
 		"vault":                   "Configure and control local key protection.",
 		"expose":                  "Share local endpoints through exposure providers.",
 		"values execution":        "Prepare, approve, deliver, and report external execution inputs.",

@@ -190,6 +190,7 @@ func effective(e *entry, env string) (string, string, bool) {
 	return "", "", false
 }
 
+// List returns the keys that have a value in env. An empty kind selects both.
 func (s *State) List(kind Kind, env string) ([]Metadata, *protocol.Error) {
 	if err := s.CheckEnv(env); err != nil {
 		return nil, err
@@ -197,8 +198,8 @@ func (s *State) List(kind Kind, env string) ([]Metadata, *protocol.Error) {
 	items := []Metadata{}
 	for key, e := range s.Keys {
 		_, source, exists := effective(e, env)
-		if e.Kind == kind && exists {
-			items = append(items, Metadata{Key: key, Kind: kind, Source: source, Overrides: source == "env" && e.Common != nil})
+		if (kind == "" || e.Kind == kind) && exists {
+			items = append(items, Metadata{Key: key, Kind: e.Kind, Source: source, Overrides: source == "env" && e.Common != nil})
 		}
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Key < items[j].Key })

@@ -8,6 +8,7 @@
 | Credential | `secret` / `sec` |
 | Environment override | `env` and `--env` |
 | Repeated subset of var/sec keys | `bundle` |
+| See variables and secrets of an env together, without values | `values list` (protocol 31); older builds: `var list` and `secret list` |
 | Inspect selected inputs or changed deliveries | `values inspect/uses` |
 | Share values with an external provider | `values pull/push/status/unlink` |
 | Port or local URL | `bind`; see [ports.md](ports.md) |

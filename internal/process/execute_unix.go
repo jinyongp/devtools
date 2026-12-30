@@ -50,6 +50,7 @@ func ExecuteOwned(ctx context.Context, args []string, dir string, env []string, 
 	command.Args[0] = args[0]
 	command.Dir, command.Env = absolute, env
 	command.Stdin, command.Stdout, command.Stderr = in, out, diagnostic
+	command.ExtraFiles = inheritedFiles(ctx)
 	tty := executionTTY(ctx, in)
 	interactive := tty != nil
 	if interactive {

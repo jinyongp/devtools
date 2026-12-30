@@ -146,7 +146,7 @@ func Unlink(ctx context.Context, store Store, provider, env string, keys []strin
 				failed.Remote = *result.Remote
 			}
 			stopped = failed
-			return errStopped
+			return stopUpdate()
 		}
 		for _, item := range result.Items {
 			delete(link.Records, item.Key)

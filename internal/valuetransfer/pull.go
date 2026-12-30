@@ -62,7 +62,7 @@ func Pull(ctx context.Context, store Store, provider valuesync.Source, r PullReq
 			result.Items, err = r.plan(*target, *state, remote)
 		}
 		if stopped = err; err != nil {
-			return errStopped
+			return stopUpdate()
 		}
 		for _, item := range result.Items {
 			if item.Action == valuesync.Add || item.Action == valuesync.Update {
@@ -84,8 +84,11 @@ func Pull(ctx context.Context, store Store, provider valuesync.Source, r PullReq
 	return result, nil
 }
 
-// errStopped ends the update. The caller returns the real cause instead.
-var errStopped = protocol.NewError("sync_conflict", "The transfer was stopped.", 3, nil)
+// stopUpdate ends the update. The caller returns the real cause instead. The
+// store adds details to the error it returns, so every update needs its own.
+func stopUpdate() *protocol.Error {
+	return protocol.NewError("sync_conflict", "The transfer was stopped.", 3, nil)
+}
 
 func (r PullRequest) plan(link valuesync.Link, state values.SyncState, remote map[string]valuesync.RemoteValue) ([]Item, error) {
 	request := valuesync.Request{Operation: valuesync.Pull, Keys: r.Keys, All: r.All, Overwrite: r.Overwrite, Unusable: map[string]valuesync.Reason{}}

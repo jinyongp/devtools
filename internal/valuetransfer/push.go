@@ -124,7 +124,7 @@ func saveLink(ctx context.Context, store Store, env string, link valuesync.Link,
 	_, failure := store.UpdateSync(ctx, env, func(state *values.SyncState, _ *values.Editor) *protocol.Error {
 		target, err := current(&state.Links, link, created)
 		if stopped = err; err != nil {
-			return errStopped
+			return stopUpdate()
 		}
 		record(target, items, synced)
 		return nil

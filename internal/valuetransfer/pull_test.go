@@ -449,6 +449,48 @@ func (s failingStore) UpdateSync(ctx context.Context, env string, change func(*v
 	})
 }
 
+// watchedStore keeps the errors that ended an update.
+type watchedStore struct {
+	values.ModernStore
+	ended *[]*protocol.Error
+}
+
+func (s watchedStore) UpdateSync(ctx context.Context, env string, change func(*values.SyncState, *values.Editor) *protocol.Error) (bool, *protocol.Error) {
+	changed, failure := s.ModernStore.UpdateSync(ctx, env, change)
+	*s.ended = append(*s.ended, failure)
+	return changed, failure
+}
+
+// The store writes the profile and environment into an error it returns, so two
+// transfers that stop at the same time must not share one.
+func TestStoppedTransfersDoNotShareAnError(t *testing.T) {
+	store := newStore(t)
+	set(t, store, values.Secret, "A", "", "mine")
+	p := newProvider(map[string]string{"A": "theirs"})
+	pull(t, store, p, PullRequest{Place: shop})
+	ended := []*protocol.Error{}
+	watched := watchedStore{store, &ended}
+	for range 2 {
+		var blocked *BlockedError
+		if _, err := Pull(context.Background(), watched, p, PullRequest{All: true}); !errors.As(err, &blocked) {
+			t.Fatalf("the pull was not stopped: %v", err)
+		}
+		if _, err := Unlink(context.Background(), watched, p.Name(), "", []string{"TYPO"}); !errors.As(err, &blocked) {
+			t.Fatalf("the unlink was not stopped: %v", err)
+		}
+	}
+	seen := map[*protocol.Error]bool{}
+	for _, failure := range ended {
+		if failure == nil || seen[failure] {
+			t.Fatalf("%d updates ended with a shared or missing error", len(ended))
+		}
+		seen[failure] = true
+	}
+	if len(seen) != 4 {
+		t.Fatalf("%d updates", len(seen))
+	}
+}
+
 func TestPullKeepsEverythingWhenSavingFails(t *testing.T) {
 	store := newStore(t)
 	set(t, store, values.Secret, "A", "", "before")

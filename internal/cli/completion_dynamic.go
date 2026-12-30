@@ -622,6 +622,12 @@ func (a *App) completionNames(source string, query completionQuery) []string {
 		if source == "shared-key" || source == "removed-key" {
 			return store.CompletionSharedKeys(selected["env"], source == "removed-key")
 		}
+		if source == "value-key" && query.Command.Name == "values push" {
+			// A push takes only values stored in the environment itself.
+			variables, _ := store.CompletionNames(values.Variable, selected["env"], true)
+			secrets, _ := store.CompletionNames(values.Secret, selected["env"], true)
+			return append(variables, secrets...)
+		}
 		if source == "value-key" {
 			// Bundles contain shared IDs, independent of environment overrides.
 			names, _ := store.CompletionValueNames()

@@ -243,11 +243,13 @@ func (v valueSync) pullActions(result valuetransfer.Result, preview bool) []prot
 	actions := []protocol.Remedy{}
 	pending, unshared := false, false
 	var deleted []string
+	kinds := map[string]bool{}
 	for _, item := range result.Items {
 		pending = pending || item.Action != valuesync.Unchanged && item.Action != valuesync.Skip
 		unshared = unshared || item.State == valuesync.SameName && item.Action == valuesync.Unchanged
 		if item.State == valuesync.RemoteDeleted && item.Action == valuesync.Unchanged {
 			deleted = append(deleted, "--key", item.Key)
+			kinds[string(item.Kind)+" unset"] = true
 		}
 	}
 	if preview && pending {
@@ -258,7 +260,7 @@ func (v valueSync) pullActions(result valuetransfer.Result, preview bool) []prot
 		actions = append(actions, v.local("Preview sharing the keys that exist on both sides.", "read", v.argv("pull", preview, "--all", "--dry-run")))
 	}
 	if deleted != nil {
-		actions = append(actions, v.local("Put the deleted keys back in "+v.provider.Title()+", or remove them from the vault with secret unset.", "value_write", v.argv("push", false, deleted...)))
+		actions = append(actions, v.local("Put the deleted keys back in "+v.provider.Title()+", or remove them from the vault with "+strings.Join(slices.Sorted(maps.Keys(kinds)), " and ")+".", "value_write", v.argv("push", false, deleted...)))
 	}
 	return actions
 }

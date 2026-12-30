@@ -227,7 +227,7 @@ name).
 Next: Preview sharing the keys that exist on both sides.
   devtools values pull infisical --all --dry-run
 Put the deleted keys back in Infisical, or remove them from the vault with
-secret unset.
+variable unset.
   devtools values push infisical --key PUBLIC_URL`)
 
 	source.set("A", canarySyncValue+"4", "NEW_KEY", canarySyncValue)

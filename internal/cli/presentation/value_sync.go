@@ -62,6 +62,8 @@ func syncReason(reason, provider string) string {
 		return provider + " imports it from another place"
 	case "expired":
 		return "the value has expired"
+	case "inherited":
+		return "only common has a value"
 	}
 	return ""
 }

@@ -33,6 +33,7 @@ type Reason string
 const (
 	NotInRemote  Reason = "not_in_remote"
 	NotInVault   Reason = "not_in_vault"
+	Inherited    Reason = "inherited" // the environment only takes the value over from common
 	NotShared    Reason = "not_shared"
 	StillInVault Reason = "key_still_in_vault"
 

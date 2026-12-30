@@ -254,7 +254,7 @@ func (v valueSync) rejectedFailure(rejected []valuetransfer.Item, facts map[stri
 		}
 	case valuesync.NotInVault:
 		problem = " not in the vault"
-		next = v.local("List the keys in the vault.", "read", v.vaultArgv("values", "inspect"))
+		next = v.local("List the keys in the vault.", "read", v.vaultArgv("values", "list"))
 		if v.command == "unlink" {
 			// Such a key was shared and then removed from the vault.
 			deleted := []string{}
@@ -263,6 +263,19 @@ func (v valueSync) rejectedFailure(rejected []valuetransfer.Item, facts map[stri
 			}
 			next = v.local("Preview deleting it from "+title+", or bring it back with values pull --key.", "read", v.argv("push", false, append(deleted, "--dry-run")...))
 		}
+	case valuesync.Inherited:
+		common := v
+		common.request.Options = map[string]string{"profile": v.request.Options["profile"]}
+		selection := []string{}
+		for _, item := range rejected {
+			selection = append(selection, "--key", item.Key)
+		}
+		preview := "Preview pushing the common value instead."
+		if len(rejected) > 1 {
+			preview = "Preview pushing the common values instead."
+		}
+		return v.newFailure(code, string(reason), "after_input_change", countKeys(len(rejected), "comes", "come")+" from common, not from "+v.request.Options["env"]+". Nothing was changed.", facts,
+			v.local(preview, "read", common.argv("push", false, append(selection, "--dry-run")...)))
 	case valuesync.NotShared:
 		problem = " not shared with " + title
 		next = v.local("List the shared keys.", "read", v.argv("status", false))

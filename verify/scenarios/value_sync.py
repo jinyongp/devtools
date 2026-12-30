@@ -241,6 +241,9 @@ try:
         ('Esc cancel', DOWN + DOWN + ENTER), ('New project name [demo]: ', '\r'), ('Esc cancel', DOWN + ENTER)])
     assert 'Link demo (staging)' in text and 'Environment: prod' in text and 'No changes to Infisical.' in text, text
     api('secret', 'set', 'ONLY', '--env', 'staging', '--stdin', input=SECRET)
+    failure = api('values', 'push', '--env', 'staging', '--key', 'TOKEN', code=3, error='key_not_found')
+    assert failure['details']['reason'] == 'inherited', failure
+    assert api(*failure['details']['remedies'][0]['argv'][1:])['env'] == ''
     api('values', 'push', '--env', 'staging', '--key', 'ONLY')
     assert remote('id-demo/prod') == {'ONLY': SECRET}
     api('values', 'push', '--env', 'staging', '--delete', 'ONLY', code=3, error='key_still_in_vault')

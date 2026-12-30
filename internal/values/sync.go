@@ -26,10 +26,12 @@ type SyncValue struct {
 
 // SyncState holds what a pull or push compares with the remote. A key has one
 // kind in the whole profile, so Kinds also names keys of other environments.
+// Inherited names keys that the environment only takes over from common.
 type SyncState struct {
-	Values map[string]SyncValue
-	Kinds  map[string]Kind
-	Links  valuesync.Links
+	Values    map[string]SyncValue
+	Kinds     map[string]Kind
+	Inherited map[string]bool
+	Links     valuesync.Links
 }
 
 // linkEdit carries links through a value update. The committed file must still
@@ -149,11 +151,14 @@ func openLinks(ctx context.Context, raw []byte, master *vault.Material, vaultID,
 }
 
 func (s *SyncState) read(p *vault.Profile, m *vault.Mutation, env string) error {
-	s.Values, s.Kinds = map[string]SyncValue{}, map[string]Kind{}
+	s.Values, s.Kinds, s.Inherited = map[string]SyncValue{}, map[string]Kind{}, map[string]bool{}
 	for _, value := range p.Values {
 		s.Kinds[value.Name] = Kind(value.Kind)
 		for _, slot := range value.Slots {
 			if slot.Env != env {
+				if slot.Env == "" {
+					s.Inherited[value.Name] = true
+				}
 				continue
 			}
 			text, _, err := m.Value(value.Name, env)
@@ -161,6 +166,9 @@ func (s *SyncState) read(p *vault.Profile, m *vault.Mutation, env string) error 
 				return err
 			}
 			s.Values[value.Name] = SyncValue{Kind: Kind(value.Kind), Text: text, ExpiresAt: slot.ExpiresAt}
+		}
+		if _, own := s.Values[value.Name]; own {
+			delete(s.Inherited, value.Name)
 		}
 	}
 	return nil

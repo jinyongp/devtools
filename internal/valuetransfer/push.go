@@ -188,6 +188,9 @@ func (r PushRequest) plan(link valuesync.Link, state values.SyncState, remote ma
 				refused = append(refused, next)
 			}
 		}
+		if next.Reason == valuesync.NotInVault && state.Inherited[next.Key] {
+			next.Reason = valuesync.Inherited
+		}
 		items = append(items, next)
 	}
 	if blocked {

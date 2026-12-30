@@ -549,6 +549,10 @@ devtools values push --delete OLD_KEY
 뒤 공급자에서 바뀌었으면 `--overwrite`가 있어야 바꾼다. 이런 키가 하나라도 있으면 아무것도
 보내지 않고 `sync_conflict`로 끝난다.
 
+`--env`로 고른 env에서는 그 env에 직접 저장한 값만 올린다. 공통 값을 물려받는 키는 `--all`에
+들어가지 않으며, `--key`로 고르면 `key_not_found`(`reason: "inherited"`)로 끝나고 공통 값을
+올리는 명령을 안내한다.
+
 삭제는 `--delete KEY`로만 옮긴다. 공유하던 키를 vault에서 먼저 지워야 하며, 마지막으로 맞춘 뒤
 공급자의 값이 바뀌었으면 `--overwrite`가 필요하다. Infisical에서 공유 값을 지우면 그 키에 둔
 개인 override도 함께 사라진다.
@@ -855,7 +859,7 @@ var·sec 목록의 `items`와 var 조회의 `metadata`에는 `key`, `kind`, `sou
 | --- | --- |
 | `env_not_found` | 선택한 env 생성 필요 |
 | `env_not_empty` | 삭제할 env에 직접 설정한 값이 남아 있음 |
-| `key_not_found` | 선택한 범위에 조회할 일반 변수 값이 없음. `values pull`·`values push`에서는 고른 키가 가져올 쪽에 없거나(`not_in_remote`, `not_in_vault`) 공유한 적이 없음(`not_shared`) |
+| `key_not_found` | 선택한 범위에 조회할 일반 변수 값이 없음. `values pull`·`values push`에서는 고른 키가 가져올 쪽에 없거나(`not_in_remote`, `not_in_vault`), 고른 env가 공통 값을 물려받기만 하거나(`inherited`), 공유한 적이 없음(`not_shared`) |
 | `kind_conflict` | 해당 키가 다른 종류로 등록되어 있음 |
 | `storage_error` | 전역 저장소 접근 또는 권한 확인 실패 |
 | `invalid_storage` | 저장 데이터 형식 오류 |

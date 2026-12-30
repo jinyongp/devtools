@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -89,6 +90,10 @@ DEBUG  Empty values are not accepted
 
 Next: Change the values, or leave these keys out.`, append(push, "--key", "CERT", "--key", "DEBUG")...)
 
+	syncText(t, app, 0, "env", "create", "local")
+	if code, _, diagnostic := invoke(t, app, canarySyncValue, "secret", "set", "LOCAL_ONLY", "--env", "local", "--stdin"); code != 0 {
+		t.Fatal(diagnostic)
+	}
 	source.set("API_TOKEN", canarySyncValue+"3")
 	setSecret(t, app, "API_TOKEN", canarySyncValue+"4")
 	screen("conflict", 3, `
@@ -109,7 +114,23 @@ Key       State
 TYPO_KEY  Not found
 
 Next: List the keys in the vault.
-  devtools values inspect`, append(push, "--key", "TYPO_KEY")...)
+  devtools values list`, append(push, "--key", "TYPO_KEY")...)
+	screen("inherited", 3, `
+Error: 2 keys come from common, not from local. Nothing was changed.
+
+Profile      demo
+Environment  local
+Remote       devtools-test / prod
+
+Key        Reason
+API_TOKEN  Only common has a value
+DB_URL     Only common has a value
+
+Next: Preview pushing the common values instead.
+  devtools values push infisical --key API_TOKEN --key DB_URL --dry-run`, append(push, "--env", "local", "--remote-project", "devtools-test-2p-dg", "--remote-env", "prod", "--key", "DB_URL", "--key", "API_TOKEN")...)
+	if got := app.dynamicCandidates([]string{"values", "push", "--env", "local", "--key", ""}); !slices.Equal(got, []string{"LOCAL_ONLY"}) {
+		t.Errorf("completion of a key to push from local: %q", got)
+	}
 	screen("still in the vault", 3, `
 Error: 1 key is still in the vault. Nothing was changed.
 {scope}

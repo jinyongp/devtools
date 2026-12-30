@@ -41,7 +41,7 @@ func Pull(ctx context.Context, store Store, provider valuesync.Source, r PullReq
 		return Result{}, err
 	}
 	done := progress.Begin(ctx, "Reading values from "+provider.Title())
-	remote, err := provider.Read(ctx, link.Remote, false)
+	remote, err := readRemote(ctx, provider, link.Remote, false)
 	done()
 	if err != nil {
 		return Result{}, &RemoteError{Remote: link.Remote, Linked: !created, Err: err}

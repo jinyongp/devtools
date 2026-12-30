@@ -90,6 +90,11 @@ if action == 'delete':
     for key in argv[argv.index('--yes') + 1:argv.index('--type=shared')]:
         del values[key]
     finish(out=[])
+if state.get('accept') == 0:  # as Infisical Cloud answers above its limit
+    del state['accept']
+    finish(1, notice='error: unable to retrieve secrets [status-code=429] [message="Rate limit exceeded. Please try again in 1 seconds"]')
+if 'accept' in state:
+    state['accept'] -= 1
 given = dict(item.split('=@', 1) for item in argv if '=@' in item)
 if action == 'create' and set(given) & set(values):
     refuse('secret_exists')
@@ -250,6 +255,18 @@ try:
     api('secret', 'unset', 'ONLY', '--env', 'staging')
     api('values', 'push', '--env', 'staging', '--delete', 'ONLY')
     assert remote('id-demo/prod') == {}
+
+    # One command sends every key, even when the provider limits requests.
+    many = {f'KEY_{number}': 'many' for number in range(25)}
+    (project / 'many.env').write_text(''.join(f'{key}={value}\n' for key, value in many.items()))
+    api('import', '--file', 'many.env', '--env', 'staging')
+    state = remote()
+    state['accept'] = 1
+    state_file.write_text(json.dumps(state))
+    assert len(api('values', 'push', '--env', 'staging', '--all')['items']) == 25
+    assert 'accept' not in remote() and remote('id-demo/prod') == many
+    for key in many:
+        api('secret', 'unset', key, '--env', 'staging')
 
     # A locked vault still shows where values go.
     api('vault', 'lock')

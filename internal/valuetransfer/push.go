@@ -72,7 +72,7 @@ func Push(ctx context.Context, store Store, provider valuesync.Provider, r PushR
 	}
 	for attempt := 1; ; attempt++ {
 		done := progress.Begin(ctx, "Reading values from "+provider.Title())
-		remote, err := provider.Read(ctx, link.Remote, true)
+		remote, err := readRemote(ctx, provider, link.Remote, true)
 		done()
 		if err != nil {
 			return Result{}, &RemoteError{Remote: link.Remote, Linked: !created, Err: err}
@@ -86,7 +86,7 @@ func Push(ctx context.Context, store Store, provider valuesync.Provider, r PushR
 		if r.Preview || err != nil {
 			return result, err
 		}
-		transfer := outgoing{provider: provider, remote: link.Remote, state: state}
+		transfer := outgoing{provider: provider, remote: link.Remote, state: state, before: remote}
 		stopped := transfer.send(ctx, result.Items)
 		if stopped != nil && len(stopped.Done)+len(stopped.Unknown) == 0 {
 			switch {
@@ -211,6 +211,7 @@ type outgoing struct {
 	provider valuesync.Provider
 	remote   valuesync.Remote
 	state    values.SyncState
+	before   map[string]valuesync.RemoteValue // what the decisions are based on
 }
 
 type batch struct {
@@ -238,20 +239,17 @@ func (o outgoing) send(ctx context.Context, items []Item) *PushError {
 		return nil
 	}
 	stopped := &PushError{Remote: o.remote, Deletes: batches[0].action == valuesync.Delete}
+	batches = o.sendAll(ctx, stopped, batches, total)
 	var uncertain []string
-	for i, next := range batches {
-		if stopped.Err = o.apply(ctx, next, len(stopped.Done), total); stopped.Err != nil {
-			if errors.Is(stopped.Err, valuesync.ErrMoved) && !stopped.Deletes {
-				stopped.Pending = next.keys
-			} else {
-				uncertain = next.keys
-			}
-			for _, later := range batches[i+1:] {
-				stopped.Pending = append(stopped.Pending, later.keys...)
-			}
-			break
+	if stopped.Err != nil {
+		if errors.Is(stopped.Err, valuesync.ErrMoved) && !stopped.Deletes {
+			stopped.Pending = batches[0].keys
+		} else {
+			uncertain = batches[0].keys
 		}
-		stopped.Done = append(stopped.Done, next.keys...)
+		for _, later := range batches[1:] {
+			stopped.Pending = append(stopped.Pending, later.keys...)
+		}
 	}
 	if stopped.Err != nil && ctx.Err() != nil {
 		stopped.Unknown, stopped.Err = uncertain, ctx.Err()
@@ -261,15 +259,16 @@ func (o outgoing) send(ctx context.Context, items []Item) *PushError {
 		return nil // a deleted key may still be visible, imported from another place
 	}
 	reading := progress.Begin(ctx, "Checking the values in "+o.provider.Title())
-	remote, err := o.provider.Read(ctx, o.remote, false)
-	reading()
-	arrived := func(key string) bool {
-		there, exists := remote[key]
-		if stopped.Deletes {
-			return !exists
-		}
-		return exists && there.Text == o.state.Values[key].Text
+	var remote map[string]valuesync.RemoteValue
+	var err error
+	if stopped.Err == nil {
+		remote, err = readRemote(ctx, o.provider, o.remote, false)
+	} else {
+		// Waiting again would not finish the push.
+		remote, err = o.provider.Read(ctx, o.remote, stopped.Deletes)
 	}
+	reading()
+	arrived := func(key string) bool { return o.arrived(remote, key, stopped.Deletes) }
 	switch {
 	case err != nil:
 		// The provider accepted the earlier batches, so only this one is open.
@@ -297,6 +296,71 @@ func (o outgoing) send(ctx context.Context, items []Item) *PushError {
 	slices.Sort(stopped.Done)
 	slices.Sort(stopped.Pending)
 	return stopped
+}
+
+// sendAll sends the batches one after another and waits when the provider
+// limits requests. It returns the batches that are left when stopped.Err is set.
+func (o outgoing) sendAll(ctx context.Context, stopped *PushError, batches []batch, total int) []batch {
+	for stalls := 0; len(batches) > 0; {
+		next := batches[0]
+		if stopped.Err = o.apply(ctx, next, len(stopped.Done), total); stopped.Err == nil {
+			stopped.Done, batches, stalls = append(stopped.Done, next.keys...), batches[1:], 0
+			continue
+		}
+		if stalls == maxStalls {
+			return batches
+		}
+		again, err := waitForLimit(ctx, o.provider.Title(), fmt.Sprintf(" (%d/%d)", len(stopped.Done), total), stopped.Err)
+		if err != nil {
+			stopped.Err = err
+		}
+		if !again {
+			return batches
+		}
+		// Part of the batch may have arrived, and somebody else had time to
+		// change the rest.
+		remote, err := readRemote(ctx, o.provider, o.remote, stopped.Deletes)
+		if err != nil {
+			stopped.Err = err
+			return batches
+		}
+		var left []string
+		for _, key := range next.keys {
+			if o.arrived(remote, key, stopped.Deletes) {
+				stopped.Done, stalls = append(stopped.Done, key), -1
+			} else {
+				left = append(left, key)
+			}
+		}
+		stalls++
+		if batches = batches[1:]; len(left) > 0 {
+			batches = append([]batch{{next.action, left}}, batches...)
+		}
+		for _, later := range batches {
+			if slices.ContainsFunc(later.keys, func(key string) bool { return o.moved(remote, key) }) {
+				stopped.Err = valuesync.ErrMoved
+				return batches
+			}
+		}
+		stopped.Err = nil
+	}
+	return nil
+}
+
+// arrived reports whether the provider holds the result of this push.
+func (o outgoing) arrived(remote map[string]valuesync.RemoteValue, key string, deleted bool) bool {
+	there, exists := remote[key]
+	if deleted {
+		return !exists || there.Imported // from another place, under the deleted value
+	}
+	return exists && there.Text == o.state.Values[key].Text
+}
+
+// moved reports whether the provider changed a key that is still to be sent.
+func (o outgoing) moved(remote map[string]valuesync.RemoteValue, key string) bool {
+	now, exists := remote[key]
+	was, existed := o.before[key]
+	return exists != existed || now.Text != was.Text
 }
 
 func (o outgoing) apply(ctx context.Context, next batch, done, total int) error {

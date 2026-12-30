@@ -83,6 +83,8 @@ and never contact the provider, so pull before a run that needs newer values.
   `values push --delete KEY` removes it at the provider, for everyone who uses it.
 - `push_incomplete` lists pushed and remaining keys; run the same command again to
   finish. On `push_outcome_unknown`, preview before pushing again.
+- Pull and push wait for the provider's request limit and then continue. Infisical Cloud
+  takes about 100 new keys a minute, so allow a large first push several minutes.
 - `value_not_supported` names values the provider cannot store unchanged, such as empty
   values or `${...}` references. Leave them in the vault.
 - `values unlink` forgets the link and keeps both sides' values. Links are per PC,

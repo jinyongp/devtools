@@ -421,7 +421,7 @@ func requestFailure(got result, host string) error {
 		case code == "403" || code == "404":
 			return accessDenied()
 		case code == "429":
-			return unavailable(valuesync.RateLimited)
+			return &valuesync.Failure{Code: valuesync.Unavailable, Reason: valuesync.RateLimited, Program: program, RetryAfter: retryAfter(got.notice)}
 		case code[0] == '5':
 			return unavailable(valuesync.ServerError)
 		}
@@ -436,6 +436,25 @@ func requestFailure(got result, host string) error {
 		return unavailable(valuesync.Offline)
 	}
 	return unavailable(valuesync.InvalidResponse)
+}
+
+// limitWindow is the period in which Infisical Cloud counts requests.
+const limitWindow = time.Minute
+
+var retryNotice = regexp.MustCompile(`try again in (\d+) seconds?`)
+
+// retryAfter reads how long the server refuses requests. A longer time than
+// its window has another cause, which waiting would only hide.
+func retryAfter(notice []byte) time.Duration {
+	match := retryNotice.FindSubmatch(notice)
+	if match == nil {
+		return limitWindow
+	}
+	wait, err := time.ParseDuration(string(match[1]) + "s")
+	if err != nil || wait > limitWindow {
+		return 0
+	}
+	return max(wait, time.Second)
 }
 
 // referencePattern matches what the server replaces when a value is read.

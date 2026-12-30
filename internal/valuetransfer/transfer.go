@@ -116,7 +116,7 @@ func (p Place) matches(remote valuesync.Remote) bool {
 
 // choose finds the named place among those the account can use.
 func choose(ctx context.Context, provider valuesync.Source, guide Guide, host string, place Place) (valuesync.Remote, error) {
-	projects, err := provider.Projects(ctx, host)
+	projects, err := patiently(ctx, provider.Title(), func() ([]valuesync.Project, error) { return provider.Projects(ctx, host) })
 	if err != nil {
 		return valuesync.Remote{}, err
 	}

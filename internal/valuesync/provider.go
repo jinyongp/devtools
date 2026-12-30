@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"time"
 )
 
 // Source reads from one external service. Comparing, deciding, storing and
@@ -77,6 +78,9 @@ type Failure struct {
 	Required string   // the version needed, for a missing or outdated CLI
 	Fix      []string // the external command that resolves it, if there is one
 	Help     string   // where to read more when no command fits
+	// RetryAfter is how long the service refuses requests, when it limits them
+	// for a short time only.
+	RetryAfter time.Duration
 }
 
 func (f *Failure) Error() string { return f.Code + ": " + f.Reason }

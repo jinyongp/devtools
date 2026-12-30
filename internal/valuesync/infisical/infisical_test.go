@@ -131,6 +131,24 @@ func TestReadFailures(t *testing.T) {
 	}
 }
 
+func TestRetryAfter(t *testing.T) {
+	for message, want := range map[string]time.Duration{
+		"Rate limit exceeded. Please try again in 32 seconds": 32 * time.Second,
+		"Rate limit exceeded. Please try again in 1 second":   time.Second,
+		"Rate limit exceeded. Please try again in 0 seconds":  time.Second,
+		"Rate limit exceeded. Please try again in 60 seconds": time.Minute,
+		"Rate limit exceeded":                                 time.Minute, // the documented window
+		"Please try again in 61 seconds":                      0,
+		"Please try again in 99999999999999999999 seconds":    0,
+	} {
+		s := &scripted{answers: map[string]result{"export": failed(1, "[Response Code: 429 Too Many Requests] [Message: "+message+"]")}}
+		_, err := CLI{run: s.run}.Read(context.Background(), remote, false)
+		if got := failure(t, err); got.Reason != valuesync.RateLimited || got.RetryAfter != want {
+			t.Errorf("%s: %+v, want %s", message, got, want)
+		}
+	}
+}
+
 func TestSignIn(t *testing.T) {
 	const eu = "https://eu.infisical.com"
 	session := func(status, domain string) result {

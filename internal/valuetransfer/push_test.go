@@ -462,6 +462,9 @@ func TestRandomTransfersBetweenTwoComputers(t *testing.T) {
 				interrupted := random.IntN(5) == 0
 				if interrupted {
 					p.onWrite = func(keys []string) (int, error) {
+						if random.IntN(2) == 0 {
+							return random.IntN(len(keys) + 1), limitedFor(time.Microsecond)
+						}
 						return random.IntN(len(keys) + 1), &valuesync.Failure{Code: valuesync.Unavailable, Reason: valuesync.Timeout}
 					}
 				}

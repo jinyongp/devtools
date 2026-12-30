@@ -488,7 +488,8 @@ func (a *App) Run(ctx context.Context, args []string, streams IO) int {
 		}
 		if _, ok := err.Details["target"]; !ok {
 			target := map[string]any{"kind": strings.ReplaceAll(strings.Fields(selected.Name)[0], "-", "_"), "name": selected.Name}
-			if len(request.Args) > 0 {
+			// A provider is where values go, not what the command is about.
+			if len(request.Args) > 0 && selected.Arguments[0].Name != "provider" {
 				target["name"] = request.Args[0]
 			}
 			for _, key := range []string{"profile", "env", "bundle", "dir"} {

@@ -19,6 +19,8 @@ import (
 type Store interface {
 	ReadSync(ctx context.Context, env string) (values.SyncState, *protocol.Error)
 	UpdateSync(ctx context.Context, env string, change func(*values.SyncState, *values.Editor) *protocol.Error) (bool, *protocol.Error)
+	// DiscardLinks removes a links record that cannot be read.
+	DiscardLinks(ctx context.Context) (bool, *protocol.Error)
 	// LockSync keeps a second transfer of the same profile waiting.
 	LockSync(ctx context.Context) (release func(), failure *protocol.Error)
 }

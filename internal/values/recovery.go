@@ -79,6 +79,12 @@ func Recover(e *protocol.Error, root, profile, env, requestID string, scope prot
 	case "request_conflict":
 		e.Details["retry"] = "inspect_first"
 		action = protocol.LocalAction([]string{"devtools", "values", "request", "show", requestID, "--profile", profile}, nil, "Inspect saved request metadata. A lost response requires the original UUID and identical input; a new intent requires a state review and a new UUID.", "read")
+	case "invalid_storage":
+		if !LinksUnreadable(e) {
+			return
+		}
+		e.Details["retry"] = "after_dependency_change"
+		action = protocol.LocalAction([]string{"devtools", "values", "unlink", "--profile", profile}, nil, "Forget all links of this profile, then pull or push again to link.", "value_write")
 	default:
 		// Vault failures keep their store-aware guidance in one table.
 		guidance, known := vaultGuidance[e.Code]

@@ -38,21 +38,37 @@ type SyncState struct {
 // equal the bytes the decision was based on.
 type linkEdit struct {
 	loaded        bool
+	discard       bool // the file cannot be read and goes away
 	original      []byte
 	before, after valuesync.Links
 }
 
-func (l linkEdit) changed() bool { return l.loaded && !l.before.Equal(l.after) }
+func (l linkEdit) changed() bool { return l.loaded && (l.discard || !l.before.Equal(l.after)) }
+
+const reasonLinksUnreadable = "links_unreadable"
+
+// errLinksUnreadable reports a links file whose content cannot be used. The
+// profile is read before its links, so the vault and its key are fine.
+var errLinksUnreadable = errors.New(reasonLinksUnreadable)
+
+// LinksUnreadable reports whether DiscardLinks resolves the failure.
+func LinksUnreadable(failure *protocol.Error) bool {
+	return failure != nil && failure.Details["reason"] == reasonLinksUnreadable
+}
+
+func linksError(err error) error {
+	if errors.Is(err, vault.ErrIntegrity) || errors.Is(err, vault.ErrInvalid) {
+		return errLinksUnreadable
+	}
+	return err
+}
 
 func (s ModernStore) readLinksHeld(profileID string) ([]byte, error) {
 	raw, err := maintenance.Read(filepath.Join(s.root(), filepath.FromSlash(valuesync.LinksPath(profileID))), vault.MaxDocumentBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
-	if err != nil {
-		return nil, vault.ErrRecovery
-	}
-	return raw, nil
+	return raw, err
 }
 
 // SyncOutline is the readable part of the links and the kinds of all keys.
@@ -90,6 +106,7 @@ func (s ModernStore) OutlineSync(ctx context.Context, env string) (outline SyncO
 	raw, err := s.readLinksHeld(p.ID)
 	if err == nil && raw != nil {
 		outline.Links, err = valuesync.Inspect(raw, p.ID)
+		err = linksError(err)
 	}
 	if err != nil {
 		return SyncOutline{}, VaultError(ctx, err)
@@ -147,7 +164,8 @@ func openLinks(ctx context.Context, raw []byte, master *vault.Material, vaultID,
 	if raw == nil {
 		return valuesync.Links{}, nil
 	}
-	return valuesync.Open(ctx, master, vaultID, profileID, raw)
+	links, err := valuesync.Open(ctx, master, vaultID, profileID, raw)
+	return links, linksError(err)
 }
 
 func (s *SyncState) read(p *vault.Profile, m *vault.Mutation, env string) error {
@@ -226,6 +244,16 @@ func (s ModernStore) ReadSync(ctx context.Context, env string) (state SyncState,
 // another command changes either after the read, change runs again with the
 // new state, so it must decide from its argument alone.
 func (s ModernStore) UpdateSync(ctx context.Context, env string, change func(*SyncState, *Editor) *protocol.Error) (bool, *protocol.Error) {
+	return s.updateSync(ctx, env, false, change)
+}
+
+// DiscardLinks removes a links file that cannot be read, and with it the links
+// of every environment. It keeps a readable file and all values.
+func (s ModernStore) DiscardLinks(ctx context.Context) (bool, *protocol.Error) {
+	return s.updateSync(ctx, "", true, func(*SyncState, *Editor) *protocol.Error { return nil })
+}
+
+func (s ModernStore) updateSync(ctx context.Context, env string, discard bool, change func(*SyncState, *Editor) *protocol.Error) (bool, *protocol.Error) {
 	if !project.ValidProfile(s.Profile) {
 		return false, protocol.NewError("invalid_argument", "Invalid profile identifier.", 2, nil)
 	}
@@ -237,7 +265,7 @@ func (s ModernStore) UpdateSync(ctx context.Context, env string, change func(*Sy
 	for attempt := 0; ; attempt++ {
 		retry := false
 		changed, failure := s.updateOnce(ctx, func(editor *Editor) (bool, *protocol.Error) {
-			state, err := s.loadSync(ctx, editor, env)
+			state, err := s.loadSync(ctx, editor, env, discard)
 			if err != nil {
 				return false, VaultError(ctx, err)
 			}
@@ -257,7 +285,7 @@ func (s ModernStore) UpdateSync(ctx context.Context, env string, change func(*Sy
 	}
 }
 
-func (s ModernStore) loadSync(ctx context.Context, editor *Editor, env string) (SyncState, error) {
+func (s ModernStore) loadSync(ctx context.Context, editor *Editor, env string, discard bool) (SyncState, error) {
 	var state SyncState
 	if editor.master == nil {
 		return state, vault.ErrKeyMissing
@@ -272,10 +300,13 @@ func (s ModernStore) loadSync(ctx context.Context, editor *Editor, env string) (
 		return state, err
 	}
 	// Two separate copies: the caller edits one of them.
-	if editor.links.before, err = openLinks(ctx, editor.links.original, editor.master, editor.vaultID, editor.source.ID); err != nil {
-		return state, err
+	editor.links.before, err = openLinks(ctx, editor.links.original, editor.master, editor.vaultID, editor.source.ID)
+	if discard && errors.Is(err, errLinksUnreadable) {
+		editor.links.discard, err = true, nil
+	} else if err == nil {
+		state.Links, err = openLinks(ctx, editor.links.original, editor.master, editor.vaultID, editor.source.ID)
 	}
-	if state.Links, err = openLinks(ctx, editor.links.original, editor.master, editor.vaultID, editor.source.ID); err != nil {
+	if err != nil {
 		return state, err
 	}
 	editor.links.loaded = true
@@ -304,6 +335,10 @@ func (s ModernStore) linkFilesHeld(ctx context.Context, editor *Editor) (map[str
 		}
 	} else {
 		before, err := openLinks(ctx, current, editor.master, editor.vaultID, id)
+		if errors.Is(err, errLinksUnreadable) {
+			// No link in it can be used, so it must not keep the environment.
+			return nil, nil
+		}
 		if err != nil {
 			return nil, err
 		}

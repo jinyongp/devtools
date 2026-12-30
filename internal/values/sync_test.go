@@ -238,11 +238,64 @@ func TestChangedLinksFileStopsSync(t *testing.T) {
 	if err := os.WriteFile(path, bytes.Replace(raw, []byte("remote.example"), []byte("other1.example"), 1), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, failure := s.ReadSync(context.Background(), ""); failure == nil || failure.Code != vault.ErrIntegrity.Error() {
+	if _, failure := s.ReadSync(context.Background(), ""); !LinksUnreadable(failure) || failure.Code != "invalid_storage" {
 		t.Errorf("read: %v", failure)
 	}
-	if _, failure := s.UpdateSync(context.Background(), "", func(*SyncState, *Editor) *protocol.Error { t.Error("change ran"); return nil }); failure == nil || failure.Code != vault.ErrIntegrity.Error() {
+	if _, failure := s.UpdateSync(context.Background(), "", func(*SyncState, *Editor) *protocol.Error { t.Error("change ran"); return nil }); !LinksUnreadable(failure) {
 		t.Errorf("update: %v", failure)
+	}
+}
+
+func TestUnreadableLinksCanBeDiscarded(t *testing.T) {
+	ctx := context.Background()
+	s, _, _ := syncStore(t)
+	setValue(t, s, Secret, "TOKEN", "", "kept")
+	updateSync(t, s, "", func(state *SyncState, _ *Editor) *protocol.Error {
+		state.Links = append(state.Links, link("", map[string]string{"TOKEN": "kept"}), link("local", nil))
+		return nil
+	})
+	path, intact := linksFile(t, s)
+	if changed, failure := s.DiscardLinks(ctx); changed || failure != nil {
+		t.Fatalf("a readable file: %v, %v", changed, failure)
+	}
+	if _, raw := linksFile(t, s); !bytes.Equal(raw, intact) {
+		t.Fatal("a readable file changed")
+	}
+	if err := os.WriteFile(path, []byte("damaged"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, failure := s.OutlineSync(ctx, ""); !LinksUnreadable(failure) {
+		t.Errorf("outline: %v", failure)
+	}
+	// The environment goes away although its link cannot be read.
+	if _, failure := s.Mutate(ctx, Change{Action: "env.remove", Env: "local"}, nil); failure != nil {
+		t.Errorf("remove an environment: %v", failure)
+	}
+	if _, raw := linksFile(t, s); string(raw) != "damaged" {
+		t.Errorf("removing an environment changed the file to %q", raw)
+	}
+	if changed, failure := s.DiscardLinks(ctx); !changed || failure != nil {
+		t.Fatalf("discard: %v, %v", changed, failure)
+	}
+	if _, raw := linksFile(t, s); raw != nil {
+		t.Errorf("file after discard: %q", raw)
+	}
+	if state := readSync(t, s, ""); len(state.Links) != 0 || state.Values["TOKEN"].Text != "kept" {
+		t.Errorf("after discard: %+v", state)
+	}
+}
+
+func TestSyncNamesInheritedKeys(t *testing.T) {
+	s, _, _ := syncStore(t)
+	setValue(t, s, Secret, "COMMON", "", "1")
+	setValue(t, s, Secret, "BOTH", "", "1")
+	setValue(t, s, Secret, "BOTH", "local", "2")
+	setValue(t, s, Secret, "OWN", "local", "2")
+	if state := readSync(t, s, "local"); !state.Inherited["COMMON"] || state.Inherited["BOTH"] || state.Inherited["OWN"] {
+		t.Errorf("inherited in local: %v", state.Inherited)
+	}
+	if state := readSync(t, s, ""); len(state.Inherited) != 0 {
+		t.Errorf("inherited in common: %v", state.Inherited)
 	}
 }
 

@@ -293,7 +293,7 @@ text 렌더 실패 시 기존 오류는 전체 escaped public 진단과 원 종�
 | `values inspect`, `values uses` | 각각 `profile`·`env`·`selection`·`values`, `profile`·`items`; 원문 없는 관찰 보고서 |
 | `values pull`, `values push` | `profile`, `env`, `provider`, `remote`, `link_created`, `dry_run`, `applicable`, `changed`, 값 없는 `items`(`key`·`kind`·`state`·`action`·`reason`), `next_actions`; 해당하면 `warnings` |
 | `values status` | `profile`, `complete`, 연결별 `items`(`provider`·`env`·`remote`·`last_synced_at`과 값 없는 `keys`), `next_actions`; vault가 잠겨 있으면 `complete: false` |
-| `values unlink` | `profile`, `env`, `provider`, `unlinked`, `changed`, 공유를 멈춘 `items`(`key`·`kind`), `next_actions`; 연결이 있었으면 `remote` |
+| `values unlink` | `profile`, `env`, `provider`, `unlinked`, `changed`, 공유를 멈춘 `items`(`key`·`kind`), `next_actions`; 연결이 있었으면 `remote`. `changed`가 true인데 `remote`가 없으면 읽을 수 없는 연결 기록을 통째로 지운 것 |
 | `proxy` 목록·상태·변경 | `items`, `item`, 또는 `item`·`changed`·`replayed` |
 | `dashboard`·`dashboard start`, status, stop | 각각 `item`·`changed`, `item`, `changed` |
 | `backup keygen/configure/create`, inspect | 각각 `item`·`changed`, `item` |

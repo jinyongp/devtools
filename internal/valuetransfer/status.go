@@ -2,6 +2,7 @@ package valuetransfer
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"time"
@@ -90,12 +91,21 @@ type Unlinked struct {
 	Remote *valuesync.Remote // nil without a link
 	Whole  bool              // the link itself is gone, not only some keys
 	Items  []Item
+	// Discarded is set when the record of all links could not be read. The
+	// links of every environment are gone with it.
+	Discarded bool
 }
 
 // Unlink forgets the link of env, or stops sharing only the named keys. No
 // value changes, and the provider is not asked.
 func Unlink(ctx context.Context, store Store, provider, env string, keys []string) (result Unlinked, err error) {
 	_, release, err := begin(ctx, store, env, false)
+	var unreadable *protocol.Error
+	if len(keys) == 0 && errors.As(err, &unreadable) && values.LinksUnreadable(unreadable) {
+		if result.Discarded, err = discard(ctx, store); err == nil {
+			_, release, err = begin(ctx, store, env, false)
+		}
+	}
 	if err != nil {
 		return result, err
 	}
@@ -150,4 +160,17 @@ func Unlink(ctx context.Context, store Store, provider, env string, keys []strin
 		return Unlinked{}, failure
 	}
 	return result, nil
+}
+
+func discard(ctx context.Context, store Store) (bool, error) {
+	release, failure := store.LockSync(ctx)
+	if failure != nil {
+		return false, failure
+	}
+	defer release()
+	discarded, failure := store.DiscardLinks(ctx)
+	if failure != nil {
+		return false, failure
+	}
+	return discarded, nil
 }

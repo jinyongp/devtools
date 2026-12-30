@@ -35,7 +35,7 @@ func (a *App) registerValueLinks() {
 		Description: "Forget the link to a provider, or stop sharing selected keys. Values in the vault and at the provider are kept.",
 		Arguments:   []Argument{a.providerArgument()},
 		Options: append(profileOptions(true), Option{
-			Name: "key", Repeatable: true, Pattern: values.KeyPattern, Completion: completeSharedKey, Description: "Stop sharing only this key; repeat for each key. Omission removes the link of the environment.",
+			Name: "key", Repeatable: true, Pattern: values.KeyPattern, Completion: completeSharedKey, Description: "Stop sharing only this key; repeat for each key. Omission removes the link of the environment, or every link of the profile when their record cannot be read.",
 		}),
 		Output: object(map[string]any{
 			"profile": stringSchema(), "env": stringSchema(), "provider": stringSchema(), "remote": remoteSchema(), "unlinked": boolSchema(), "changed": boolSchema(),
@@ -120,9 +120,13 @@ func (a *App) unlinkValues(ctx context.Context, _ IO, request Request) (any, *pr
 	for _, item := range result.Items {
 		items = append(items, map[string]any{"key": item.Key, "kind": item.Kind})
 	}
+	changed, actions := result.Remote != nil || result.Discarded, []protocol.Remedy{}
+	if result.Discarded {
+		actions = append(actions, v.local("Link "+v.provider.Title()+" again by pulling from it.", "value_write", v.argv("pull", false)))
+	}
 	out := map[string]any{
-		"profile": v.store.Profile, "env": env, "provider": v.provider.Name(), "unlinked": result.Whole && result.Remote != nil,
-		"changed": result.Remote != nil, "items": items, "next_actions": []protocol.Remedy{},
+		"profile": v.store.Profile, "env": env, "provider": v.provider.Name(), "unlinked": result.Whole && changed,
+		"changed": changed, "items": items, "next_actions": actions,
 	}
 	if result.Remote != nil {
 		out["remote"] = result.Remote

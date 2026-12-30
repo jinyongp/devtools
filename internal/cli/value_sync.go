@@ -109,6 +109,10 @@ func (a *App) valueSync(ctx context.Context, command string, request Request) (v
 	} else {
 		// One linked provider needs no name. More than one would be a guess.
 		outline, failure := v.store.OutlineSync(ctx, request.Options["env"])
+		if command == "unlink" && values.LinksUnreadable(failure) {
+			// Unlinking removes the whole record, so any provider will do.
+			name, failure = a.valueProviders[0].Name(), nil
+		}
 		if failure != nil {
 			return v, failure
 		}

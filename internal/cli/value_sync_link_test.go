@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -103,6 +105,37 @@ Unlinked Infisical.
 No longer shared: DB_URL, OLD_KEY.
 
 Values in the vault and in Infisical were kept.`, "values", "unlink")
+	syncText(t, app, 0, "values", "pull", "infisical", "--remote-project", "id-1", "--remote-env", "dev")
+	calls = source.calls
+	profiles, _ := app.dataDirectory()
+	records, err := filepath.Glob(filepath.Join(filepath.Dir(profiles), "value-links", "*.json"))
+	if err != nil || len(records) != 1 {
+		t.Fatal(records, err)
+	}
+	if err = os.WriteFile(records[0], []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"values", "status"}, {"values", "pull"}, {"values", "push", "infisical", "--dry-run"}, {"values", "unlink", "--key", "DB_URL"}} {
+		screen("damaged record", 3, `
+Error: The record of linked providers cannot be read. Vault values are not
+affected.
+
+Profile      demo
+Environment  common
+
+Next: Forget all links of this profile, then pull or push again to link.
+  devtools values unlink --profile demo`, args...)
+	}
+	screen("unlink a damaged record", 0, `
+Removed the unreadable record of linked providers.
+
+Profile  demo
+
+No environment of this profile is linked now. Values in the vault and at the
+provider were kept.
+
+Next: Link Infisical again by pulling from it.
+  devtools values pull infisical --profile demo`, "values", "unlink", "--profile", "demo")
 	if source.calls != calls {
 		t.Error("status or unlink contacted the provider")
 	}

@@ -267,6 +267,18 @@ try:
     assert remote()['values'] == before
     run_app(SECRET)
     assert api('values', 'pull', 'infisical', '--remote-project', 'docs-a1', '--remote-env', 'dev')['link_created'] is True
+
+    # A damaged record of the links stops a transfer, not the values.
+    before = remote()['values']
+    record, = (home / 'state').rglob('value-links/*.json')
+    record.write_text(record.read_text().replace('docs-a1', 'else-a1'))
+    api('env', 'remove', 'staging')
+    failure = api('values', 'push', '--dry-run', code=3, error='invalid_storage')
+    run_app(SECRET)
+    gone = api(*failure['details']['remedies'][0]['argv'][1:])
+    assert gone['unlinked'] is True and 'remote' not in gone and not record.exists(), gone
+    assert remote()['values'] == before
+    assert api('values', 'pull', 'infisical', '--remote-project', 'docs-a1', '--remote-env', 'dev')['link_created'] is True
 finally:
     subprocess.run([str(binary), *root, 'vault', 'lock'], cwd=project, env=env, capture_output=True, timeout=30)
 print('Installed value pull, push, status and unlink verified with a person and without one')

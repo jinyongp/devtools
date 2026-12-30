@@ -290,6 +290,9 @@ func VaultError(ctx context.Context, err error) *protocol.Error {
 	if errors.Is(err, profilekey.ErrMigrationRequired) || errors.As(err, &inner) && inner.Code == "migration_required" {
 		return storageupgrade.Required("values")
 	}
+	if errors.Is(err, errLinksUnreadable) {
+		return protocol.NewError("invalid_storage", "The record of linked providers cannot be read. Vault values are not affected.", 3, map[string]any{"reason": reasonLinksUnreadable, "effects": "none"})
+	}
 	code := "storage_error"
 	for _, known := range vault.KnownErrors() {
 		if errors.Is(err, known) {

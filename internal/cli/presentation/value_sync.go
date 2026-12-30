@@ -146,13 +146,19 @@ func unlinkView(data map[string]any) cliui.Document {
 		keys = append(keys, text(item["key"]))
 	}
 	message := "Stopped sharing " + countedKeys(len(keys)) + " with " + provider + "."
+	remote, _ := data["remote"].(map[string]any)
 	switch {
 	case data["changed"] == false:
 		message = provider + " is not linked."
+	case remote == nil:
+		// Without a remote the record itself was unreadable and went away.
+		return cliui.NewDocument(append([]cliui.Block{outcomeHeading("Removed the unreadable record of linked providers."),
+			cliui.Fields(cliui.Field{Label: cliui.Literal("Profile"), Value: cliui.Literal(text(data["profile"]))}),
+			cliui.Paragraph(cliui.Words("No environment of this profile is linked now. Values in the vault and at the provider were kept.")),
+		}, inventoryActionNotes(data)...)...)
 	case data["unlinked"] == true:
 		message = "Unlinked " + provider + "."
 	}
-	remote, _ := data["remote"].(map[string]any)
 	blocks := []cliui.Block{outcomeHeading(message), syncScope(text(data["profile"]), text(data["env"]), name, remote, false)}
 	if len(keys) > 0 {
 		blocks = append(blocks, cliui.Paragraph(cliui.Words("No longer shared: "+strings.Join(keys, ", ")+".")))

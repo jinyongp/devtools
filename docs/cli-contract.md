@@ -606,6 +606,10 @@ devtools values unlink
 보고 다시 받기 때문이다. 이런 키는 `values push --delete`로 공급자에서도 지우거나
 `values pull --key`로 되살린다.
 
+연결 기록 파일이 손상되거나 바뀌면 네 명령이 모두 `invalid_storage`(`reason: "links_unreadable"`)로
+멈춘다. vault의 값과 다른 명령은 그대로 쓸 수 있다. 이때 `--key` 없는 `values unlink`는 기록
+전체를 지우므로 모든 env의 연결이 풀린다. 그다음 pull이나 push로 다시 연결한다.
+
 ## 프로젝트 명령: command
 
 `command`는 `devtools.toml`에 등록된 명령을 조회·확인·실행한다. `command list`는 이름과 `exec`, `inject`, `env`, `serve`, `selection`, `output`, `values_update` 요약을 이름순으로 반환하고, `command inspect NAME`은 해당 명령의 `bind`, project와 command 요구 사항을 합친 `requirements`, readiness 설정까지 보여준다. 다른 프로젝트를 조회할 때는 두 조회 명령에 `--dir PATH`를 지정할 수 있다.
@@ -862,7 +866,8 @@ var·sec 목록의 `items`와 var 조회의 `metadata`에는 `key`, `kind`, `sou
 | `key_not_found` | 선택한 범위에 조회할 일반 변수 값이 없음. `values pull`·`values push`에서는 고른 키가 가져올 쪽에 없거나(`not_in_remote`, `not_in_vault`), 고른 env가 공통 값을 물려받기만 하거나(`inherited`), 공유한 적이 없음(`not_shared`) |
 | `kind_conflict` | 해당 키가 다른 종류로 등록되어 있음 |
 | `storage_error` | 전역 저장소 접근 또는 권한 확인 실패 |
-| `invalid_storage` | 저장 데이터 형식 오류 |
+| `invalid_storage` | 저장 데이터 형식 오류. `details.reason`이 `links_unreadable`이면 공급자 연결 기록만 읽을 수 없음; `values unlink`로 지우고 다시 연결 |
+| `key_missing` | vault 키를 찾을 수 없음. `details.reason`이 `vault_uninitialized`면 아직 vault를 만들지 않음; remedies의 `vault init` 실행 |
 | `provider_not_linked` | 이 env에 연결한 공급자 위치가 없음; `facts.remote_choices`에서 골라 `--remote-project`와 `--remote-env` 지정. `details.reason`이 `project_not_created`면 공급자가 새 프로젝트를 만들지 않음 |
 | `provider_link_conflict` | 이미 연결된 위치와 다른 위치를 지정함; `facts.remote`가 현재 연결이며 `values unlink`로 해제 |
 | `provider_cli_missing` / `provider_cli_outdated` | 공급자의 공식 CLI가 없거나 `facts.expected_version`보다 오래됨; remedies의 설치·업데이트 명령 실행 |

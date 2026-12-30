@@ -3,40 +3,17 @@ package cli
 import (
 	"context"
 	"fmt"
-	"io"
-	"os"
-	"strings"
 
-	"github.com/jinyongp/devtools/internal/cli/presentation"
 	"github.com/jinyongp/devtools/internal/profiles"
-	"github.com/jinyongp/devtools/internal/progress"
 	"github.com/jinyongp/devtools/internal/project"
+	"github.com/jinyongp/devtools/internal/prompt"
 	"github.com/jinyongp/devtools/internal/protocol"
-	"golang.org/x/term"
 )
 
 const profileRules = "Use 1–128 ASCII letters, digits, dots, underscores, or hyphens; start with a letter or digit.\n"
-const maxTerminalResponseLength = 129
 
-func terminalResponseTooLong() *protocol.Error {
-	return protocol.NewError("invalid_argument", "The terminal response is too long.", 2, nil)
-}
-
-func hasTerminalStreams(streams IO) bool {
-	if !interactive(streams) {
-		return false
-	}
-	for _, stream := range []any{streams.Out, streams.Err} {
-		file, ok := stream.(*os.File)
-		if !ok || !term.IsTerminal(int(file.Fd())) {
-			return false
-		}
-	}
-	return true
-}
-
-func readProfileLine(ctx context.Context, streams IO, prompt string) (string, *protocol.Error) {
-	value, e := readTerminalLine(ctx, streams, prompt)
+func readProfileLine(ctx context.Context, streams IO, question string) (string, *protocol.Error) {
+	value, e := askLine(ctx, streams, question)
 	if e != nil {
 		switch e.Code {
 		case "input_required":
@@ -77,12 +54,12 @@ func (a *App) initDirectory(ctx context.Context, streams IO, r Request, director
 	if hasInteractive && hasNoninteractive {
 		return nil, argumentError("Choose either --interactive or --no-interactive.", "interactive")
 	}
-	terminal := hasTerminalStreams(streams) && r.OutputFormat == presentation.FormatText
-	if forced && !terminal {
+	conditions := questionConditions(streams, r)
+	conditions.Forced, conditions.Disabled = forced, disabled
+	if forced && !(conditions.Terminal && conditions.Text) {
 		return nil, argumentError("Interactive init requires terminal input, output, error, and text format.", "interactive")
 	}
-	ci := strings.ToLower(os.Getenv("CI"))
-	interactive := !disabled && terminal && (forced || !r.Agent && ci != "1" && ci != "true")
+	interactive := prompt.Allowed(conditions)
 	_, explicit := r.Options["profile"]
 	selected, failure := project.InspectInit(directory, r.Options["profile"], explicit)
 	if failure != nil {
@@ -113,15 +90,7 @@ func (a *App) initDirectory(ctx context.Context, streams IO, r Request, director
 				} else if invalid > 0 {
 					message = "Invalid profile name.\n" + profileRules
 				}
-				resume := progress.Suspend(ctx)
-				_, err := io.WriteString(streams.Err, message)
-				resume()
-				if err != nil {
-					return nil, initInputError("io_error", "Cannot write profile prompt.", 1)
-				}
-			}
-			if !project.ValidProfile(selected.Profile) || selected.ProfileSource == "prompt" && selected.Profile == "" {
-				value, e := readProfileLine(ctx, streams, "Profile name: ")
+				value, e := readProfileLine(ctx, streams, message+"Profile name: ")
 				if e != nil {
 					return nil, e
 				}
@@ -155,8 +124,8 @@ func (a *App) initDirectory(ctx context.Context, streams IO, r Request, director
 			if !interactive {
 				return nil, initCollision(selected.Profile)
 			}
-			prompt := fmt.Sprintf("Profile %q already exists.\nProjects using this name share values, secrets, and tasks.\n1) Use existing profile %q\n2) Choose another profile name\n3) Cancel\nChoice [3]: ", selected.Profile, selected.Profile)
-			choice, e := readProfileLine(ctx, streams, prompt)
+			question := fmt.Sprintf("Profile %q already exists.\nProjects using this name share values, secrets, and tasks.\n1) Use existing profile %q\n2) Choose another profile name\n3) Cancel\nChoice [3]: ", selected.Profile, selected.Profile)
+			choice, e := readProfileLine(ctx, streams, question)
 			if e != nil {
 				return nil, e
 			}

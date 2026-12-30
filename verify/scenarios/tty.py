@@ -100,7 +100,7 @@ if pid == 0:
     termios.tcsetattr(0, termios.TCSANOW, attrs)
     child_env = dict(env)
     for name in ("AI_AGENT", "CODEX_THREAD_ID", "CODEX_CI", "CLAUDECODE", "CLAUDE_CODE",
-                 "CURSOR_AGENT", "GEMINI_CLI", "OPENCODE", "OPENCODE_CLIENT"):
+                 "CURSOR_AGENT", "GEMINI_CLI", "OPENCODE", "OPENCODE_CLIENT", "CI"):
         child_env.pop(name, None)
     os.chdir(root)
     os.execvpe("bash", ["bash", "--noprofile", "--norc", "-i"], child_env)
@@ -337,6 +337,9 @@ try:
     send("AI_AGENT=1 devtools --format text proxy hosts recover\n")
     agent_recovery = read_until(prompt)
     assert b"Automated recovery requires --apply" in agent_recovery, agent_recovery
+    send("CI=true devtools --format text proxy hosts recover\n")
+    ci_recovery = read_until(prompt)
+    assert b"Automated recovery requires --apply" in ci_recovery, ci_recovery
     send("devtools --format text proxy hosts recover\n")
     idle_recovery = read_until(prompt)
     assert b"No pending hosts operation." in idle_recovery, idle_recovery

@@ -12,6 +12,7 @@ import (
 	"github.com/jinyongp/devtools/internal/network"
 	"github.com/jinyongp/devtools/internal/ports"
 	"github.com/jinyongp/devtools/internal/project"
+	"github.com/jinyongp/devtools/internal/prompt"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/proxy"
 )
@@ -36,7 +37,7 @@ func hostsFileChangesText(changes []hosts.FileMappingChange) string {
 }
 
 func canReviewHosts(streams IO, request Request) bool {
-	return !request.Agent && request.OutputFormat == presentation.FormatText && hasTerminalStreams(streams)
+	return prompt.Allowed(questionConditions(streams, request))
 }
 
 func (a *App) hostsRecoveryConfirmation(streams IO, request Request, continueWith string) func(context.Context, hosts.RecoveryStatus) *protocol.Error {
@@ -44,38 +45,36 @@ func (a *App) hostsRecoveryConfirmation(streams IO, request Request, continueWit
 		return nil
 	}
 	return func(ctx context.Context, status hosts.RecoveryStatus) *protocol.Error {
-		answer, e := readTerminalLine(ctx, streams, a.hostsRecoveryPrompt(status, continueWith))
+		confirmed, e := askConfirmation(ctx, streams, a.hostsRecoveryQuestion(status, continueWith))
 		if e != nil {
 			return e
 		}
-		switch strings.ToLower(strings.TrimSpace(answer)) {
-		case "y", "yes":
-			return nil
-		default:
+		if !confirmed {
 			return protocol.NewError("canceled", "Hosts recovery declined. Run the command again to review the pending change.", 130, nil)
 		}
+		return nil
 	}
 }
 
-func (a *App) hostsRecoveryPrompt(status hosts.RecoveryStatus, continueWith string) string {
-	prompt := "A hosts change is pending.\n"
+func (a *App) hostsRecoveryQuestion(status hosts.RecoveryStatus, continueWith string) string {
+	question := "A hosts change is pending.\n"
 	if ref := status.RouteRef; ref != nil && ref.Scope == "project" {
 		profile := a.profileNamesForDisplay().Resolve(ref.Profile).Name
-		prompt = fmt.Sprintf("A hosts change for %s/%s is pending.\n", profile, ref.Proxy)
+		question = fmt.Sprintf("A hosts change for %s/%s is pending.\n", profile, ref.Proxy)
 	}
 	if status.FileChanges != nil {
-		prompt += hostsFileChangesText(*status.FileChanges)
+		question += hostsFileChangesText(*status.FileChanges)
 	} else {
 		changes := make([]hosts.FileMappingChange, 0, len(status.Changes))
 		for _, change := range status.Changes {
 			changes = append(changes, change.FileMappingChange)
 		}
-		prompt += hostsChangesText(changes)
+		question += hostsChangesText(changes)
 	}
 	if status.RecoveryAction == "finalize" {
-		return prompt + "The hosts file already reflects this change. Record recovery" + continueWith + "? [y/N] "
+		return question + "The hosts file already reflects this change. Record recovery" + continueWith + "?"
 	}
-	return prompt + "Administrator approval may be required. Apply this change" + continueWith + "? [y/N] "
+	return question + "Administrator approval may be required. Apply this change" + continueWith + "?"
 }
 
 func hostsStatusGuidance(e *protocol.Error, invocation protocol.InvocationContext) *protocol.Error {
@@ -101,7 +100,7 @@ func (a *App) recoverHosts(ctx context.Context, streams IO, r Request) (any, *pr
 	hm.ConfirmRecovery = a.hostsRecoveryConfirmation(streams, r, "")
 	if hm.ConfirmRecovery == nil {
 		message := "Use a foreground terminal to confirm recovery, or use --apply from hosts status."
-		if r.Agent || r.OutputFormat == presentation.FormatJSON {
+		if r.Agent || prompt.InCI() || r.OutputFormat == presentation.FormatJSON {
 			message = "Automated recovery requires --apply from hosts status."
 		}
 		return nil, hostsStatusGuidance(protocol.NewError("invalid_argument", message, 2, nil), r.Invocation)

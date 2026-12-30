@@ -38,9 +38,13 @@ func archivePassphraseRequired(argv []string, label string) *protocol.Error {
 	})
 }
 
+func passphraseTooLarge() *protocol.Error {
+	return argumentError("Passphrase input is too large.", "")
+}
+
 func normalizeTransferPassphrase(data []byte) (string, *protocol.Error) {
 	if len(data) > transferPassphraseLimit {
-		return "", argumentError("Passphrase input is too large.", "")
+		return "", passphraseTooLarge()
 	}
 	if len(data) > 0 && data[len(data)-1] == '\n' {
 		data = data[:len(data)-1]

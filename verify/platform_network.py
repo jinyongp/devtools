@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from fixture_paths import create_fixture_directory
 
 
-def confirm_foreground_hosts_recovery(binary, project, env, change, approve, start_server=False, agent=False, overlong=False):
+def confirm_foreground_hosts_recovery(binary, project, env, change, approve, start_server=False, agent=False, ci=False, overlong=False):
     arguments = ["run", "web"] if start_server else ["proxy", "hosts", "recover"]
     pid, master = pty.fork()
     if pid == 0:
@@ -35,10 +35,12 @@ def confirm_foreground_hosts_recovery(binary, project, env, change, approve, sta
         os.chdir(project)
         child_env = dict(env, TERM="dumb", DEVTOOLS_FIXTURE_NETWORK_TERMINAL="1")
         for name in ("AI_AGENT", "CODEX_THREAD_ID", "CODEX_CI", "CLAUDECODE", "CLAUDE_CODE",
-                     "CURSOR_AGENT", "GEMINI_CLI", "OPENCODE", "OPENCODE_CLIENT"):
+                     "CURSOR_AGENT", "GEMINI_CLI", "OPENCODE", "OPENCODE_CLIENT", "CI"):
             child_env.pop(name, None)
         if agent:
             child_env["AI_AGENT"] = "1"
+        if ci:
+            child_env["CI"] = "true"
         os.execve(str(binary), [str(binary), "--format=text", *arguments], child_env)
 
     transcript = bytearray()
@@ -67,13 +69,13 @@ def confirm_foreground_hosts_recovery(binary, project, env, change, approve, sta
         if agent:
             read_until(b"OS helper did not complete")
             assert b"[y/N]" not in transcript and b"Password:" not in transcript, transcript
-        else:
+        elif not ci:
             read_until(b"[y/N]")
             assert change.encode() in transcript, transcript
             assert b"--apply" not in transcript and b"--request-id" not in transcript, transcript
             answer = b"yes" + b" " * 150 + b"no\n" if overlong else b"y\n" if approve else b"\n"
             os.write(master, answer)
-        if agent:
+        if agent or ci:
             expected_exit = 3
         elif overlong:
             read_until(b"The terminal response is too long.")
@@ -105,6 +107,7 @@ def confirm_foreground_hosts_recovery(binary, project, env, change, approve, sta
             else:
                 time.sleep(.02)
         assert status == expected_exit, (status, interrupt_state, transcript)
+        assert not ci or b"[y/N]" not in transcript, transcript
     finally:
         if status is None:
             try:
@@ -301,6 +304,9 @@ timeout='10s'
             assert status["item"]["state"]=="before",status
             assert api("run","web",error="recovery_required")["details"]["reason"]=="pending_hosts_operation"
             change=f"Add {hostname} -> 127.0.0.1"
+            # CI cannot answer, so a pending change stays pending there.
+            confirm_foreground_hosts_recovery(binary,project,env,"",approve=False,start_server=True,ci=True)
+            assert api("proxy","hosts","status")["item"]["state"]=="before"
             confirm_foreground_hosts_recovery(binary,project,env,change,approve=False,start_server=True,overlong=True)
             assert api("proxy","hosts","status")["item"]["state"]=="before"
             confirm_foreground_hosts_recovery(binary,project,env,change,approve=False,start_server=True)

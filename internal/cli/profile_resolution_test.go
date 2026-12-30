@@ -63,7 +63,7 @@ func TestRenamedProfileHostsLabelsPreserveRecoveryIdentity(t *testing.T) {
 		t.Fatal(inventory)
 	}
 	for _, continuation := range []string{"", ` and start "serve:ops"`} {
-		prompt := app.hostsRecoveryPrompt(m.RecoveryStatus(), continuation)
+		prompt := app.hostsRecoveryQuestion(m.RecoveryStatus(), continuation)
 		if !strings.Contains(prompt, "A hosts change for services/payment is pending.") || strings.Contains(prompt, "arbiter") {
 			t.Fatal(prompt)
 		}

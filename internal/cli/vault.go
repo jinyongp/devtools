@@ -5,10 +5,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 
-	"github.com/jinyongp/devtools/internal/cli/presentation"
 	"github.com/jinyongp/devtools/internal/maintenance"
+	"github.com/jinyongp/devtools/internal/prompt"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/values"
 	"github.com/jinyongp/devtools/internal/vault"
@@ -116,12 +115,8 @@ func allowOSPrompt(streams IO, r Request) (bool, *protocol.Error) {
 	if forced || disabled {
 		return forced, nil
 	}
-	ci := strings.ToLower(os.Getenv("CI"))
-	return !r.Agent && ci != "1" && ci != "true" && r.OutputFormat == presentation.FormatText && terminalStreams(streams), nil
+	return prompt.Allowed(questionConditions(streams, r)), nil
 }
-
-// terminalStreams is replaceable so the decision can be tested without a pty.
-var terminalStreams = hasTerminalStreams
 
 func (a *App) initializeVault(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 	directory, e := a.vaultDirectory()

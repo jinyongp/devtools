@@ -10,7 +10,6 @@ import (
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/terminal"
 	"github.com/jinyongp/devtools/internal/truststore"
-	"golang.org/x/term"
 )
 
 func (a *App) caStore() (ca.Store, *protocol.Error) {
@@ -20,11 +19,7 @@ func (a *App) caStore() (ca.Store, *protocol.Error) {
 
 func interactive(streams IO) bool {
 	f, ok := streams.In.(*os.File)
-	if !ok {
-		return false
-	}
-	fd := int(f.Fd())
-	return term.IsTerminal(fd) && terminal.InputInForeground(fd)
+	return ok && terminal.CanRead(f)
 }
 
 func (a *App) registerCA() {

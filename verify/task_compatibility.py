@@ -1,4 +1,4 @@
-"""Exercise protocol 29 and 30 CLI processes on one private v3 generation."""
+"""Exercise protocol 29 and 31 CLI processes on one private v3 generation."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -29,7 +29,7 @@ def exercise(old, new, home):
         return ["--request-id", str(uuid.uuid4())]
 
     assert api(old, "version")["protocol_version"] == 29
-    assert api(new, "version")["protocol_version"] == 30
+    assert api(new, "version")["protocol_version"] == 31
     scope = ["--profile", "previous"]
     empty = ["task", "claim", *scope, *request()]
     assert not api(old, *empty)["claimed"]

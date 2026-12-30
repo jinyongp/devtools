@@ -5,7 +5,7 @@ Use only for requested automation. Ordinary app execution uses [execution.md](ex
 ## Guard value mutations
 
 - Discover `schema values revision` and the specific writer schema.
-- On protocol 30, run `values revision --key KEY` with the same optional
+- On protocol 30 and later, run `values revision --key KEY` with the same optional
   `--env ENV`. Pass `data.edit_token` as `--if-match EDIT_TOKEN` for set,
   unset or generation. Use `--target-env NAME` or `--bundle NAME` for names.
 - For imports and bundles, preview with `--dry-run`, then repeat the same

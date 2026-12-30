@@ -208,7 +208,7 @@ jobs:
         run: python3 -B scripts/check-linux-proxy-setup.py
       - name: Installed guarded mutations, operation recovery, cooperative runner and automatic proxies
         if: ${{ !cancelled() && contains(matrix.checks, 'handoff') }}
-        run: python3 -B verify/run.py secret_mutations value_handoff proxy_auto cli_presentation cli_reliability processes project_lifecycle readiness tty cli_guidance discovery completion_context update cloudflared_faults tailscale_simulated
+        run: python3 -B verify/run.py secret_mutations value_handoff value_sync proxy_auto cli_presentation cli_reliability processes project_lifecycle readiness tty cli_guidance discovery completion_context update cloudflared_faults tailscale_simulated
       - name: Rename with an installed previous-version service and proxy
         if: ${{ !cancelled() && contains(matrix.checks, 'handoff') }}
         shell: bash

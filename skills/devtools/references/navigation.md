@@ -1,6 +1,6 @@
 # Collection navigation and executable recovery
 
-With protocol 30, keep each paginated selection on its original cursor.
+With protocol 30 and later, keep each paginated selection on its original cursor.
 Read a current target for its `edit_token` before editing. On a conflict,
 follow the read remedy in the same profile, environment and root, review
 the new state and create a new request. Historical pages are read-only.

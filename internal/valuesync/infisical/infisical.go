@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -30,6 +31,8 @@ const (
 	DefaultHost    = "https://app.infisical.com"
 	program        = "infisical"
 	installHelp    = "https://infisical.com/docs/cli/install"
+
+	interruptedCode = 130 // Ctrl-C ended the command
 )
 
 // CLI is the provider. Its zero value finds infisical on PATH.
@@ -175,7 +178,7 @@ func accessDenied() error {
 	return &valuesync.Failure{Code: valuesync.AccessDenied, Reason: valuesync.NotFoundOrDenied, Program: program, Fix: []string{program, "login", "status"}}
 }
 
-func loginRequired(reason, host string) error {
+func loginRequired(reason, host string) *valuesync.Failure {
 	fix := []string{program, "login"}
 	if host != "" && host != DefaultHost {
 		fix = append(fix, "--domain", host)
@@ -244,6 +247,28 @@ func (c CLI) SignIn(ctx context.Context, host string) (string, error) {
 	return host, nil
 }
 
+// Login runs the infisical sign-in, which has its own questions and output.
+func (CLI) Login(ctx context.Context, host string, in io.Reader, out io.Writer) error {
+	path, err := locate()
+	if err != nil {
+		return err
+	}
+	incomplete := loginRequired(valuesync.LoginNotCompleted, host)
+	argv := append([]string{path}, incomplete.Fix[1:]...)
+	code, failure := process.ExecuteOwned(ctx, argv, "", environment(), in, out, out, nil)
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case failure != nil:
+		return failure
+	case code == interruptedCode:
+		return context.Canceled
+	case code != 0:
+		return incomplete
+	}
+	return nil
+}
+
 func firstText(values ...string) string {
 	for _, value := range values {
 		if value != "" {
@@ -261,25 +286,35 @@ func (c CLI) Projects(ctx context.Context, host string) ([]valuesync.Project, er
 	if err = requestFailure(got, host); err != nil {
 		return nil, err
 	}
-	var listed []struct {
-		ID, Name, Slug string
-		Environments   []struct{ Slug string }
-	}
+	var listed []project
 	if json.Unmarshal(got.out, &listed) != nil {
 		return nil, unavailable(valuesync.InvalidResponse)
 	}
 	projects := []valuesync.Project{}
 	for _, item := range listed {
-		if item.ID == "" || item.Slug == "" {
-			return nil, unavailable(valuesync.InvalidResponse)
+		found, err := item.public()
+		if err != nil {
+			return nil, err
 		}
-		project := valuesync.Project{ID: item.ID, Slug: item.Slug, Name: firstText(item.Name, item.Slug), Envs: []string{}}
-		for _, env := range item.Environments {
-			project.Envs = append(project.Envs, env.Slug)
-		}
-		projects = append(projects, project)
+		projects = append(projects, found)
 	}
 	return projects, nil
+}
+
+type project struct {
+	ID, Name, Slug string
+	Environments   []struct{ Slug string }
+}
+
+func (p project) public() (valuesync.Project, error) {
+	if p.ID == "" || p.Slug == "" {
+		return valuesync.Project{}, unavailable(valuesync.InvalidResponse)
+	}
+	result := valuesync.Project{ID: p.ID, Slug: p.Slug, Name: firstText(p.Name, p.Slug), Envs: []string{}}
+	for _, env := range p.Environments {
+		result.Envs = append(result.Envs, env.Slug)
+	}
+	return result, nil
 }
 
 func location(remote valuesync.Remote) []string {
@@ -423,6 +458,25 @@ func (CLI) Unsupported(value string) valuesync.Reason {
 
 func (CLI) NewProject(name string) []string {
 	return []string{program, "secrets-manager", "projects", "create", "--name", name}
+}
+
+func (c CLI) CreateProject(ctx context.Context, host, name string) (valuesync.Project, error) {
+	got, err := c.call(ctx, append(c.NewProject(name)[1:], "-o", "json", "--domain", host, "--silent")...)
+	if err != nil {
+		return valuesync.Project{}, err
+	}
+	if got.code != 0 {
+		var failed *valuesync.Failure
+		if err = requestFailure(got, host); errors.As(err, &failed) && (failed.Code == valuesync.AccessDenied || failed.Reason == valuesync.InvalidResponse) {
+			failed.Reason = valuesync.NotCreated
+		}
+		return valuesync.Project{}, err
+	}
+	var created project
+	if json.Unmarshal(got.out, &created) != nil {
+		return valuesync.Project{}, unavailable(valuesync.InvalidResponse)
+	}
+	return created.public()
 }
 
 func (c CLI) Create(ctx context.Context, remote valuesync.Remote, values map[string]string) error {

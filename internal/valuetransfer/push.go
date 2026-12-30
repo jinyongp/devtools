@@ -23,6 +23,7 @@ type PushRequest struct {
 	Delete    []string
 	Overwrite bool
 	Preview   bool
+	Guide     Guide // nil when nobody can answer
 }
 
 // UnsupportedError names the keys that the provider would not keep as they
@@ -65,7 +66,7 @@ func Push(ctx context.Context, store Store, provider valuesync.Provider, r PushR
 		return Result{}, err
 	}
 	defer release()
-	link, created, err := connect(ctx, provider, state.Links, r.Env, r.Place)
+	link, created, err := connect(ctx, provider, r.Guide, state.Links, r.Env, r.Place)
 	if err != nil {
 		return Result{}, err
 	}
@@ -74,7 +75,7 @@ func Push(ctx context.Context, store Store, provider valuesync.Provider, r PushR
 		remote, err := provider.Read(ctx, link.Remote, true)
 		done()
 		if err != nil {
-			return Result{}, &RemoteError{Remote: link.Remote, Err: err}
+			return Result{}, &RemoteError{Remote: link.Remote, Linked: !created, Err: err}
 		}
 		result := Result{Remote: link.Remote, LinkCreated: created && !r.Preview, Applicable: true}
 		result.Items, err = r.plan(link, state, remote, provider.Unsupported)
@@ -90,7 +91,7 @@ func Push(ctx context.Context, store Store, provider valuesync.Provider, r PushR
 		if stopped != nil && len(stopped.Done)+len(stopped.Unknown) == 0 {
 			switch {
 			case !errors.Is(stopped, valuesync.ErrMoved):
-				return Result{}, &RemoteError{Remote: link.Remote, Err: stopped.Err}
+				return Result{}, &RemoteError{Remote: link.Remote, Linked: !created, Err: stopped.Err}
 			case attempt < 3:
 				continue // the provider changed since it was read, so decide again
 			}

@@ -617,8 +617,11 @@ func (a *App) completionNames(source string, query completionQuery) []string {
 		}
 		return names
 	}
-	if source == "env" || source == "variable" || source == "secret" || source == "value-key" {
+	if source == "env" || source == "variable" || source == "secret" || source == "value-key" || source == "shared-key" || source == "removed-key" {
 		store := values.ModernStore{Directory: data, Profile: p.Profile}
+		if source == "shared-key" || source == "removed-key" {
+			return store.CompletionSharedKeys(selected["env"], source == "removed-key")
+		}
 		if source == "value-key" {
 			// Bundles contain shared IDs, independent of environment overrides.
 			names, _ := store.CompletionValueNames()

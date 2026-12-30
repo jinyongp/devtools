@@ -75,6 +75,7 @@ config inspect
 config check
 command explain
 values inspect
+values status
 values runner address
 values runner show
 task show
@@ -199,6 +200,7 @@ command rename
 import
 values pull
 values push
+values unlink
 bundle set
 bundle rename
 bundle remove

@@ -2,7 +2,7 @@
 
 ## Choose the operation
 
-For a requested declaration edit on protocol 30, run `config inspect` and
+For a requested declaration edit on protocol 30 and later, run `config inspect` and
 use the entry under `data.edit_tokens.commands`, `tools` or `presets`
 with `--if-match`. For a batch, use `config edit --file edit.json --dry-run`
 and apply the same file with the returned `apply_token`. Formatting and

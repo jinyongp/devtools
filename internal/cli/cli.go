@@ -177,6 +177,7 @@ func New(version, commit string) *App {
 	a.registerBundles()
 	a.registerValueUsage()
 	a.registerValueSync()
+	a.registerValueLinks()
 	a.registerValueExecutions()
 	a.registerValueRunners()
 	a.registerTasks()

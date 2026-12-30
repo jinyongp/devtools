@@ -465,7 +465,13 @@ Infisical은 공식 `infisical` CLI 0.46.4 이상을 사용하며 `infisical log
 연결(서버, 프로젝트, 환경, 폴더)은 이 PC의 profile과 `--env`마다 하나씩 vault와 함께
 저장한다. `devtools.toml`은 바꾸지 않으며 백업과 profile 전송에도 포함하지 않는다. `--env`는
 devtools env를, `--remote-env`는 공급자의 환경을 고른다. 연결된 뒤에 다른 위치를 지정하면
-`provider_link_conflict`로 멈춘다.
+`provider_link_conflict`로 멈춘다. 위치를 바꾸려면 `values unlink`를 먼저 실행한다.
+
+사람이 터미널에서 실행하면 처음에 필요한 것을 차례로 묻는다. 로그인하지 않았으면
+`infisical login`을 이어서 실행하고, 지정하지 않은 프로젝트와 환경은 목록에서 고르게 한다.
+push에서는 목록에서 새 프로젝트도 만들 수 있다. 고르지 않고 나가면 종료 코드 130으로 끝나며
+아무것도 저장하지 않는다. 이미 만든 프로젝트는 공급자에 남는다. JSON 출력, 파이프, agent와
+CI에서는 묻지 않고 `provider_login_required`나 `provider_not_linked`로 필요한 명령을 알린다.
 
 마지막으로 맞춘 값과 비교해 바뀐 쪽을 정한다.
 
@@ -545,6 +551,31 @@ devtools values push --delete OLD_KEY
 제한하므로 100개가 넘는 키를 처음 올릴 때는 `rate_limited`로 나뉠 수 있다.
 
 값은 명령 인자나 디스크의 파일에 남기지 않고 `infisical` 프로세스만 읽을 수 있는 통로로 넘긴다.
+
+### 연결 확인과 해제: values status, values unlink
+
+```sh
+# 연결된 위치와 마지막으로 맞춘 뒤 vault에서 바뀐 키
+devtools values status
+
+# 한 키만 더는 공유하지 않기
+devtools values unlink --key API_TOKEN
+
+# 이 env의 연결 지우기
+devtools values unlink
+```
+
+두 명령은 공급자에 접속하지 않는다. `values status`는 연결된 모든 env를 보여 주며 `--env`나
+공급자 이름으로 좁힌다. 키의 `state`는 마지막으로 맞춘 값과 비교한 결과라 `unchanged`,
+`vault_changed`, `vault_deleted`, `vault_only` 중 하나다. 공급자에서 바뀐 키는 `values pull --dry-run`으로
+확인한다. vault가 잠겨 있으면 연결과 공유하는 키 이름만 보여 주고 `state`는 `unknown`,
+`complete`는 `false`가 된다.
+
+`values unlink`는 연결과 마지막으로 맞춘 기록만 지운다. vault와 공급자의 값은 그대로 남는다.
+`--key`로 공유를 멈춘 키는 다시 고를 때까지 push와 pull이 바꾸지 않는다. 다만 vault에서 이미
+지운 키는 `--key`로 해제할 수 없다. 기록이 없으면 옵션 없는 pull이 공급자에만 있는 새 키로
+보고 다시 받기 때문이다. 이런 키는 `values push --delete`로 공급자에서도 지우거나
+`values pull --key`로 되살린다.
 
 ## 프로젝트 명령: command
 
@@ -803,10 +834,10 @@ var·sec 목록의 `items`와 var 조회의 `metadata`에는 `key`, `kind`, `sou
 | `kind_conflict` | 해당 키가 다른 종류로 등록되어 있음 |
 | `storage_error` | 전역 저장소 접근 또는 권한 확인 실패 |
 | `invalid_storage` | 저장 데이터 형식 오류 |
-| `provider_not_linked` | 이 env에 연결한 공급자 위치가 없음; `facts.remote_choices`에서 골라 `--remote-project`와 `--remote-env` 지정 |
-| `provider_link_conflict` | 이미 연결된 위치와 다른 위치를 지정함; `facts.remote`가 현재 연결 |
+| `provider_not_linked` | 이 env에 연결한 공급자 위치가 없음; `facts.remote_choices`에서 골라 `--remote-project`와 `--remote-env` 지정. `details.reason`이 `project_not_created`면 공급자가 새 프로젝트를 만들지 않음 |
+| `provider_link_conflict` | 이미 연결된 위치와 다른 위치를 지정함; `facts.remote`가 현재 연결이며 `values unlink`로 해제 |
 | `provider_cli_missing` / `provider_cli_outdated` | 공급자의 공식 CLI가 없거나 `facts.expected_version`보다 오래됨; remedies의 설치·업데이트 명령 실행 |
-| `provider_login_required` | 공급자에 로그인하지 않았거나 로그인이 만료됨(`details.reason` `signed_out`·`session_expired`) |
+| `provider_login_required` | 공급자에 로그인하지 않았거나(`details.reason` `signed_out`), 만료됐거나(`session_expired`), 터미널에서 시작한 로그인을 마치지 않음(`login_not_completed`) |
 | `provider_access_denied` | 로그인한 계정으로 해당 위치를 읽을 수 없거나 위치가 없음; `details.reason`이 `write_denied`면 값을 바꿀 권한이 없음 |
 | `provider_unavailable` | 공급자의 응답을 받지 못함; `details.reason`은 `offline`, `timeout`, `rate_limited`, `server_error`, `invalid_response` |
 | `sync_conflict` | 고른 키의 값이 vault와 공급자에서 서로 다름; `facts.sync_items`에서 키 확인. 지우려는 키가 공급자에서 바뀌었으면 `details.reason`이 `remote_changed_after_delete` |

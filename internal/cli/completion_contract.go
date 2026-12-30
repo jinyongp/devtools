@@ -20,6 +20,8 @@ const (
 	completeBundle          completionSource = "bundle"
 	completeSelection       completionSource = "selection"
 	completeValueKey        completionSource = "value-key"
+	completeSharedKey       completionSource = "shared-key"
+	completeRemovedKey      completionSource = "removed-key"
 	completeRoute           completionSource = "route"
 	completeListener        completionSource = "listener"
 	completeExposure        completionSource = "exposure"

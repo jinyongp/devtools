@@ -2,7 +2,7 @@
 
 [문서 목록](README.md) · [설치와 첫 실행](../README.ko.md)
 
-이 문서는 현재 소스의 CLI protocol v30 입력과 출력 규칙을 설명합니다.
+이 문서는 현재 소스의 CLI protocol v31 입력과 출력 규칙을 설명합니다.
 이전 v0.22.3은 protocol v5입니다. 이전 protocol 전환과 JSON 경로 변경은
 아래 마이그레이션 절에 정리했습니다. 저장 파일 형식과 dashboard HTTP API는 CLI protocol
 버전과 별개이며, `devtools.toml`에는 버전 필드를 두지 않습니다.
@@ -32,6 +32,12 @@ Protocol 29는 `devtools.toml`의 Compose 대상(`commands.NAME.compose`, `proxi
 바이너리는 Compose 대상을 실행하지 않고 `docker_mode_required` 오류와 함께 공식 이미지의
 `devtools` 서비스에서 실행할 `docker compose exec devtools dvt ...` 수동 단계를 안내합니다.
 [Docker 모드 설정](configuration.md#docker-모드-compose-대상)을 따릅니다.
+
+Protocol 31은 vault의 값을 외부 공급자와 주고받는 `values pull`, `values push`,
+`values status`, `values unlink`를 추가합니다. 새 오류 코드는 `provider_*`, `sync_conflict`,
+`value_not_supported`, `key_still_in_vault`, `push_incomplete`, `push_outcome_unknown`이며
+기존 명령의 출력은 그대로입니다.
+[외부 공급자에서 값 받기](cli-contract.md#외부-공급자에서-값-받기-values-pull)를 따릅니다.
 
 ## 변경 요청 ID
 
@@ -127,7 +133,7 @@ stdout 선택이 JSON이면 stderr만 TTY여도 JSON 오류입니다. 기존 pro
 
 `ok: true`는 요청을 처리했다는 뜻이지 진단 대상이 정상이라는 뜻은 아닙니다. `doctor`의 `data.ready`, `process check`의 `data.readiness.ready`, 작업 검사의 `valid` 등은 별도로 확인해야 합니다. 기존 종료 코드와 진단 판정 규칙은 유지합니다.
 
-`schema_version`은 1이고 `protocol_version`은 30입니다. 현재 대상의 `edit_token` 또는
+`schema_version`은 1이고 `protocol_version`은 31입니다. 현재 대상의 `edit_token` 또는
 미리보기의 `apply_token`을 `--if-match`로 전달합니다. 기존 전체 조건과 함께 지정하면
 입력 오류입니다. `revision_conflict`와 `config_revision_conflict`에서
 `details.facts.condition_kind`는 `target`, `preview`, `revision` 중 하나입니다.
@@ -281,6 +287,8 @@ text 렌더 실패 시 기존 오류는 전체 escaped public 진단과 원 종�
 | `values runner show/register/unregister` | `profile: ""`, `item`; 변경에는 `changed`, `replayed` 추가 |
 | `values inspect`, `values uses` | 각각 `profile`·`env`·`selection`·`values`, `profile`·`items`; 원문 없는 관찰 보고서 |
 | `values pull`, `values push` | `profile`, `env`, `provider`, `remote`, `link_created`, `dry_run`, `applicable`, `changed`, 값 없는 `items`(`key`·`kind`·`state`·`action`·`reason`), `next_actions`; 해당하면 `warnings` |
+| `values status` | `profile`, `complete`, 연결별 `items`(`provider`·`env`·`remote`·`last_synced_at`과 값 없는 `keys`), `next_actions`; vault가 잠겨 있으면 `complete: false` |
+| `values unlink` | `profile`, `env`, `provider`, `unlinked`, `changed`, 공유를 멈춘 `items`(`key`·`kind`), `next_actions`; 연결이 있었으면 `remote` |
 | `proxy` 목록·상태·변경 | `items`, `item`, 또는 `item`·`changed`·`replayed` |
 | `dashboard`·`dashboard start`, status, stop | 각각 `item`·`changed`, `item`, `changed` |
 | `backup keygen/configure/create`, inspect | 각각 `item`·`changed`, `item` |

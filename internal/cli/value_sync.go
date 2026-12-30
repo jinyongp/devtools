@@ -35,7 +35,7 @@ func (a *App) registerValueSync() {
 		Options: slices.Concat(profileOptions(true), []Option{
 			{Name: "key", Repeatable: true, Pattern: values.KeyPattern, Completion: completeValueKey, Description: "Push and share this key; repeat for each key."},
 			{Name: "all", Boolean: true, Description: "Push and share every key of the environment."},
-			{Name: "delete", Repeatable: true, Pattern: values.KeyPattern, Description: "Delete this shared key from the provider after it was removed from the vault; repeat for each key."},
+			{Name: "delete", Repeatable: true, Pattern: values.KeyPattern, Completion: completeRemovedKey, Description: "Delete this shared key from the provider after it was removed from the vault; repeat for each key."},
 			{Name: "overwrite", Boolean: true, Description: "Replace or delete provider values that differ or changed. Requires --key, --all or --delete."},
 			{Name: "dry-run", Boolean: true, Description: "Preview the changes and conflicts without changing the provider or saving the link."},
 		}, remoteOptions()),
@@ -108,11 +108,11 @@ func (a *App) valueSync(ctx context.Context, command string, request Request) (v
 		name = request.Args[0]
 	} else {
 		// One linked provider needs no name. More than one would be a guess.
-		links, failure := v.store.LinkSummaries(ctx)
+		outline, failure := v.store.OutlineSync(ctx, request.Options["env"])
 		if failure != nil {
 			return v, failure
 		}
-		for i, link := range links {
+		for i, link := range outline.Links {
 			if i > 0 && link.Provider != name {
 				name = ""
 				break
@@ -120,14 +120,20 @@ func (a *App) valueSync(ctx context.Context, command string, request Request) (v
 			name = link.Provider
 		}
 	}
-	for _, provider := range a.valueProviders {
-		if provider.Name() == name {
-			v.provider = provider
-			return v, nil
-		}
+	if v.provider = a.provider(name); v.provider != nil {
+		return v, nil
 	}
 	return v, protocol.NewError("invalid_argument", "Required argument provider is missing.", 2, map[string]any{"phase": "parse", "reason": "missing_argument", "field": "provider",
 		"remedies": []protocol.Remedy{{Argv: []string{"devtools", "help", "values", command}, RequiredInputs: []string{}, Message: "Inspect this command's accepted inputs and examples.", Effect: "read"}}})
+}
+
+func (a *App) provider(name string) valuesync.Provider {
+	for _, provider := range a.valueProviders {
+		if provider.Name() == name {
+			return provider
+		}
+	}
+	return nil
 }
 
 func remotePlace(options map[string]string) (valuetransfer.Place, *protocol.Error) {
@@ -145,7 +151,7 @@ func remotePlace(options map[string]string) (valuetransfer.Place, *protocol.Erro
 	return place, nil
 }
 
-func (a *App) pullValues(ctx context.Context, _ IO, request Request) (any, *protocol.Error) {
+func (a *App) pullValues(ctx context.Context, streams IO, request Request) (any, *protocol.Error) {
 	v, failure := a.valueSync(ctx, "pull", request)
 	if failure != nil {
 		return nil, failure
@@ -154,7 +160,7 @@ func (a *App) pullValues(ctx context.Context, _ IO, request Request) (any, *prot
 	result, err := valuetransfer.Pull(ctx, v.store, v.provider, valuetransfer.PullRequest{
 		Env: request.Options["env"], Place: v.place, Preview: preview,
 		Keys: request.ListOptions["key"], All: request.Options["all"] == "true", Overwrite: request.Options["overwrite"] == "true",
-		Variables: request.ListOptions["var"], Declared: a.declaredVariables(v.store.Profile),
+		Variables: request.ListOptions["var"], Declared: a.declaredVariables(v.store.Profile), Guide: v.guide(streams, false),
 	})
 	if err != nil {
 		return nil, v.failure(err)
@@ -180,7 +186,7 @@ func (v valueSync) result(result valuetransfer.Result, preview bool, actions []p
 	}
 }
 
-func (a *App) pushValues(ctx context.Context, _ IO, request Request) (any, *protocol.Error) {
+func (a *App) pushValues(ctx context.Context, streams IO, request Request) (any, *protocol.Error) {
 	v, failure := a.valueSync(ctx, "push", request)
 	if failure != nil {
 		return nil, failure
@@ -189,6 +195,7 @@ func (a *App) pushValues(ctx context.Context, _ IO, request Request) (any, *prot
 	result, err := valuetransfer.Push(ctx, v.store, v.provider, valuetransfer.PushRequest{
 		Env: request.Options["env"], Place: v.place, Preview: preview, Delete: request.ListOptions["delete"],
 		Keys: request.ListOptions["key"], All: request.Options["all"] == "true", Overwrite: request.Options["overwrite"] == "true",
+		Guide: v.guide(streams, !preview), // a preview creates nothing
 	})
 	if err != nil {
 		return nil, v.failure(err)

@@ -60,7 +60,7 @@ the saved payload with `task checkpoint list RUN_ID` or task history.
 
 ## Plan a workstream
 
-Create with `task workstream create --title TEXT`. On protocol 30, read the
+Create with `task workstream create --title TEXT`. On protocol 30 and later, read the
 target with `task workstream show WS_ID` and use its `data.edit_token` as
 `--if-match EDIT_TOKEN`. A task or validation has its own token. Current
 list rows include it too. For a plan edit from a child task's context,

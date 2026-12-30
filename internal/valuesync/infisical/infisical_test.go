@@ -199,6 +199,36 @@ func TestProjects(t *testing.T) {
 	}
 }
 
+func TestCreateProject(t *testing.T) {
+	const created = `{"id":"1","name":"My app","slug":"my-app-1","environments":[{"slug":"dev"}]}`
+	for name, tc := range map[string]struct {
+		answer result
+		code   string
+		reason string
+	}{
+		"created":    {answer: ok(created)},
+		"denied":     {failed(1, "[Response Code: 403 Forbidden]"), valuesync.AccessDenied, valuesync.NotCreated},
+		"refused":    {failed(1, "[Response Code: 400 Bad Request]"), valuesync.Unavailable, valuesync.NotCreated},
+		"signed out": {failed(1, "[Response Code: 401 Unauthorized]"), valuesync.LoginRequired, valuesync.SessionExpired},
+		"offline":    {failed(1, "error: Unable to complete api request [err=dial tcp: lookup]"), valuesync.Unavailable, valuesync.Offline},
+		// The project exists, so this must not be reported as a refusal.
+		"unreadable": {ok("Project created"), valuesync.Unavailable, valuesync.InvalidResponse},
+	} {
+		s := &scripted{answers: map[string]result{"projects create": tc.answer}}
+		got, err := CLI{run: s.run}.CreateProject(context.Background(), DefaultHost, "My app")
+		if len(s.calls) != 1 || !strings.Contains(s.calls[0], "--name My app -o json --domain "+DefaultHost) {
+			t.Errorf("%s: %q", name, s.calls)
+		}
+		if tc.reason == "" {
+			if want := (valuesync.Project{ID: "1", Slug: "my-app-1", Name: "My app", Envs: []string{"dev"}}); err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("%s: %+v, error %v", name, got, err)
+			}
+		} else if found := failure(t, err); found.Code != tc.code || found.Reason != tc.reason {
+			t.Errorf("%s: %+v", name, found)
+		}
+	}
+}
+
 func TestChanges(t *testing.T) {
 	values := map[string]string{"A": "private-value", "B": "private-value"}
 	create := func(c CLI) error { return c.Create(context.Background(), remote, values) }
@@ -302,6 +332,13 @@ func TestMain(m *testing.M) {
 			{"key": "KEPT", "value": os.Getenv("INFISICAL_PROFILE")},
 			{"key": "TASK", "value": os.Getenv("DEVTOOLS_TASK_CONTEXT")},
 		})
+	case "login":
+		answer, _ := io.ReadAll(os.Stdin)
+		_, _ = os.Stdout.WriteString(strings.Join(os.Args[1:], " ") + " " + string(answer) + os.Getenv("INFISICAL_TOKEN"))
+	case "failed":
+		os.Exit(1)
+	case "interrupted":
+		os.Exit(interruptedCode)
 	case "large":
 		_, _ = io.CopyN(os.Stdout, zeros{}, 64<<20)
 	case "slow":
@@ -364,6 +401,33 @@ func TestRunsTheInstalledCommand(t *testing.T) {
 	sent["K0"] = "another value"
 	if err = (CLI{}).Update(context.Background(), remote, sent); failure(t, err).Reason != valuesync.ServerError {
 		t.Errorf("the check of the received values does not work: %v", err)
+	}
+}
+
+func TestLogin(t *testing.T) {
+	install(t, "login")
+	t.Setenv("INFISICAL_TOKEN", "service-token")
+	const eu = "https://eu.infisical.com"
+	for host, want := range map[string]string{"": "login typed", DefaultHost: "login typed", eu: "login --domain " + eu + " typed"} {
+		var out strings.Builder
+		if err := (CLI{}).Login(context.Background(), host, strings.NewReader("typed"), &out); err != nil || out.String() != want {
+			t.Errorf("%q: %q, error %v", host, out.String(), err)
+		}
+	}
+	t.Setenv("DEVTOOLS_TEST_INFISICAL", "failed")
+	err := CLI{}.Login(context.Background(), eu, strings.NewReader(""), io.Discard)
+	if got := failure(t, err); got.Code != valuesync.LoginRequired || got.Reason != valuesync.LoginNotCompleted || strings.Join(got.Fix, " ") != "infisical login --domain "+eu {
+		t.Errorf("failed sign-in: %+v", got)
+	}
+	t.Setenv("DEVTOOLS_TEST_INFISICAL", "interrupted")
+	if err = (CLI{}).Login(context.Background(), "", strings.NewReader(""), io.Discard); !errors.Is(err, context.Canceled) {
+		t.Errorf("interrupted sign-in: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	t.Setenv("DEVTOOLS_TEST_INFISICAL", "slow")
+	if err = (CLI{}).Login(ctx, "", strings.NewReader(""), io.Discard); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("stopped sign-in: %v", err)
 	}
 }
 

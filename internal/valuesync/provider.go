@@ -3,6 +3,7 @@ package valuesync
 import (
 	"context"
 	"errors"
+	"io"
 )
 
 // Source reads from one external service. Comparing, deciding, storing and
@@ -38,6 +39,12 @@ type Provider interface {
 	Delete(ctx context.Context, remote Remote, keys []string) error
 	// NewProject is the external command that creates a project.
 	NewProject(name string) []string
+	// CreateProject creates one with its default environments. It fails with
+	// NotCreated when the service refused it.
+	CreateProject(ctx context.Context, host, name string) (Project, error)
+	// Login lets the person at this terminal sign in to host, or to the server
+	// they choose when host is empty.
+	Login(ctx context.Context, host string, in io.Reader, out io.Writer) error
 }
 
 const MaxBatch = 20
@@ -83,6 +90,7 @@ const (
 
 	SignedOut         = "signed_out"
 	SessionExpired    = "session_expired"
+	LoginNotCompleted = "login_not_completed"
 	NotFoundOrDenied  = "not_found_or_denied"
 	WriteDenied       = "write_denied"
 	Offline           = "offline"
@@ -91,5 +99,6 @@ const (
 	ServerError       = "server_error"
 	InvalidResponse   = "invalid_response"
 	CommandNotFound   = "not_found"
+	NotCreated        = "project_not_created"
 	VersionMismatched = "version_mismatch"
 )

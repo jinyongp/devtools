@@ -16,7 +16,7 @@
 ## Edit and claim
 
 - `task workstream edit` atomically inserts, updates, removes/restores scope and changes ordering in any lifecycle state.
-- On protocol 30, get `data.edit_token` from `task workstream show WS_ID`.
+- On protocol 30 and later, get `data.edit_token` from `task workstream show WS_ID`.
   Preview with `--dry-run --if-match EDIT_TOKEN`, then apply the identical
   body using `--if-match APPLY_TOKEN` from `data.apply_token`. Use
   `--if-revision N` alone for strict profile-wide checks and older clients.

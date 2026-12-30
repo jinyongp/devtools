@@ -57,6 +57,7 @@ var readViews = map[string]Definition{
 	"env list":                {Family: "list", Title: "Environments", Required: []Requirement{{"profile", "string"}, {"items", "strings"}}, Columns: []ViewColumn{{"", "Environment", ""}}},
 	"bundle list":             {Family: "list", Title: "Bundles", Required: []Requirement{{"profile", "string"}, {"revision", "string"}, {"items", "array"}, {"items.*.name", "string"}, {"items.*.bundle_id", "string"}}, Columns: []ViewColumn{{"name", "Bundle", ""}, {"bundle_id", "Bundle ID", ""}}},
 	"values inspect":          {Family: "detail", Title: "Value inputs", Required: []Requirement{{"profile", "string"}, {"env", "string"}, {"selection", "string"}, {"values", "object"}, {"values.state", "string"}}},
+	"values status":           {Family: "detail", Title: "Value sync", Required: []Requirement{{"profile", "string"}, {"complete", "boolean"}, {"items", "array"}}},
 	"values revision":         {Family: "detail", Title: "Value revision", Required: []Requirement{{"profile", "string"}, {"env", "string"}, {"revision", "string"}, {"integrity_verified", "boolean"}}},
 	"values uses":             {Family: "list", Title: "Value uses", Required: []Requirement{{"profile", "string"}, {"items", "array"}, {"items.*.kind", "string"}, {"items.*.command", "string"}, {"items.*.env", "string"}}, Columns: []ViewColumn{{"command", "Command", ""}, {"kind", "Kind", ""}, {"env", "Environment", ""}}},
 	"values request show":     {Family: "detail", Title: "Saved value request", Required: []Requirement{{"profile", "string"}, {"item", "object"}}},

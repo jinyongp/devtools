@@ -11,7 +11,7 @@ import (
 
 func TestProtocolV17DiscoveryContracts(t *testing.T) {
 	app := testApp(t)
-	if protocol.ProtocolVersion != 30 || protocol.EnvelopeVersion != 1 {
+	if protocol.ProtocolVersion != 31 || protocol.EnvelopeVersion != 1 {
 		t.Fatal("unexpected machine/envelope version")
 	}
 	for _, args := range [][]string{
@@ -26,8 +26,8 @@ func TestProtocolV17DiscoveryContracts(t *testing.T) {
 		{"schema", "project", "down"}, {"schema", "run"},
 	} {
 		data := outputData(t, app, args)
-		if data["protocol_version"] != float64(30) {
-			t.Fatalf("%v: missing protocol v30", args)
+		if data["protocol_version"] != float64(31) {
+			t.Fatalf("%v: missing protocol v31", args)
 		}
 	}
 	doctor := outputData(t, app, []string{"schema", "doctor"})

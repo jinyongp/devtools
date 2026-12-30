@@ -124,8 +124,8 @@ Error: 1 key is not shared with Infisical. Nothing was changed.
 Key     State
 THEIRS  Only in Infisical
 
-Next: Compare both sides again.
-  devtools values push infisical --dry-run`, append(push, "--delete", "THEIRS")...)
+Next: List the shared keys.
+  devtools values status infisical`, append(push, "--delete", "THEIRS")...)
 	syncText(t, app, 0, append(push, "--key", "API_TOKEN", "--overwrite")...)
 
 	if code, _, diagnostic := invoke(t, app, "", "secret", "unset", "DB_URL"); code != 0 {
@@ -214,7 +214,9 @@ Nothing was changed.
 {scope}
 Next: Check which account is signed in.
 Manual step:
-  infisical login status`},
+  infisical login status
+Unlink it to choose another location.
+  devtools values unlink infisical`},
 		{"unknown", 1, &valuesync.Failure{Code: valuesync.Unavailable, Reason: valuesync.Timeout}, limited, 3, "push_outcome_unknown", "timeout", "unknown", `
 Error: Infisical stopped responding while keys were being pushed.
 {scope}

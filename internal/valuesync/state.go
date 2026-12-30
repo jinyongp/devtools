@@ -17,7 +17,8 @@ const (
 	RemoteDeleted State = "remote_deleted"
 	VaultDeleted  State = "vault_deleted"
 	Absent        State = "absent"
-	Unknown       State = "unknown" // shared, but the two sides could not be compared
+	NoChange      State = "unchanged" // shared; the vault still holds what was last synced
+	Unknown       State = "unknown"   // shared, but the two sides could not be compared
 )
 
 // Observation holds what is known about one key. A comparison is meaningful

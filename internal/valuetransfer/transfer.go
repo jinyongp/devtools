@@ -5,6 +5,7 @@ package valuetransfer
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -68,6 +69,7 @@ func (e *LinkError) Error() string { return "link: " + e.Reason }
 // RemoteError is a provider failure at a known remote.
 type RemoteError struct {
 	Remote valuesync.Remote
+	Linked bool // the link is saved
 	Err    error
 }
 
@@ -84,22 +86,22 @@ func (e *BlockedError) Error() string { return "blocked keys" }
 
 // connect confirms the sign-in and returns the link of env. A new link is not
 // saved here; it becomes permanent together with the first transfer.
-func connect(ctx context.Context, provider valuesync.Source, links valuesync.Links, env string, place Place) (link valuesync.Link, created bool, err error) {
+func connect(ctx context.Context, provider valuesync.Source, guide Guide, links valuesync.Links, env string, place Place) (link valuesync.Link, created bool, err error) {
 	defer progress.Begin(ctx, "Checking "+provider.Title()+" sign-in")()
 	if existing := links.Find(provider.Name(), env); existing != nil {
 		if !place.matches(existing.Remote) {
 			return link, false, &LinkError{Reason: LinkConflict, Remote: &existing.Remote}
 		}
-		if _, err = provider.SignIn(ctx, existing.Remote.Host); err != nil {
-			err = &RemoteError{Remote: existing.Remote, Err: err}
+		if _, err = signIn(ctx, provider, guide, existing.Remote.Host); err != nil {
+			err = &RemoteError{Remote: existing.Remote, Linked: true, Err: err}
 		}
 		return *existing, false, err
 	}
-	host, err := provider.SignIn(ctx, place.Host)
+	host, err := signIn(ctx, provider, guide, place.Host)
 	if err != nil {
 		return link, false, err
 	}
-	remote, err := choose(ctx, provider, host, place)
+	remote, err := choose(ctx, provider, guide, host, place)
 	return valuesync.Link{Provider: provider.Name(), Env: env, Remote: remote}, true, err
 }
 
@@ -111,13 +113,31 @@ func (p Place) matches(remote valuesync.Remote) bool {
 }
 
 // choose finds the named place among those the account can use.
-func choose(ctx context.Context, provider valuesync.Source, host string, place Place) (valuesync.Remote, error) {
+func choose(ctx context.Context, provider valuesync.Source, guide Guide, host string, place Place) (valuesync.Remote, error) {
 	projects, err := provider.Projects(ctx, host)
 	if err != nil {
 		return valuesync.Remote{}, err
 	}
+	project, err := place.find(projects)
+	var missing *LinkError
+	if guide != nil && errors.As(err, &missing) && (missing.Reason == LinkMissing || missing.Reason == NoProjects && place.Project == "") {
+		project, place.Env, err = guide.Choose(ctx, host, missing.Choices, place)
+	}
+	if err != nil {
+		return valuesync.Remote{}, err
+	}
+	path := place.Path
+	if path == "" {
+		path = "/"
+	}
+	return valuesync.Remote{Host: host, ProjectID: project.ID, Project: project.Slug, Name: project.Name, Env: place.Env, Path: path}, nil
+}
+
+// find returns the project of a complete place. Otherwise the error names what
+// is missing and the projects that fit the rest.
+func (place Place) find(projects []valuesync.Project) (valuesync.Project, error) {
 	if len(projects) == 0 {
-		return valuesync.Remote{}, &LinkError{Reason: NoProjects}
+		return valuesync.Project{}, &LinkError{Reason: NoProjects}
 	}
 	missing := &LinkError{Reason: LinkMissing, Choices: projects}
 	if place.Project == "" {
@@ -134,13 +154,9 @@ func choose(ctx context.Context, provider valuesync.Source, host string, place P
 		missing.Choices = projects[at : at+1]
 	}
 	if len(missing.Missing) > 0 || missing.Reason != LinkMissing {
-		return valuesync.Remote{}, missing
+		return valuesync.Project{}, missing
 	}
-	project, path := projects[at], place.Path
-	if path == "" {
-		path = "/"
-	}
-	return valuesync.Remote{Host: host, ProjectID: project.ID, Project: project.Slug, Name: project.Name, Env: place.Env, Path: path}, nil
+	return projects[at], nil
 }
 
 // begin returns the values and links of env. The vault comes first: a locked

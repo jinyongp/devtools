@@ -31,11 +31,8 @@ func (v valueSync) failure(err error) *protocol.Error {
 	if canceled := protocol.ContextError(err); canceled != nil {
 		return canceled
 	}
-	var remote *valuesync.Remote
 	var located *valuetransfer.RemoteError
-	if errors.As(err, &located) {
-		remote = &located.Remote
-	}
+	errors.As(err, &located)
 	var link *valuetransfer.LinkError
 	var blocked *valuetransfer.BlockedError
 	var unsupported *valuetransfer.UnsupportedError
@@ -48,7 +45,7 @@ func (v valueSync) failure(err error) *protocol.Error {
 	case errors.As(err, &unsupported):
 		return v.unsupportedFailure(unsupported)
 	case errors.As(err, &provider):
-		return v.providerFailure(provider, remote)
+		return v.providerFailure(provider, located)
 	}
 	return protocol.NewError("internal_error", "Values could not be transferred.", 1, nil)
 }
@@ -81,10 +78,10 @@ func manual(message, effect string, argv []string) protocol.Remedy {
 	return protocol.Action{Argv: argv, Message: message, Effect: effect, Relation: protocol.ManualAction}.Remedy(protocol.InvocationContext{})
 }
 
-func (v valueSync) providerFailure(f *valuesync.Failure, remote *valuesync.Remote) *protocol.Error {
+func (v valueSync) providerFailure(f *valuesync.Failure, located *valuetransfer.RemoteError) *protocol.Error {
 	title, facts := v.provider.Title(), map[string]any{}
-	if remote != nil {
-		facts["remote"] = *remote
+	if located != nil {
+		facts["remote"] = located.Remote
 	}
 	install := func(verb string) protocol.Remedy {
 		if len(f.Fix) == 0 {
@@ -109,6 +106,8 @@ func (v valueSync) providerFailure(f *valuesync.Failure, remote *valuesync.Remot
 		message := title + " is not signed in."
 		if f.Reason == valuesync.SessionExpired {
 			message = "The " + title + " sign-in has expired."
+		} else if f.Reason == valuesync.LoginNotCompleted {
+			message = "The " + title + " sign-in was not completed."
 		}
 		return v.newFailure(f.Code, f.Reason, dependency, message, facts, manual("Sign in with the browser, then run this command again.", "system_write", f.Fix))
 	case valuesync.AccessDenied:
@@ -116,7 +115,11 @@ func (v valueSync) providerFailure(f *valuesync.Failure, remote *valuesync.Remot
 		if f.Reason == valuesync.WriteDenied {
 			message = "The signed-in " + title + " account cannot change values in this location. Nothing was changed."
 		}
-		return v.newFailure(f.Code, f.Reason, dependency, message, facts, manual("Check which account is signed in.", "read", f.Fix))
+		remedies := []protocol.Remedy{manual("Check which account is signed in.", "read", f.Fix)}
+		if located != nil && located.Linked {
+			remedies = append(remedies, v.local("Unlink it to choose another location.", "value_write", v.argv("unlink", false)))
+		}
+		return v.newFailure(f.Code, f.Reason, dependency, message, facts, remedies...)
 	}
 	message, next := title+" could not be reached.", "Run it again when the connection is back."
 	switch f.Reason {
@@ -145,7 +148,7 @@ func (v valueSync) linkFailure(e *valuetransfer.LinkError) *protocol.Error {
 	case valuetransfer.LinkConflict:
 		facts["remote"] = *e.Remote
 		return v.newFailure("provider_link_conflict", e.Reason, "after_input_change", "This environment is already linked to another "+title+" location.", facts,
-			v.local("Use the existing link by leaving out the remote options.", "value_write", v.argv(v.command, false, v.selection()...)))
+			v.local("Unlink it before choosing another location.", "value_write", v.argv("unlink", false)))
 	case valuetransfer.NoProjects:
 		if v.command == "push" {
 			return v.newFailure("provider_not_linked", e.Reason, "after_dependency_change", "This "+title+" account has no projects.", facts,
@@ -202,7 +205,10 @@ func syncItems(items []valuetransfer.Item) []map[string]any {
 }
 
 func (v valueSync) blockedFailure(e *valuetransfer.BlockedError) *protocol.Error {
-	title, facts := v.provider.Title(), map[string]any{"remote": e.Remote}
+	title, facts := v.provider.Title(), map[string]any{}
+	if e.Remote != (valuesync.Remote{}) {
+		facts["remote"] = e.Remote
+	}
 	// A key that cannot be used is a mistake in the command, so it comes first.
 	var rejected []valuetransfer.Item
 	for _, item := range e.Items {
@@ -249,8 +255,17 @@ func (v valueSync) rejectedFailure(rejected []valuetransfer.Item, facts map[stri
 	case valuesync.NotInVault:
 		problem = " not in the vault"
 		next = v.local("List the keys in the vault.", "read", v.vaultArgv("values", "inspect"))
+		if v.command == "unlink" {
+			// Such a key was shared and then removed from the vault.
+			deleted := []string{}
+			for _, item := range rejected {
+				deleted = append(deleted, "--delete", item.Key)
+			}
+			next = v.local("Preview deleting it from "+title+", or bring it back with values pull --key.", "read", v.argv("push", false, append(deleted, "--dry-run")...))
+		}
 	case valuesync.NotShared:
 		problem = " not shared with " + title
+		next = v.local("List the shared keys.", "read", v.argv("status", false))
 	case valuesync.StillInVault:
 		code, problem = string(reason), " still in the vault"
 		remedies := []protocol.Remedy{}
@@ -276,8 +291,14 @@ func (v valueSync) vaultArgv(words ...string) []string {
 
 func (v valueSync) unsupportedFailure(e *valuetransfer.UnsupportedError) *protocol.Error {
 	facts := map[string]any{"remote": e.Remote, "sync_items": syncItems(e.Items)}
+	advice := "Change the values, or leave these keys out."
+	if slices.ContainsFunc(e.Items, func(item valuetransfer.Item) bool {
+		return item.State != valuesync.VaultOnly && item.State != valuesync.SameName
+	}) {
+		advice = "Change the values, or keep the keys private with values unlink --key."
+	}
 	return v.newFailure("value_not_supported", "value_not_supported", "after_input_change", countKeys(len(e.Items), "cannot", "cannot")+" be pushed to "+v.provider.Title()+". Nothing was changed.", facts,
-		manual("Change the values, or leave these keys out.", "value_write", nil))
+		manual(advice, "value_write", nil))
 }
 
 // stoppedFailure reports a push that ended while it was changing the provider.

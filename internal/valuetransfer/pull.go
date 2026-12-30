@@ -24,6 +24,7 @@ type PullRequest struct {
 	// Declared names variables that the project configuration requires. Unlike
 	// Variables, they need not exist at the provider.
 	Declared map[string]bool
+	Guide    Guide // nil when nobody can answer
 }
 
 // Pull copies values from the provider into the vault. The vault can change
@@ -35,7 +36,7 @@ func Pull(ctx context.Context, store Store, provider valuesync.Source, r PullReq
 		return Result{}, err
 	}
 	defer release()
-	link, created, err := connect(ctx, provider, state.Links, r.Env, r.Place)
+	link, created, err := connect(ctx, provider, r.Guide, state.Links, r.Env, r.Place)
 	if err != nil {
 		return Result{}, err
 	}
@@ -43,7 +44,7 @@ func Pull(ctx context.Context, store Store, provider valuesync.Source, r PullReq
 	remote, err := provider.Read(ctx, link.Remote, false)
 	done()
 	if err != nil {
-		return Result{}, &RemoteError{Remote: link.Remote, Err: err}
+		return Result{}, &RemoteError{Remote: link.Remote, Linked: !created, Err: err}
 	}
 	result := Result{Remote: link.Remote, LinkCreated: created && !r.Preview, Applicable: true}
 	if r.Preview {

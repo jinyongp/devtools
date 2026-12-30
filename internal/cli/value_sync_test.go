@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"maps"
 	"os"
 	"slices"
@@ -21,6 +23,10 @@ type syncSource struct {
 	values        map[string]valuesync.RemoteValue
 	projects      []valuesync.Project
 	signIn, reads error
+	// logins and creates refuse an interactive sign-in and a new project.
+	logins, creates error
+	// stays signed out although the sign-in command succeeds.
+	stays bool
 	// writes ends the request after this many keys.
 	writes   error
 	accepted int
@@ -46,6 +52,21 @@ func (s *syncSource) Unsupported(value string) valuesync.Reason {
 	return infisical.CLI{}.Unsupported(value)
 }
 func (s *syncSource) NewProject(name string) []string { return infisical.CLI{}.NewProject(name) }
+func (s *syncSource) CreateProject(_ context.Context, _, name string) (valuesync.Project, error) {
+	if s.creates != nil {
+		return valuesync.Project{}, s.creates
+	}
+	project := valuesync.Project{ID: "id-" + name, Slug: name + "-x1", Name: name, Envs: []string{"dev", "prod"}}
+	s.projects = append(s.projects, project)
+	return project, nil
+}
+func (s *syncSource) Login(_ context.Context, _ string, in io.Reader, out io.Writer) error {
+	fmt.Fprintln(out, "(infisical login)")
+	if s.logins == nil && !s.stays {
+		s.signIn = nil
+	}
+	return s.logins
+}
 func (s *syncSource) change(keys []string, apply func(string)) error {
 	slices.Sort(keys)
 	if s.writes != nil {
@@ -283,14 +304,19 @@ Profile      demo
 Environment  common
 Remote       devtools-test / dev
 
-Next: Use the existing link by leaving out the remote options.
-  devtools values pull infisical`)
+Next: Unlink it before choosing another location.
+  devtools values unlink infisical`)
 }
 
 func TestValuesPullProviderErrors(t *testing.T) {
 	app, source := syncApp(t)
 	pull := []string{"values", "pull", "infisical"}
 	place := append(pull[:3:3], "--remote-project", "id-1", "--remote-env", "dev", "--remote-path", "/web/", "--remote-host", "https://infisical.example.com/")
+	source.reads = &valuesync.Failure{Code: valuesync.AccessDenied, Reason: valuesync.NotFoundOrDenied, Program: "infisical", Fix: []string{"infisical", "login", "status"}}
+	if screen := syncText(t, app, 3, place...); strings.Contains(screen, "Unlink") {
+		t.Errorf("suggested to unlink what is not linked:\n%s", screen)
+	}
+	source.reads = nil
 	syncText(t, app, 0, place...)
 	for name, tc := range map[string]struct {
 		failure valuesync.Failure
@@ -332,7 +358,9 @@ longer exists.
 {scope}
 Next: Check which account is signed in.
 Manual step:
-  infisical login status`},
+  infisical login status
+Unlink it to choose another location.
+  devtools values unlink infisical`},
 		"offline": {valuesync.Failure{Code: valuesync.Unavailable, Reason: valuesync.Offline, Program: "infisical"}, false, `
 Error: Infisical could not be reached. Nothing was changed, and commands keep
 using the vault values.

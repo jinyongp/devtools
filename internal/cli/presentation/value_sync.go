@@ -33,6 +33,8 @@ func syncState(state, provider string) string {
 		return "Deleted in vault"
 	case "absent":
 		return "Not found"
+	case "unchanged":
+		return "No changes"
 	case "unknown":
 		return "Not checked"
 	}
@@ -66,10 +68,14 @@ func syncReason(reason, provider string) string {
 
 // syncScope shows which environment exchanges values with which place.
 func syncScope(profile, env, provider string, remote map[string]any, linked bool) cliui.Block {
+	return cliui.Fields(append([]cliui.Field{{Label: cliui.Literal("Profile"), Value: cliui.Literal(profile)}}, syncPlace(env, provider, remote, linked)...)...)
+}
+
+func syncPlace(env, provider string, remote map[string]any, linked bool) []cliui.Field {
 	if env == "" {
 		env = "common"
 	}
-	fields := []cliui.Field{{Label: cliui.Literal("Profile"), Value: cliui.Literal(profile)}, {Label: cliui.Literal("Environment"), Value: cliui.Literal(env)}}
+	fields := []cliui.Field{{Label: cliui.Literal("Environment"), Value: cliui.Literal(env)}}
 	if remote != nil {
 		place := text(remote["name"]) + " / " + text(remote["env"])
 		if linked {
@@ -83,7 +89,76 @@ func syncScope(profile, env, provider string, remote map[string]any, linked bool
 			fields = append(fields, cliui.Field{Label: cliui.Literal("Server"), Value: cliui.Literal(host)})
 		}
 	}
-	return cliui.Fields(fields...)
+	return fields
+}
+
+// syncStatusView lists every shared key and counts the others.
+func syncStatusView(data map[string]any) cliui.Document {
+	blocks := []cliui.Block{cliui.Heading(cliui.Literal("Value sync for "+text(data["profile"])), 1)}
+	note := func(text string) { blocks = append(blocks, cliui.Paragraph(cliui.Words(text))) }
+	links, _ := data["items"].([]any)
+	for _, value := range links {
+		link, _ := value.(map[string]any)
+		name := text(link["provider"])
+		remote, _ := link["remote"].(map[string]any)
+		fields := append([]cliui.Field{{Label: cliui.Literal("Provider"), Value: cliui.Literal(title(name))}}, syncPlace(text(link["env"]), name, remote, false)...)
+		blocks = append(blocks, cliui.Fields(append(fields, cliui.Field{Label: cliui.Literal("Last synced"), Value: cliui.Literal(text(link["last_synced_at"]))})...))
+		var rows []any
+		private := 0
+		keys, _ := link["keys"].([]any)
+		for _, value := range keys {
+			key, _ := value.(map[string]any)
+			if state := text(key["state"]); state == "vault_only" {
+				private++
+			} else {
+				rows = append(rows, map[string]any{"kind": key["kind"], "key": key["key"], "change": syncState(state, title(name))})
+			}
+		}
+		if len(rows) > 0 {
+			blocks = append(blocks, inventoryTable(inventoryLayout{columns: []ViewColumn{{"kind", "Kind", ""}, {"key", "Key", ""}, {"change", "State", ""}}}, rows))
+		} else {
+			note("No keys are shared yet.")
+		}
+		if private > 0 {
+			note("Not shared: " + countedKeys(private) + ".")
+		}
+	}
+	switch {
+	case len(links) == 0:
+		note("No provider is linked.")
+	case data["complete"] == false:
+		note("The vault is locked, so changes were not checked.")
+	default:
+		note("Compared with the last sync. The provider was not contacted.")
+	}
+	return cliui.NewDocument(append(blocks, inventoryActionNotes(data)...)...)
+}
+
+func unlinkView(data map[string]any) cliui.Document {
+	name := text(data["provider"])
+	provider := title(name)
+	var keys []string
+	items, _ := data["items"].([]any)
+	for _, value := range items {
+		item, _ := value.(map[string]any)
+		keys = append(keys, text(item["key"]))
+	}
+	message := "Stopped sharing " + countedKeys(len(keys)) + " with " + provider + "."
+	switch {
+	case data["changed"] == false:
+		message = provider + " is not linked."
+	case data["unlinked"] == true:
+		message = "Unlinked " + provider + "."
+	}
+	remote, _ := data["remote"].(map[string]any)
+	blocks := []cliui.Block{outcomeHeading(message), syncScope(text(data["profile"]), text(data["env"]), name, remote, false)}
+	if len(keys) > 0 {
+		blocks = append(blocks, cliui.Paragraph(cliui.Words("No longer shared: "+strings.Join(keys, ", ")+".")))
+	}
+	if data["changed"] == true {
+		blocks = append(blocks, cliui.Paragraph(cliui.Words("Values in the vault and in "+provider+" were kept.")))
+	}
+	return cliui.NewDocument(blocks...)
 }
 
 func countedKeys(count int) string {

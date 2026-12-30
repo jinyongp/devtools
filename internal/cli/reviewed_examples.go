@@ -293,6 +293,14 @@ var reviewedExamples = map[string][]helpExample{
 		{Purpose: "Preview sharing every key", Command: "devtools values push infisical --all --dry-run"},
 		{Purpose: "Delete a key that was removed from the vault", Command: "devtools values push infisical --delete OLD_KEY"},
 	},
+	"values status": {
+		{Purpose: "All linked environments", Command: "devtools values status"},
+		{Purpose: "One environment", Command: "devtools values status infisical --env staging"},
+	},
+	"values unlink": {
+		{Purpose: "Stop sharing one key", Command: "devtools values unlink infisical --key API_TOKEN"},
+		{Purpose: "Forget the link, keeping all values", Command: "devtools values unlink infisical"},
+	},
 	"values uses": {
 		{Purpose: "Declared and delivered uses", Command: "devtools values uses"},
 		{Purpose: "Another project", Command: "devtools values uses --dir ./app"},

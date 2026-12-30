@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"math/rand/v2"
 	"slices"
@@ -23,6 +24,10 @@ func (p *fakeProvider) Unsupported(value string) valuesync.Reason {
 	return ""
 }
 func (p *fakeProvider) NewProject(name string) []string { return []string{"fake", name} }
+func (p *fakeProvider) CreateProject(context.Context, string, string) (valuesync.Project, error) {
+	return valuesync.Project{}, nil
+}
+func (p *fakeProvider) Login(context.Context, string, io.Reader, io.Writer) error { return nil }
 
 // change applies one request the way the infisical command does: it checks
 // every key first and then changes one after another. A deletion does not

@@ -53,33 +53,81 @@ func (s ModernStore) readLinksHeld(profileID string) ([]byte, error) {
 	return raw, nil
 }
 
-// LinkSummaries returns the readable part of the profile's links. It needs no
-// key, so it also works while the vault is locked.
-func (s ModernStore) LinkSummaries(ctx context.Context) (links []valuesync.Summary, condition *protocol.Error) {
-	defer func() { Recover(condition, s.root(), s.Profile, s.Invocation.Env, "", s.Invocation) }()
+// SyncOutline is the readable part of the links and the kinds of all keys.
+type SyncOutline struct {
+	Links []valuesync.Summary
+	Kinds map[string]Kind
+}
+
+// OutlineSync needs no key, so it also works while the vault is locked.
+func (s ModernStore) OutlineSync(ctx context.Context, env string) (outline SyncOutline, condition *protocol.Error) {
+	defer func() { Recover(condition, s.root(), s.Profile, env, "", s.Invocation) }()
 	if !project.ValidProfile(s.Profile) {
-		return nil, protocol.NewError("invalid_argument", "Invalid profile identifier.", 2, nil)
+		return outline, protocol.NewError("invalid_argument", "Invalid profile identifier.", 2, nil)
 	}
 	release, err := maintenance.AcquireShared(ctx, s.root())
 	if err != nil {
-		return nil, VaultError(ctx, err)
+		return outline, VaultError(ctx, err)
 	}
 	defer release()
 	p, exists, err := s.readPublicHeld()
 	if err != nil {
-		return nil, VaultError(ctx, err)
+		return outline, VaultError(ctx, err)
 	}
-	if !exists {
-		return nil, nil
+	metadata, err := metadataState(p)
+	if err != nil {
+		return outline, VaultError(ctx, err)
+	}
+	if failure := metadata.CheckEnv(env); failure != nil || !exists {
+		return outline, failure
+	}
+	outline.Kinds = map[string]Kind{}
+	for _, value := range p.Values {
+		outline.Kinds[value.Name] = Kind(value.Kind)
 	}
 	raw, err := s.readLinksHeld(p.ID)
 	if err == nil && raw != nil {
-		links, err = valuesync.Inspect(raw, p.ID)
+		outline.Links, err = valuesync.Inspect(raw, p.ID)
 	}
 	if err != nil {
-		return nil, VaultError(ctx, err)
+		return SyncOutline{}, VaultError(ctx, err)
 	}
-	return links, nil
+	return outline, nil
+}
+
+// CompletionSharedKeys lists the shared keys of env that the vault has or,
+// with removed, those it no longer has. Like other completion, it takes no
+// lock.
+func (s ModernStore) CompletionSharedKeys(env string, removed bool) []string {
+	raw, failure := s.completionSnapshot()
+	if failure != nil || raw == nil {
+		return nil
+	}
+	defer clear(raw)
+	p, err := decodeCurrentProfile(raw, s.Profile)
+	if err != nil {
+		return nil
+	}
+	stored := map[string]bool{}
+	for _, value := range p.Values {
+		for _, slot := range value.Slots {
+			stored[value.Name] = stored[value.Name] || slot.Env == env
+		}
+	}
+	data, err := s.readLinksHeld(p.ID)
+	if err != nil || data == nil {
+		return nil
+	}
+	links, err := valuesync.Inspect(data, p.ID)
+	names := []string{}
+	for _, link := range links {
+		for _, key := range link.Keys {
+			if err == nil && link.Env == env && stored[key] != removed {
+				names = append(names, key)
+			}
+		}
+	}
+	return names
 }
 
 // LockSync lets one pull or push of the profile run at a time. Other commands

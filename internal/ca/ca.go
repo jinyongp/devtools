@@ -53,6 +53,9 @@ type Status struct {
 func failure(code string) *protocol.Error {
 	return protocol.NewError(code, "Cannot use the local certificate authority; existing material has been preserved.", 3, nil)
 }
+func storageFailure(cause error) *protocol.Error {
+	return protocol.WithStorageDetails(failure("io_error"), "certificate", "access_storage", "certificate_store", cause)
+}
 func (s Store) root() string { return filepath.Join(s.Data, "ca") }
 func (s Store) now() time.Time {
 	if s.Now != nil {
@@ -108,7 +111,7 @@ func (s Store) read(checkExpiry bool) (*Authority, *protocol.Error) {
 func (s Store) Remove(ctx context.Context, fingerprint string) *protocol.Error {
 	unlock, e := tasks.Lock(ctx, filepath.Join(s.root(), "init.lock"))
 	if e != nil {
-		return failure("io_error")
+		return storageFailure(e)
 	}
 	defer unlock()
 	authority, err := s.ReadForRemoval()
@@ -122,17 +125,22 @@ func (s Store) Remove(ctx context.Context, fingerprint string) *protocol.Error {
 		return failure("ca_changed")
 	}
 	if e := removeMaterial(ctx, s.root()); e != nil {
-		return failure("io_error")
+		return storageFailure(e)
 	}
 	return nil
 }
 func (s Store) Init(ctx context.Context) (*Authority, bool, *protocol.Error) {
 	if e := tasks.PrivateDir(s.root()); e != nil {
+		// An unsuitable directory is a rejected authority. Only a location the
+		// system refused is a storage failure.
+		if condition := storageFailure(e); condition.Details["remedies"] != nil {
+			return nil, false, condition
+		}
 		return nil, false, failure("invalid_ca")
 	}
 	unlock, e := tasks.Lock(ctx, filepath.Join(s.root(), "init.lock"))
 	if e != nil {
-		return nil, false, failure("io_error")
+		return nil, false, storageFailure(e)
 	}
 	defer unlock()
 	if authority, err := s.Read(); err == nil {
@@ -170,7 +178,7 @@ func (s Store) Init(ctx context.Context) (*Authority, bool, *protocol.Error) {
 		return nil, false, failure("io_error")
 	}
 	if e := tasks.WritePrivate(filepath.Join(s.root(), "material.json"), material{Version: 1, Certificate: der, Key: private}); e != nil {
-		return nil, false, failure("io_error")
+		return nil, false, storageFailure(e)
 	}
 	a, err := s.Read()
 	return a, true, err
@@ -233,21 +241,23 @@ func (a *Authority) Sign(host string, public crypto.PublicKey, now time.Time) (*
 	}
 	return leaf, nil
 }
+func exportFailure(cause error) *protocol.Error {
+	return protocol.WithStorageDetails(protocol.NewError("io_error", "Cannot write the certificate file.", 3, nil), "certificate", "write_certificate", "certificate_output", cause)
+}
 func Export(a *Authority, path string) *protocol.Error {
 	f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 	if errors.Is(e, os.ErrExist) {
 		return failure("output_exists")
 	}
 	if e != nil {
-		return failure("io_error")
+		return exportFailure(e)
 	}
 	_, e = f.Write(a.PEM())
 	if e == nil {
 		e = f.Sync()
 	}
-	closeErr := f.Close()
-	if e != nil || closeErr != nil {
-		return failure("io_error")
+	if e = errors.Join(e, f.Close()); e != nil {
+		return exportFailure(e)
 	}
 	return nil
 }

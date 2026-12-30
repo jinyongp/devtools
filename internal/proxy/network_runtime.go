@@ -249,7 +249,7 @@ func (r *networkRuntime) start(ctx context.Context, t listenerTarget) (ListenerS
 	group.record.StartedAt = &now
 	if e := r.manager.write(listenerRecord(definition.ID), group.record); e != nil {
 		rollback()
-		return ListenerStatus{}, proxyStorageError()
+		return ListenerStatus{}, proxyStorageError(e)
 	}
 	r.groups[definition.ID] = group
 	r.manager.listenerEvent(*definition, group.record)
@@ -297,7 +297,7 @@ func (r *networkRuntime) stop(t listenerTarget, reason string) (ListenerStatus, 
 	group.record.EndedAt = &now
 	group.record.Reason = reason
 	if e := r.manager.write(listenerRecord(t.Definition.ID), group.record); e != nil {
-		return ListenerStatus{}, proxyStorageError()
+		return ListenerStatus{}, proxyStorageError(e)
 	}
 	delete(r.groups, t.Definition.ID)
 	r.manager.listenerEvent(t.Definition, group.record)

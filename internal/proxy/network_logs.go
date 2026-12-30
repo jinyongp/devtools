@@ -51,7 +51,7 @@ func (m Manager) NetworkLogs(name string, all bool) ([]ListenerEvent, *protocol.
 			found = true
 			var events []ListenerEvent
 			if e := tasks.ReadPrivate(m.path("listeners/"+def.ID+"-events.json"), &events); e != nil && !errors.Is(e, os.ErrNotExist) {
-				return nil, proxyStorageError()
+				return nil, proxyStorageError(e)
 			}
 			items = append(items, events...)
 		}

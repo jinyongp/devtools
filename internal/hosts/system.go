@@ -42,6 +42,9 @@ func failure(code string) *protocol.Error {
 	}
 	return protocol.NewError(code, "Hosts preparation could not safely apply the selected mappings.", exit, nil)
 }
+func storageFailure(cause error) *protocol.Error {
+	return protocol.WithStorageDetails(protocol.NewError("io_error", "Cannot access private hosts storage.", 3, nil), "hosts", "access_storage", "hosts_store", cause)
+}
 func digest(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 
 func split(b []byte) ([]byte, []byte, *protocol.Error) {

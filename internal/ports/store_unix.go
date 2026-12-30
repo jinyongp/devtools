@@ -28,7 +28,7 @@ func (s Store) lock(ctx context.Context, name string, wait bool, create bool) (i
 		return nil, nil
 	}
 	if e != nil || !i.IsDir() || i.Mode().Perm()&0077 != 0 {
-		return nil, storageError()
+		return nil, storageError(e)
 	}
 	flags := os.O_RDONLY | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
 	if create {

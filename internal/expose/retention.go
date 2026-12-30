@@ -47,7 +47,7 @@ func (s Store) Retire(ctx context.Context, id string) *protocol.Error {
 		return Failure("invalid_storage")
 	}
 	if err := (retainedbody.Store{Root: s.Data}).WriteReference(ctx, s.Path(id), "archive_payload", body); err != nil {
-		return Failure("io_error")
+		return storageFailure(err)
 	}
 	return nil
 }

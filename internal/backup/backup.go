@@ -220,6 +220,17 @@ func failure(code string, causes ...error) *protocol.Error {
 	return failure
 }
 
+// outputFailure reports a file outside the devtools data directory: the caller
+// chose the location, so the condition is one the caller can clear.
+func outputFailure(message, stage, resource string, cause error) *protocol.Error {
+	failure := protocol.WithStorageDetails(protocol.NewError("backup_error", message, 3, nil), "backup", stage, resource, cause)
+	// A directory named like a managed store is still the caller's output.
+	if failure.Code == "backup_error" {
+		failure.Details["resource"] = resource
+	}
+	return failure
+}
+
 func archiveFailure(err error) *protocol.Error {
 	var input *protocol.Error
 	if errors.As(err, &input) {
@@ -250,14 +261,14 @@ func Keygen(identityPath, recipientPath string) (any, *protocol.Error) {
 	}
 	id, e := age.GenerateHybridIdentity()
 	if e != nil {
-		return nil, failure("backup_error")
+		return nil, failure("backup_error", e)
 	}
 	if e = exclusive(identityPath, []byte(id.String()+"\n")); e != nil {
-		return nil, failure("backup_error")
+		return nil, outputFailure("Cannot write the backup identity file.", "write_key", "key_output", e)
 	}
 	if e = exclusive(recipientPath, []byte(id.Recipient().String()+"\n")); e != nil {
 		_ = os.Remove(identityPath)
-		return nil, failure("backup_error")
+		return nil, outputFailure("Cannot write the backup recipient file.", "write_key", "key_output", e)
 	}
 	return map[string]string{"identity_file": identityPath, "recipient_file": recipientPath}, nil
 }
@@ -293,10 +304,10 @@ func (e Engine) Configure(directory, recipientPath string) (any, *protocol.Error
 		return nil, failure("invalid_argument")
 	}
 	if err = ensureConfigDirectory(e.Config); err != nil {
-		return nil, failure("backup_error")
+		return nil, outputFailure("Cannot save the backup settings.", "write_configuration", "configuration", err)
 	}
 	if err = maintenance.Write(filepath.Join(e.Config, "backup.json"), b); err != nil {
-		return nil, failure("backup_error")
+		return nil, outputFailure("Cannot save the backup settings.", "write_configuration", "configuration", err)
 	}
 	return c, nil
 }
@@ -525,7 +536,7 @@ func (e Engine) backupOutput(output, directory string) (string, *protocol.Error)
 			return "", failure("backup_error", err)
 		}
 	} else if err := platformfs.EnsureExternalDirectory(directory); err != nil {
-		return "", failure("backup_error", err)
+		return "", outputFailure("Cannot prepare the backup directory.", "create_directory", "archive_output", err)
 	}
 	return filepath.Join(directory, "devtools-"+tasks.ID()+".age"), nil
 }
@@ -581,7 +592,7 @@ func (e Engine) createArchive(ctx context.Context, profile, output string, encod
 	b, err := encoder(s)
 	finishEncryption()
 	if err != nil {
-		return CreateResult{}, failure("backup_error")
+		return CreateResult{}, failure("backup_error", err)
 	}
 	defer progress.Begin(ctx, "Writing the encrypted archive")()
 	if err := exclusiveContext(ctx, output, b); err != nil {
@@ -591,15 +602,7 @@ func (e Engine) createArchive(ctx context.Context, profile, output string, encod
 		if errors.Is(err, os.ErrExist) {
 			return CreateResult{}, outputExistsFailure(output, profile)
 		}
-		failure := protocol.WithStorageDetails(
-			protocol.NewError("backup_error", "Cannot write the encrypted archive.", 3, nil),
-			"backup", "write_archive", "archive_output", err,
-		)
-		// A directory named like a managed store is still the caller's output.
-		if failure.Code == "backup_error" {
-			failure.Details["resource"] = "archive_output"
-		}
-		return CreateResult{}, failure
+		return CreateResult{}, outputFailure("Cannot write the encrypted archive.", "write_archive", "archive_output", err)
 	}
 	return CreateResult{Path: output, Profiles: summaries(s), CreatedAt: s.Created}, nil
 }
@@ -1075,7 +1078,7 @@ func (e Engine) restore(ctx context.Context, request restoreRequest) (Plan, *pro
 			}
 		}
 		if keyErr != nil || len(key) != 32 {
-			return plan, failure("storage_error")
+			return plan, failure("storage_error", keyErr)
 		}
 		mac := hmac.New(sha256.New, key)
 		mac.Write(hashInput)
@@ -1108,7 +1111,7 @@ func (e Engine) restore(ctx context.Context, request restoreRequest) (Plan, *pro
 				prefix = request.Recovery.Prefix
 			}
 			if err := ensurePrivateDirectoryChain(e.Data, directory); err != nil {
-				return plan, failure("backup_error")
+				return plan, failure("backup_error", err)
 			}
 			if (recoveryRecipient == "") == (recoveryPassphrase == "") {
 				return plan, failure("backup_error")
@@ -1128,13 +1131,13 @@ func (e Engine) restore(ctx context.Context, request restoreRequest) (Plan, *pro
 			if !archivekey.IsHybridRecipient(recoveryRecipient) {
 				return plan, protocol.NewError("legacy_backup_recipient", "Replacement requires a safety backup to a configured ML-KEM-768 + X25519 recipient. Configure a hybrid recipient or restore into a new profile.", 3, nil)
 			}
-			if platformfs.EnsureExternalDirectory(directory) != nil {
-				return plan, failure("backup_error")
+			if err := platformfs.EnsureExternalDirectory(directory); err != nil {
+				return plan, outputFailure("Cannot prepare the backup directory.", "create_directory", "archive_output", err)
 			}
 		}
 		before, err := e.snapshot(target)
 		if err != nil {
-			return plan, failure("backup_error")
+			return plan, failure("backup_error", err)
 		}
 		defer destroySnapshot(&before)
 		var b []byte
@@ -1144,14 +1147,14 @@ func (e Engine) restore(ctx context.Context, request restoreRequest) (Plan, *pro
 			b, err = encode(before, recoveryRecipient)
 		}
 		if err != nil {
-			return plan, failure("backup_error")
+			return plan, failure("backup_error", err)
 		}
 		plan.SafetyBackup = filepath.Join(directory, prefix+tasks.ID()+".age")
 		if err := exclusiveContext(ctx, plan.SafetyBackup, b); err != nil {
 			if ctx.Err() != nil {
 				return plan, failure("canceled")
 			}
-			return plan, failure("backup_error")
+			return plan, outputFailure("Cannot write the safety backup of the current profile.", "write_archive", "archive_output", err)
 		}
 	}
 	appliedPlan := plan

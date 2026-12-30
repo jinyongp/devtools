@@ -10,7 +10,7 @@ import (
 func (s Store) publishRegistry(ctx context.Context, b []byte) *protocol.Error {
 	r, err := platformfs.OpenRoot(s.Directory, false)
 	if err != nil {
-		return storageError()
+		return storageError(err)
 	}
 	defer r.Close()
 	if err = r.WriteFile(ctx, "registry.json", b, true); err != nil {

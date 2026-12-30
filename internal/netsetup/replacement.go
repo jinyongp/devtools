@@ -51,8 +51,8 @@ func (m Manager) PrepareReplacement(ctx context.Context, destination string) *pr
 	defer f.Close()
 	pending := replacement{Previous: intent, Next: next}
 	pending.Next.Path = previous.Path
-	if tasks.WritePrivate(m.replacementPath(destination), pending) != nil {
-		return failure("io_error")
+	if e := tasks.WritePrivate(m.replacementPath(destination), pending); e != nil {
+		return storageFailure(e)
 	}
 	if m.goos() == "linux" {
 		run := m.Run

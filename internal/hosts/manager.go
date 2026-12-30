@@ -408,11 +408,14 @@ func ownerRoute(key string) network.RouteRef {
 
 func (m Manager) lock(ctx context.Context) (string, func(), *protocol.Error) {
 	root := filepath.Join(m.Data, "hosts")
-	if tasks.PrivateDir(root) != nil {
-		return "", nil, failure("io_error")
+	if err := tasks.PrivateDir(root); err != nil {
+		return "", nil, storageFailure(err)
 	}
 	unlock, err := tasks.Lock(ctx, filepath.Join(root, "references.lock"))
 	if err != nil {
+		if ctx.Err() == nil {
+			return "", nil, storageFailure(err)
+		}
 		return "", nil, failure("canceled")
 	}
 	return root, unlock, nil
@@ -722,8 +725,8 @@ func (m Manager) applyPending(ctx context.Context, p *pending, before, after []b
 	return nil
 }
 func writeState(root string, st state) *protocol.Error {
-	if tasks.WritePrivate(filepath.Join(root, "references.json"), st) != nil {
-		return failure("io_error")
+	if err := tasks.WritePrivate(filepath.Join(root, "references.json"), st); err != nil {
+		return storageFailure(err)
 	}
 	return nil
 }

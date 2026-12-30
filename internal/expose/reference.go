@@ -14,7 +14,7 @@ func (s Store) ResolveID(ctx context.Context, input string) (string, *protocol.E
 	}
 	names, err := idref.DirectoryNames(filepath.Join(s.Data, "exposures"))
 	if err != nil {
-		return "", Failure("io_error")
+		return "", storageFailure(err)
 	}
 	return idref.Resolve(ctx, idref.UUID, input, idref.FileKeys(names, ".json"))
 }

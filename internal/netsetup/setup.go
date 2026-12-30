@@ -48,6 +48,10 @@ func failure(code string) *protocol.Error {
 	return protocol.NewError(code, message, 3, nil)
 }
 
+func storageFailure(cause error) *protocol.Error {
+	return protocol.WithStorageDetails(protocol.NewError("io_error", "Cannot save the private network setup record.", 3, nil), "network_setup", "access_storage", "network_setup_store", cause)
+}
+
 func (m Manager) executable() string {
 	if m.Executable != "" {
 		return m.Executable
@@ -63,8 +67,11 @@ func (m Manager) goos() string {
 }
 func (m Manager) intentPath() string { return filepath.Join(m.Data, "netsetup", "intent.json") }
 func (m Manager) writeIntent(intent Intent) *protocol.Error {
-	if tasks.PrivateDir(filepath.Dir(m.intentPath())) != nil || tasks.WritePrivate(m.intentPath(), intent) != nil {
-		return failure("io_error")
+	if e := tasks.PrivateDir(filepath.Dir(m.intentPath())); e != nil {
+		return storageFailure(e)
+	}
+	if e := tasks.WritePrivate(m.intentPath(), intent); e != nil {
+		return storageFailure(e)
 	}
 	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/jinyongp/devtools/internal/network"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/services"
+	"github.com/jinyongp/devtools/internal/storageerr"
 	"github.com/jinyongp/devtools/internal/tasks"
 )
 
@@ -37,7 +38,7 @@ func (a *App) upgradeInstalledServices(ctx context.Context, streams IO, networkR
 	path := filepath.Join(store.Data, ".installed-executions-upgrade.json")
 	release, err := tasks.Lock(ctx, filepath.Join(store.Data, ".installed-executions-upgrade.lock"))
 	if err != nil {
-		return nil, protocol.NewError("process_pending", "Cannot acquire the execution upgrade lock.", 3, nil)
+		return nil, protocol.WithStorageDetails(protocol.NewError("process_pending", "Cannot acquire the execution upgrade lock.", 3, nil), "services", "lock_execution_upgrade", "process_store", err)
 	}
 	defer release()
 	plan, condition := a.planInstalledServices(ctx, store, path)
@@ -60,7 +61,7 @@ func (a *App) upgradeInstalledServices(ctx context.Context, streams IO, networkR
 			}
 			target.Started = true
 			if err := tasks.WritePrivate(path, plan); err != nil {
-				return restored, installServiceStorageError()
+				return restored, installServiceStorageError(err)
 			}
 		}
 		id, e := a.restoreInstalledService(ctx, streams, store, *target, networkReady)
@@ -83,7 +84,7 @@ func (a *App) upgradeInstalledServices(ctx context.Context, streams IO, networkR
 		}
 		target.Restored = id
 		if err := tasks.WritePrivate(path, plan); err != nil {
-			return restored, installServiceStorageError()
+			return restored, installServiceStorageError(err)
 		}
 		restored = append(restored, map[string]any{"previous_id": target.Previous, "execution_id": id})
 		if plan.Build != a.build {
@@ -104,14 +105,14 @@ func (a *App) upgradeInstalledServices(ctx context.Context, streams IO, networkR
 	if len(remaining) > 0 {
 		plan.Targets = remaining
 		if err := tasks.WritePrivate(path, plan); err != nil {
-			return restored, installServiceStorageError()
+			return restored, installServiceStorageError(err)
 		}
 		if condition == nil && len(followUp) > 0 {
 			condition = protocol.NewError("process_pending", "Restored executions from a previous build are queued for replacement.", 3, nil)
 		}
 	} else if len(plan.Targets) > 0 {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return restored, installServiceStorageError()
+			return restored, installServiceStorageError(err)
 		}
 	}
 	return restored, condition
@@ -124,22 +125,24 @@ func (a *App) planInstalledServices(ctx context.Context, store services.Store, p
 		seen := map[string]bool{}
 		for _, target := range plan.Targets {
 			if !protocol.ValidUUID(target.Previous) || !protocol.ValidUUID(target.Request) || target.Previous == target.Request || seen[target.Previous] || target.Restored != "" && target.Restored != target.Request {
-				return installedServiceUpgrade{}, installServiceStorageError()
+				return installedServiceUpgrade{}, installServiceStorageError(storageerr.ErrCorrupt)
 			}
 			seen[target.Previous] = true
 		}
 		return plan, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
-		return installedServiceUpgrade{}, installServiceStorageError()
+		return installedServiceUpgrade{}, installServiceStorageError(err)
 	}
 	records, e := store.SupersededExecutions(ctx)
 	plan.Build = a.build
 	for _, record := range records {
 		plan.Targets = append(plan.Targets, installedServiceTarget{Previous: record.ID, Request: tasks.ID()})
 	}
-	if len(plan.Targets) != 0 && tasks.WritePrivate(path, plan) != nil {
-		return installedServiceUpgrade{}, installServiceStorageError()
+	if len(plan.Targets) != 0 {
+		if err := tasks.WritePrivate(path, plan); err != nil {
+			return installedServiceUpgrade{}, installServiceStorageError(err)
+		}
 	}
 	return plan, e
 }
@@ -174,7 +177,7 @@ func (a *App) restoreInstalledService(ctx context.Context, streams IO, store ser
 			}
 			unlock, err := store.Lock(ctx)
 			if err != nil {
-				return "", installServiceStorageError()
+				return "", installServiceStorageError(err)
 			}
 			e := store.StopForUpgrade(ctx, original.ID)
 			unlock()
@@ -206,6 +209,6 @@ func (a *App) restoreInstalledService(ctx context.Context, streams IO, store ser
 	return live.ID, nil
 }
 
-func installServiceStorageError() *protocol.Error {
-	return protocol.NewError("process_upgrade_storage", "Cannot verify the pending execution upgrade for this installed build.", 3, nil)
+func installServiceStorageError(cause error) *protocol.Error {
+	return protocol.WithStorageDetails(protocol.NewError("process_upgrade_storage", "Cannot verify the pending execution upgrade for this installed build.", 3, nil), "services", "record_execution_upgrade", "process_store", cause)
 }

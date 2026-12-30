@@ -221,8 +221,12 @@ func proxyFailure(code string) *protocol.Error {
 	return protocol.NewError(code, message, exit, nil)
 }
 
-func proxyStorageError() *protocol.Error {
-	return protocol.NewError("io_error", "Cannot access private proxy storage.", 1, nil)
+func proxyStorageError(causes ...error) *protocol.Error {
+	failure := protocol.NewError("io_error", "Cannot access private proxy storage.", 1, nil)
+	if len(causes) == 0 || causes[0] == nil {
+		return failure
+	}
+	return protocol.WithStorageDetails(failure, "proxy", "access_storage", "proxy_store", causes[0])
 }
 
 func (m Manager) root() string            { return filepath.Join(m.Data, "proxy") }
@@ -273,7 +277,7 @@ func (m Manager) Status(ctx context.Context) (Status, *protocol.Error) {
 		return status, nil
 	}
 	if readErr != nil {
-		return Status{}, proxyStorageError()
+		return Status{}, proxyStorageError(readErr)
 	}
 	status.State, status.StartedAt, status.Reason = record.State, record.StartedAt, record.Reason
 	if record.EndedAt != nil {
@@ -310,7 +314,7 @@ func (m Manager) Apply(ctx context.Context, request Request) (Status, *protocol.
 		if ctx.Err() != nil {
 			return Status{}, proxyFailure("canceled")
 		}
-		return Status{}, proxyStorageError()
+		return Status{}, proxyStorageError(lockErr)
 	}
 	defer release()
 	encoded, _ := json.Marshal(request)
@@ -334,11 +338,11 @@ func (m Manager) Apply(ctx context.Context, request Request) (Status, *protocol.
 			return old.Result, nil
 		}
 	} else if !errors.Is(readErr, os.ErrNotExist) {
-		return Status{}, proxyStorageError()
+		return Status{}, proxyStorageError(readErr)
 	}
 	if !receiptExists {
 		if err := m.write(receiptPath, receipt{Fingerprint: fingerprint}); err != nil {
-			return Status{}, proxyStorageError()
+			return Status{}, proxyStorageError(err)
 		}
 	}
 	var result Status
@@ -348,7 +352,7 @@ func (m Manager) Apply(ctx context.Context, request Request) (Status, *protocol.
 			return nil
 		}
 		if writeErr := m.write(receiptPath, receipt{Fingerprint: fingerprint, AttemptID: attemptID, PreviousAttempt: previousAttempt}); writeErr != nil {
-			return proxyStorageError()
+			return proxyStorageError(writeErr)
 		}
 		old.AttemptID = attemptID
 		return nil
@@ -366,13 +370,13 @@ func (m Manager) Apply(ctx context.Context, request Request) (Status, *protocol.
 		if err.Code != "proxy_pending" {
 			stored := &receiptError{Code: err.Code, Message: err.Message, Details: err.Details, ExitCode: err.ExitCode}
 			if writeErr := m.write(receiptPath, receipt{Fingerprint: fingerprint, Error: stored, Done: true}); writeErr != nil {
-				return Status{}, proxyStorageError()
+				return Status{}, proxyStorageError(writeErr)
 			}
 		}
 		return Status{}, err
 	}
 	if writeErr := m.write(receiptPath, receipt{Fingerprint: fingerprint, Result: result, Done: true}); writeErr != nil {
-		return Status{}, proxyStorageError()
+		return Status{}, proxyStorageError(writeErr)
 	}
 	return result, nil
 }
@@ -380,7 +384,7 @@ func (m Manager) Apply(ctx context.Context, request Request) (Status, *protocol.
 func (m Manager) resumeStart(ctx context.Context, requested *int, requestID, attemptID, previousAttempt string, anchor func(string, string) *protocol.Error) (Status, *protocol.Error) {
 	record, err := m.readRecord()
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return Status{}, proxyStorageError()
+		return Status{}, proxyStorageError(err)
 	}
 	if err == nil && record.AttemptID == attemptID {
 		if record.State == "failed" && record.Reason == "supervisor_start_timeout" && record.EndedAt != nil {
@@ -446,12 +450,12 @@ func (m Manager) installAnchoredAttempt(ctx context.Context, requested *int, req
 		if ctx.Err() != nil {
 			return Status{}, proxyFailure("canceled")
 		}
-		return Status{}, proxyStorageError()
+		return Status{}, proxyStorageError(lockErr)
 	}
 	latest, readErr := m.readRecord()
 	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 		release()
-		return Status{}, proxyStorageError()
+		return Status{}, proxyStorageError(readErr)
 	}
 	if !matchesPreviousAttempt(latest, readErr, previousAttempt) {
 		release()
@@ -480,7 +484,7 @@ func (m Manager) installAnchoredAttempt(ctx context.Context, requested *int, req
 	record := Record{CreatedAt: time.Now().UTC(), AttemptID: attemptID, RequestID: requestID, State: "starting"}
 	if writeErr := m.write("record.json", record); writeErr != nil {
 		release()
-		return Status{}, proxyStorageError()
+		return Status{}, proxyStorageError(writeErr)
 	}
 	release()
 	return m.spawnAttempt(ctx, record)
@@ -511,7 +515,7 @@ func (m Manager) spawnAttempt(ctx context.Context, record Record) (Status, *prot
 				}
 				return Status{}, condition
 			}
-			return Status{}, protocol.WithEffects(proxyStorageError(), "unknown")
+			return Status{}, protocol.WithEffects(proxyStorageError(transitionErr), "unknown")
 		}
 		if changed {
 			return Status{}, proxyFailure("proxy_start_failed")
@@ -548,7 +552,7 @@ func (m Manager) start(ctx context.Context, requested *int, requestID string, an
 		}
 		record, readErr := m.readRecord()
 		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-			return Status{}, proxyStorageError()
+			return Status{}, proxyStorageError(readErr)
 		}
 		if current.Running {
 			if requested != nil && *requested != current.Port {
@@ -631,7 +635,7 @@ func (m Manager) start(ctx context.Context, requested *int, requestID string, an
 		}
 		attemptBytes := make([]byte, 16)
 		if _, randomErr := rand.Read(attemptBytes); randomErr != nil {
-			return Status{}, proxyStorageError()
+			return Status{}, proxyStorageError(randomErr)
 		}
 		next := Record{AttemptID: hex.EncodeToString(attemptBytes), RequestID: requestID, State: "starting"}
 		release, transitionErr := tasks.Lock(ctx, m.path("transition.lock"))
@@ -639,12 +643,12 @@ func (m Manager) start(ctx context.Context, requested *int, requestID string, an
 			if ctx.Err() != nil {
 				return Status{}, proxyFailure("canceled")
 			}
-			return Status{}, proxyStorageError()
+			return Status{}, proxyStorageError(transitionErr)
 		}
 		latest, latestErr := m.readRecord()
 		if latestErr != nil && !errors.Is(latestErr, os.ErrNotExist) {
 			release()
-			return Status{}, proxyStorageError()
+			return Status{}, proxyStorageError(latestErr)
 		}
 		if !sameRecordSnapshot(record, readErr, latest, latestErr) {
 			release()
@@ -666,7 +670,7 @@ func (m Manager) start(ctx context.Context, requested *int, requestID string, an
 		next.CreatedAt = time.Now().UTC()
 		if writeErr := m.write("record.json", next); writeErr != nil {
 			release()
-			return Status{}, proxyStorageError()
+			return Status{}, proxyStorageError(writeErr)
 		}
 		release()
 		record = next
@@ -680,12 +684,12 @@ func (m Manager) recoverTimedOutAttempt(ctx context.Context, attemptID string) (
 		if ctx.Err() != nil {
 			return false, Record{}, proxyFailure("canceled")
 		}
-		return false, Record{}, proxyStorageError()
+		return false, Record{}, proxyStorageError(err)
 	}
 	defer release()
 	record, err := m.readRecord()
 	if err != nil {
-		return false, Record{}, proxyStorageError()
+		return false, Record{}, proxyStorageError(err)
 	}
 	if record.AttemptID != attemptID || record.State != "failed" || record.Reason != "supervisor_start_timeout" || record.EndedAt == nil {
 		return false, record, nil
@@ -699,7 +703,7 @@ func (m Manager) recoverTimedOutAttempt(ctx context.Context, attemptID string) (
 	record.CreatedAt = time.Now().UTC()
 	record.State, record.Reason, record.StartedAt, record.EndedAt = "starting", "", nil, nil
 	if err := m.write("record.json", record); err != nil {
-		return false, Record{}, proxyStorageError()
+		return false, Record{}, proxyStorageError(err)
 	}
 	return true, record, nil
 }
@@ -750,7 +754,7 @@ func (m Manager) awaitStart(ctx context.Context, attemptID string, createdAt tim
 			}
 			record, readErr := m.readRecord()
 			if readErr != nil {
-				return Status{}, proxyStorageError()
+				return Status{}, proxyStorageError(readErr)
 			}
 			if record.AttemptID == attemptID && (record.State == "starting" || record.State == "running") && record.EndedAt == nil {
 				continue
@@ -774,12 +778,12 @@ func (m Manager) stopAttempt(ctx context.Context, expectedAttempt string, anchor
 		if ctx.Err() != nil {
 			return Status{}, proxyFailure("canceled")
 		}
-		return Status{}, proxyStorageError()
+		return Status{}, proxyStorageError(lockErr)
 	}
 	record, readErr := m.readRecord()
 	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 		release()
-		return Status{}, proxyStorageError()
+		return Status{}, proxyStorageError(readErr)
 	}
 	if expectedAttempt != "" && (readErr != nil || record.AttemptID != expectedAttempt) {
 		release()
@@ -801,7 +805,7 @@ func (m Manager) stopAttempt(ctx context.Context, expectedAttempt string, anchor
 		record.State, record.Reason, record.EndedAt = "stopped", "stop_requested", &now
 		if writeErr := m.write("record.json", record); writeErr != nil {
 			release()
-			return Status{}, proxyStorageError()
+			return Status{}, proxyStorageError(writeErr)
 		}
 		release()
 		if waitErr := m.waitLeaseRelease(ctx); waitErr != nil {
@@ -899,12 +903,12 @@ func (m Manager) expireUnreadyAttempt(ctx context.Context, attemptID string) (bo
 		if ctx.Err() != nil {
 			return false, proxyFailure("canceled")
 		}
-		return false, proxyStorageError()
+		return false, proxyStorageError(err)
 	}
 	defer release()
 	record, err := m.readRecord()
 	if err != nil {
-		return false, proxyStorageError()
+		return false, proxyStorageError(err)
 	}
 	if record.AttemptID != attemptID || record.State != "starting" && record.State != "running" || record.EndedAt != nil || !m.leaseFree(ctx) {
 		return false, nil
@@ -912,7 +916,7 @@ func (m Manager) expireUnreadyAttempt(ctx context.Context, attemptID string) (bo
 	now := time.Now().UTC()
 	record.State, record.Reason, record.EndedAt = "failed", "supervisor_start_timeout", &now
 	if err := m.write("record.json", record); err != nil {
-		return false, proxyStorageError()
+		return false, proxyStorageError(err)
 	}
 	return true, nil
 }

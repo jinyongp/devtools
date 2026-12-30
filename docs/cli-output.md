@@ -35,9 +35,12 @@ Protocol 29는 `devtools.toml`의 Compose 대상(`commands.NAME.compose`, `proxi
 
 Protocol 31은 vault의 값을 외부 공급자와 주고받는 `values pull`, `values push`,
 `values status`, `values unlink`를 추가합니다. 새 오류 코드는 `provider_*`, `sync_conflict`,
-`value_not_supported`, `key_still_in_vault`, `push_incomplete`, `push_outcome_unknown`이며
-기존 명령의 출력은 그대로입니다.
+`value_not_supported`, `key_still_in_vault`, `push_incomplete`, `push_outcome_unknown`입니다.
 [외부 공급자에서 값 받기](cli-contract.md#외부-공급자에서-값-받기-values-pull)를 따릅니다.
+기존 명령에서는 저장소 오류만 달라집니다. 디스크가 가득 찼거나 쓰기가 막힌 경우
+메시지 끝에 [원인 문장](#저장소-오류의-원인-문장)이 붙고, `retry`는
+`after_dependency_change`, `remedies`는 그 원인을 푸는 다음 행동입니다.
+잠금 파일을 열지 못한 network 작업은 `canceled` 대신 `io_error`로 반환합니다.
 
 ## 변경 요청 ID
 
@@ -614,8 +617,22 @@ task·저장소 잠금의 기한 초과는 `deadline_exceeded`/3으로 통일하
 예를 들어 유지보수 잠금을 준비하다 data 폴더 생성이 거부되면 다음처럼 반환합니다.
 
 ```json
-{"schema_version":1,"ok":false,"error":{"code":"storage_error","message":"Cannot access private task storage.","details":{"domain":"tasks","operation":"create_directory","resource":"data_root","reason":"access_denied","os_error_domain":"win32","os_error":5}}}
+{"schema_version":1,"ok":false,"error":{"code":"storage_error","message":"Cannot access private task storage. Access was denied.","details":{"domain":"tasks","operation":"create_directory","resource":"data_root","reason":"access_denied","os_error_domain":"win32","os_error":5}}}
 ```
+
+### 저장소 오류의 원인 문장
+
+text 출력에는 `reason`이 보이지 않으므로, 사용자가 devtools 밖에서 풀어야 하는
+원인은 메시지 끝에 한 문장으로 붙입니다. 기능별 `remedies`나 `retry`가 이미 있으면
+그대로 둡니다.
+
+| `reason` | 메시지에 붙는 문장 | 다음 행동 |
+| --- | --- | --- |
+| `disk_full` | `The disk is full.` | 공간을 비우고 다시 실행 |
+| `sharing_violation` | `Another program is using the file.` | 그 프로그램을 닫고 다시 실행 |
+| `read_only` | `The location is read-only.` | devtools 저장소면 `devtools doctor --storage`로 위치 확인, 사용자가 고른 파일·폴더면 쓸 수 있는 위치 선택 |
+| `access_denied` | `Access was denied.` | devtools 저장소면 `devtools doctor --storage`로 위치 확인, 사용자가 고른 파일·폴더면 접근 허용 |
+| `path_too_long` | `The path is too long.` | 더 짧은 경로 선택 |
 
 오류에는 실제 경로, 원본 OS 오류 문자열, ACL 원문, 저장된 값·키·credential을
 추가하지 않습니다. 실제 경로는 `project inspect` 또는 `diagnostics.paths`에서 확인하세요.

@@ -68,7 +68,7 @@ func (m Manager) finishFailedExposureStart(ctx context.Context, record expose.Re
 	// The caller has already persisted the failure and holds the exposure lock.
 	// A missing record on replay means the last removal was already applied.
 	if err := os.Remove(store.Path(record.ID)); err != nil && !os.IsNotExist(err) {
-		return nil, proxyStorageError()
+		return nil, proxyStorageError(err)
 	}
 	return map[string]any{"failure": failure}, nil
 }

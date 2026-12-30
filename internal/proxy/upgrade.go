@@ -57,7 +57,7 @@ func (m Manager) upgradeCheckpoint() (proxyUpgradeCheckpoint, *protocol.Error) {
 		return checkpoint, nil
 	}
 	if err != nil || checkpoint.Build == "" || !protocol.ValidUUID(checkpoint.Request) {
-		return proxyUpgradeCheckpoint{}, proxyStorageError()
+		return proxyUpgradeCheckpoint{}, proxyStorageError(err)
 	}
 	return checkpoint, nil
 }
@@ -100,7 +100,7 @@ func (m Manager) readInterruptedUpgrade(checkpoint proxyUpgradeCheckpoint) (upgr
 	}
 	input, _ := json.Marshal(proxyUpgradeInput{"proxy-upgrade", checkpoint.Build})
 	if err != nil || journal.Fingerprint != fmt.Sprintf("%x", sha256.Sum256(input)) {
-		return upgradeProxyPlan{}, nil, proxyStorageError()
+		return upgradeProxyPlan{}, nil, proxyStorageError(err)
 	}
 	if journal.Done {
 		return upgradeProxyPlan{}, nil, nil
@@ -371,7 +371,7 @@ func (m Manager) UpgradeNetwork(ctx context.Context, requestID string, hm hosts.
 					continue
 				}
 				if err != nil {
-					return nil, proxyStorageError()
+					return nil, proxyStorageError(err)
 				}
 				if record.State != "running" || record.EndedAt != nil {
 					continue
@@ -398,7 +398,7 @@ func (m Manager) UpgradeNetwork(ctx context.Context, requestID string, hm hosts.
 		var settled bool
 		if m.Build != "" {
 			if err := m.write("upgrade.json", proxyUpgradeCheckpoint{Build: m.Build, Request: requestID}); err != nil {
-				return nil, proxyStorageError()
+				return nil, proxyStorageError(err)
 			}
 		}
 		_, e = j.Get("old_daemon_stopped", &settled)
@@ -492,7 +492,7 @@ func (m Manager) UpgradeNetwork(ctx context.Context, requestID string, hm hosts.
 	}
 	if m.Build != "" {
 		if err := m.write("upgrade.json", proxyUpgradeCheckpoint{Build: m.Build, Request: requestID, Complete: true}); err != nil {
-			return nil, proxyStorageError()
+			return nil, proxyStorageError(err)
 		}
 	}
 	raw, err := json.Marshal(restore)

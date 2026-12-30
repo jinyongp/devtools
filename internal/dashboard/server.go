@@ -80,6 +80,17 @@ func token() string {
 func fail() *protocol.Error {
 	return protocol.NewError("dashboard_error", "Cannot manage the local dashboard server.", 1, nil)
 }
+func storageFailure(cause error) *protocol.Error {
+	return protocol.WithStorageDetails(protocol.NewError("dashboard_error", "Cannot use the dashboard directory in the devtools cache.", 1, nil), "dashboard", "access_storage", "cache_directory", cause)
+}
+
+// checkWritable writes and removes one block, which also fails on a full disk
+// that still accepts an empty file.
+func checkWritable(dir string) error {
+	path := filepath.Join(dir, "start-check.json")
+	defer os.Remove(path)
+	return tasks.WritePrivate(path, strings.Repeat(" ", 4096))
+}
 func admin(ctx context.Context, r Registry, action string) (tasks.Object, error) {
 	body, _ := json.Marshal(tasks.Object{"action": action})
 	req, e := http.NewRequestWithContext(ctx, "POST", r.Address+"/admin", bytes.NewReader(body))
@@ -110,7 +121,7 @@ func Status(ctx context.Context, cache string) (tasks.Object, *protocol.Error) {
 		if errors.Is(e, os.ErrNotExist) {
 			return tasks.Object{"running": false, "server_id": nil}, nil
 		}
-		return nil, fail()
+		return nil, storageFailure(e)
 	}
 	status, e := admin(ctx, r, "status")
 	if e != nil || status["server_id"] != r.ID {
@@ -145,7 +156,7 @@ func manage(ctx context.Context, action, cache, data, profile, isolatedRoot, bui
 	dir := filepath.Join(cache, "dashboard")
 	unlock, e := tasks.Lock(ctx, filepath.Join(dir, "start.lock"))
 	if e != nil {
-		return nil, fail()
+		return nil, storageFailure(e)
 	}
 	defer unlock()
 	path := filepath.Join(dir, "server.json")
@@ -181,7 +192,7 @@ func manage(ctx context.Context, action, cache, data, profile, isolatedRoot, bui
 			}
 		} else if intended == "" {
 			if err := tasks.WritePrivate(marker, build); err != nil {
-				return nil, fail()
+				return nil, storageFailure(err)
 			}
 		}
 	}
@@ -220,12 +231,20 @@ func manage(ctx context.Context, action, cache, data, profile, isolatedRoot, bui
 		if e = process.StartDetached(cmd); e != nil {
 			return nil, fail()
 		}
-		go func() { _ = cmd.Wait() }()
+		exited := make(chan struct{})
+		go func() { _ = cmd.Wait(); close(exited) }()
 		deadline := time.Now().Add(8 * time.Second)
 		for time.Now().Before(deadline) {
 			select {
 			case <-ctx.Done():
 				return nil, fail()
+			case <-exited:
+				// The detached server cannot report why it ended. A directory
+				// that takes no new file is the reason it could not publish.
+				if err := checkWritable(dir); err != nil {
+					return nil, storageFailure(err)
+				}
+				exited = nil
 			case <-time.After(50 * time.Millisecond):
 			}
 			if tasks.ReadPrivate(path, &r) == nil {

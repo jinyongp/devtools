@@ -58,7 +58,7 @@ func (s Store) PendingTLS() ([]string, *protocol.Error) {
 		return out, nil
 	}
 	if e != nil {
-		return nil, Failure("io_error", "Cannot inspect pending network references.")
+		return nil, storageFailure("Cannot inspect pending network references.", e)
 	}
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Name(), ".json") {
@@ -92,9 +92,21 @@ func Failure(code, message string) *protocol.Error {
 	}
 	return protocol.NewError(code, message, exit, nil)
 }
+func storageFailure(message string, cause error) *protocol.Error {
+	return protocol.WithStorageDetails(Failure("io_error", message), "network", "access_storage", "network_store", cause)
+}
+
+// lockFailure keeps a wait that the caller ended apart from a lock file that
+// cannot be opened, which no repeated wait resolves.
+func lockFailure(ctx context.Context, message string, cause error) *protocol.Error {
+	if ctx.Err() != nil {
+		return Failure("canceled", message)
+	}
+	return storageFailure(message, cause)
+}
 func (j *Journal) Save() *protocol.Error {
 	if err := tasks.WritePrivate(j.path, j); err != nil {
-		return Failure("io_error", "Cannot persist private network operation.")
+		return storageFailure("Cannot persist private network operation.", err)
 	}
 	return nil
 }
@@ -145,12 +157,12 @@ func (s Store) Apply(ctx context.Context, id string, input any, resources []stri
 	}
 	root := filepath.Join(s.Data, "network-operations")
 	if e := tasks.PrivateDir(root); e != nil {
-		return nil, Failure("io_error", "Cannot access private network operations.")
+		return nil, storageFailure("Cannot access private network operations.", e)
 	}
 	id = strings.ToLower(id)
 	unlock, e := tasks.Lock(ctx, filepath.Join(root, id+".lock"))
 	if e != nil {
-		return nil, Failure("canceled", "Cannot acquire operation lock.")
+		return nil, lockFailure(ctx, "Cannot acquire operation lock.", e)
 	}
 	defer unlock()
 	keys := append([]string{}, resources...)
@@ -164,7 +176,7 @@ func (s Store) Apply(ctx context.Context, id string, input any, resources []stri
 		sum := sha256.Sum256([]byte(key))
 		release, e := tasks.Lock(ctx, filepath.Join(root, "resource-"+hex.EncodeToString(sum[:])+".lock"))
 		if e != nil {
-			return nil, Failure("canceled", "Cannot acquire resource lock.")
+			return nil, lockFailure(ctx, "Cannot acquire resource lock.", e)
 		}
 		defer release()
 	}

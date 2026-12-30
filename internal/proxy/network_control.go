@@ -48,7 +48,7 @@ func (m Manager) NetworkStatus(ctx context.Context, name string) (map[string]any
 	var record Record
 	readErr := tasks.ReadPrivate(m.path(listenerRecord(definition.ID)), &record)
 	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-		return nil, proxyStorageError()
+		return nil, proxyStorageError(readErr)
 	}
 	daemon, e := m.Status(ctx)
 	if e != nil {
@@ -182,7 +182,7 @@ func (m Manager) bootNetwork(ctx context.Context, j *netops.Journal) *protocol.E
 	}
 	unlock, err := tasks.Lock(ctx, m.path("transition.lock"))
 	if err != nil {
-		return proxyStorageError()
+		return proxyStorageError(err)
 	}
 	record, readErr := m.readRecord()
 	sameAttempt := readErr == nil && record.AttemptID == bootID && record.EndedAt == nil
@@ -204,7 +204,7 @@ func (m Manager) bootNetwork(ctx context.Context, j *netops.Journal) *protocol.E
 		record = Record{CreatedAt: time.Now().UTC(), AttemptID: bootID, State: "starting"}
 		if e := m.write("record.json", record); e != nil {
 			unlock()
-			return proxyStorageError()
+			return proxyStorageError(e)
 		}
 		unlock()
 		spawn := m.Spawn
@@ -482,7 +482,7 @@ func (m Manager) retireIdleDaemon(ctx context.Context) *protocol.Error {
 	}
 	record, err := m.readRecord()
 	if err != nil {
-		return proxyStorageError()
+		return proxyStorageError(err)
 	}
 	st, e := m.portStore().Read()
 	if e != nil {

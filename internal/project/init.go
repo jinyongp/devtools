@@ -32,14 +32,14 @@ func InspectInit(dir, profile string, explicit bool) (InitResult, *protocol.Erro
 	}
 	root, err := location.ExistingDirectory(dir)
 	if err != nil {
-		return InitResult{}, initIOError(dir)
+		return InitResult{}, initIOError(dir, err)
 	}
 	path := filepath.Join(root, Filename)
 	result := InitResult{ConfigPath: path, Profile: profile, ProfileSource: "flag", ProfilePresence: "unchecked"}
 	if _, err := os.Lstat(path); err == nil {
 		return existingConfig(path, root, result, explicit)
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return InitResult{}, initIOError(path)
+		return InitResult{}, initIOError(path, err)
 	}
 	if !explicit {
 		result.Profile, result.ProfileSource = filepath.Base(root), "directory"
@@ -65,26 +65,25 @@ func PublishInit(dir string, selected InitResult, explicit bool) (InitResult, *p
 
 	data, err := toml.Marshal(Config{Profile: result.Profile})
 	if err != nil {
-		return InitResult{}, initIOError(path)
+		return InitResult{}, initIOError(path, err)
 	}
 	file, err := os.CreateTemp(root, ".devtools-init-*")
 	if err != nil {
-		return InitResult{}, initIOError(path)
+		return InitResult{}, initIOError(path, err)
 	}
 	defer os.Remove(file.Name())
 	_, writeErr := file.Write(data)
 	if writeErr == nil {
 		writeErr = file.Sync()
 	}
-	closeErr := file.Close()
-	if writeErr != nil || closeErr != nil {
-		return InitResult{}, initIOError(path)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return InitResult{}, initIOError(path, err)
 	}
 	if err := os.Link(file.Name(), path); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return existingConfig(path, root, result, explicit)
 		}
-		return InitResult{}, initIOError(path)
+		return InitResult{}, initIOError(path, err)
 	}
 	result.Created = true
 	return result, nil
@@ -93,14 +92,14 @@ func PublishInit(dir string, selected InitResult, explicit bool) (InitResult, *p
 func existingConfig(path, root string, result InitResult, explicit bool) (InitResult, *protocol.Error) {
 	info, err := os.Lstat(path)
 	if err != nil {
-		return InitResult{}, initIOError(path)
+		return InitResult{}, initIOError(path, err)
 	}
 	if !info.Mode().IsRegular() {
 		return InitResult{}, protocol.NewError("invalid_config", "Existing configuration must be a regular file.", 3, map[string]any{"path": path})
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return InitResult{}, initIOError(path)
+		return InitResult{}, initIOError(path, err)
 	}
 	config, configErr := parse(data, path, root)
 	if configErr != nil {
@@ -117,6 +116,6 @@ func existingConfig(path, root string, result InitResult, explicit bool) (InitRe
 	return result, nil
 }
 
-func initIOError(path string) *protocol.Error {
-	return protocol.NewError("io_error", "Cannot initialize project configuration.", 1, map[string]any{"path": path})
+func initIOError(path string, cause error) *protocol.Error {
+	return protocol.WithStorageDetails(protocol.NewError("io_error", "Cannot initialize project configuration.", 1, map[string]any{"path": path}), "project", "initialize_configuration", "configuration", cause)
 }

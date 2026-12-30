@@ -16,7 +16,7 @@ func DefaultRange(path string) ([]int, *protocol.Error) {
 		return []int{10000, 19999}, nil
 	}
 	if e != nil {
-		return nil, storageError()
+		return nil, protocol.WithStorageDetails(protocol.NewError("io_error", "Cannot read the devtools configuration file.", 1, nil), "ports", "read_configuration", "configuration", e)
 	}
 	var c struct {
 		Port struct {

@@ -410,6 +410,10 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request) {
 	_ = protocol.Success(w, protocol.BindGuidance(result, invocation, s.resolveAction))
 }
 
+func backupStorageError(message string, cause error) *protocol.Error {
+	return protocol.WithStorageDetails(protocol.NewError("storage_error", message, 1, nil), "backup", "access_storage", "backup_store", cause)
+}
+
 // Create uses a request-specific output and durable intent so uncertain HTTP
 // responses can be retried without producing additional encrypted files.
 func (s *Server) backupAction(ctx context.Context, profile string, q backupRequest) (any, *protocol.Error) {
@@ -430,7 +434,7 @@ func (s *Server) backupAction(ctx context.Context, profile string, q backupReque
 	}
 	unlock, e := tasks.Lock(ctx, filepath.Join(c.Data, "backup-http.lock"))
 	if e != nil {
-		return nil, protocol.NewError("storage_error", "Cannot coordinate backup.", 1, nil)
+		return nil, backupStorageError("Cannot coordinate backup.", e)
 	}
 	defer unlock()
 	config, configErr := engine.Status()
@@ -460,15 +464,15 @@ func (s *Server) backupAction(ctx context.Context, profile string, q backupReque
 			return map[string]any{"path": path, "replayed": true}, nil
 		}
 		if _, e = maintenance.Read(path, 128<<20); e == nil {
-			if complete() != nil {
-				return nil, protocol.NewError("storage_error", "Cannot store backup result.", 1, nil)
+			if e = complete(); e != nil {
+				return nil, backupStorageError("Cannot store backup result.", e)
 			}
 			return map[string]any{"path": path, "replayed": true}, nil
 		} else if !errors.Is(e, os.ErrNotExist) {
-			return nil, protocol.NewError("backup_error", "Cannot read backup output.", 1, nil)
+			return nil, protocol.WithStorageDetails(protocol.NewError("backup_error", "Cannot read backup output.", 1, nil), "backup", "read_archive", "archive_output", e)
 		}
 	} else if !errors.Is(e, os.ErrNotExist) {
-		return nil, protocol.NewError("storage_error", "Cannot read backup intent.", 1, nil)
+		return nil, backupStorageError("Cannot read backup intent.", e)
 	} else {
 		if _, e = os.Lstat(path); !errors.Is(e, os.ErrNotExist) {
 			return nil, protocol.NewError("request_conflict", "Backup output already exists.", 3, nil)
@@ -478,17 +482,17 @@ func (s *Server) backupAction(ctx context.Context, profile string, q backupReque
 		return nil, backup.LegacyRecipientError()
 	}
 	raw, _ := json.Marshal(map[string]string{"fingerprint": fingerprint})
-	if maintenance.Write(intent, raw) != nil {
-		return nil, protocol.NewError("storage_error", "Cannot store backup intent.", 1, nil)
+	if e = maintenance.Write(intent, raw); e != nil {
+		return nil, backupStorageError("Cannot store backup intent.", e)
 	}
-	if os.MkdirAll(config.Directory, 0700) != nil {
-		return nil, protocol.NewError("backup_error", "Cannot prepare backup directory.", 1, nil)
+	if e = os.MkdirAll(config.Directory, 0700); e != nil {
+		return nil, protocol.WithStorageDetails(protocol.NewError("backup_error", "Cannot prepare backup directory.", 1, nil), "backup", "create_directory", "archive_output", e)
 	}
 	if _, err := engine.Create(ctx, profile, path, ""); err != nil {
 		return nil, err
 	}
-	if complete() != nil {
-		return nil, protocol.NewError("storage_error", "Cannot store backup result.", 1, nil)
+	if e = complete(); e != nil {
+		return nil, backupStorageError("Cannot store backup result.", e)
 	}
 	return map[string]any{"path": path, "replayed": false}, nil
 }

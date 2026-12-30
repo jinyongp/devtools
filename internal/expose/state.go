@@ -54,6 +54,10 @@ type Store struct{ Data string }
 func Failure(code string) *protocol.Error {
 	return protocol.NewError(code, "Exposure operation could not satisfy the requested condition.", 3, nil)
 }
+
+func storageFailure(cause error) *protocol.Error {
+	return protocol.WithStorageDetails(protocol.NewError("io_error", "Cannot access private exposure storage.", 3, nil), "exposures", "access_storage", "exposure_store", cause)
+}
 func validID(id string) bool          { return (network.RouteRef{Scope: "global", RouteID: id}).Valid() }
 func (s Store) Path(id string) string { return filepath.Join(s.Data, "exposures", id+".json") }
 func (s Store) Read(id string) (Record, *protocol.Error) {
@@ -91,8 +95,11 @@ func (s Store) Write(r Record) *protocol.Error {
 	if r.State == "stopped" {
 		r.Pin.HostPolicy = ""
 	}
-	if tasks.PrivateDir(filepath.Dir(s.Path(r.ID))) != nil || tasks.WritePrivate(s.Path(r.ID), r) != nil {
-		return Failure("io_error")
+	if e := tasks.PrivateDir(filepath.Dir(s.Path(r.ID))); e != nil {
+		return storageFailure(e)
+	}
+	if e := tasks.WritePrivate(s.Path(r.ID), r); e != nil {
+		return storageFailure(e)
 	}
 	return nil
 }
@@ -103,7 +110,7 @@ func (s Store) List() ([]Record, *protocol.Error) {
 		return items, nil
 	}
 	if e != nil {
-		return nil, Failure("io_error")
+		return nil, storageFailure(e)
 	}
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Name(), ".json") {
@@ -139,11 +146,14 @@ func (s Store) Commitment(ctx context.Context, id, auth string, noAuth bool) (st
 		return "", Failure("invalid_argument")
 	}
 	root := filepath.Join(s.Data, "exposure-auth")
-	if tasks.PrivateDir(root) != nil {
-		return "", Failure("io_error")
+	if e := tasks.PrivateDir(root); e != nil {
+		return "", storageFailure(e)
 	}
 	unlock, e := tasks.Lock(ctx, filepath.Join(root, "key.lock"))
 	if e != nil {
+		if ctx.Err() == nil {
+			return "", storageFailure(e)
+		}
 		return "", Failure("canceled")
 	}
 	defer unlock()
@@ -162,11 +172,11 @@ func (s Store) Commitment(ctx context.Context, id, auth string, noAuth bool) (st
 		if _, e = rand.Read(key); e != nil {
 			return "", Failure("io_error")
 		}
-		if tasks.WritePrivate(path, key) != nil {
-			return "", Failure("io_error")
+		if e = tasks.WritePrivate(path, key); e != nil {
+			return "", storageFailure(e)
 		}
-		if tasks.WritePrivate(filepath.Join(root, "initialized.json"), true) != nil {
-			return "", Failure("io_error")
+		if e = tasks.WritePrivate(filepath.Join(root, "initialized.json"), true); e != nil {
+			return "", storageFailure(e)
 		}
 	} else if e != nil || len(key) != 32 {
 		return "", Failure("auth_commitment_key_invalid")

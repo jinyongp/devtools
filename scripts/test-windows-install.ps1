@@ -105,6 +105,16 @@ function Invoke-Text([string]$Executable, [string[]]$Arguments) {
     Require (-not (Get-Content -LiteralPath (Join-Path $root 'diagnostic.txt') -Raw)) 'Successful human installer wrote its guidance to stderr.'
     return ($text -join "`n")
 }
+function Remove-Installation([string]$Directory) {
+    # Another program, such as a virus scanner, can hold an executable for a
+    # moment after it ran. One that is still held after ten seconds is a failure.
+    $deadline = (Get-Date).AddSeconds(10)
+    while ($true) {
+        try { Remove-Item -LiteralPath $Directory -Recurse -Force -ErrorAction Stop; return }
+        catch [IO.IOException] { if ((Get-Date) -ge $deadline) { throw } }
+        Start-Sleep -Milliseconds 200
+    }
+}
 function Require-HumanGuidance([string]$Text, [string]$Directory) {
     Require ($Text -notmatch '"schema_version"\s*:') 'Default installer exposed a JSON envelope.'
     Require ($Text.Contains($Directory)) 'Installer guidance omitted the actual install directory.'
@@ -176,7 +186,7 @@ try {
             $afterUpgrade = Invoke-Json (Join-Path $legacyBin $name) @('--format', 'json', 'version')
             Require ($afterUpgrade.data.version -ceq '0.0.0-test.2' -and $afterUpgrade.data.commit -ceq $Commit) 'Legacy self-update did not publish the candidate executable.'
         }
-        Remove-Item -LiteralPath $legacyBin -Recurse -Force
+        Remove-Installation $legacyBin
     }
     if ($StartupProbes -gt 0) {
         $interopProbe = @'
@@ -328,7 +338,7 @@ irm https://jinyongp.dev/devtools/install.ps1 | iex
         Require-Completion $shell $bootstrapBin
         $inlineEntries = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'
         Require (@($inlineEntries | Where-Object { $_.TrimEnd('\') -ieq $bootstrapBin.TrimEnd('\') }).Count -eq 1) 'Inline bootstrap did not register its default directory.'
-        Remove-Item -LiteralPath $bootstrapBin -Recurse -Force
+        Remove-Installation $bootstrapBin
         $bootstrapOwned = $false
         [Environment]::SetEnvironmentVariable('Path', $beforePath, 'User')
         $results += @{ shell = $shell; shell_version = $shellVersion; arch = $Arch; emulated_x64 = ($shell -eq $emulatedShell); install = 'pass'; alias_update = 'pass'; main_update = 'pass'; default_user_path = 'pass'; path_idempotency = 'pass'; no_path_opt_out = 'pass'; inline_bootstrap = 'pass'; inline_release = $inlineVersion.data.version; human_output = $inline; no_path_output = $optOut; human_error = 'pass'; json_error = 'pass'; json_success = 'pass'; human_failure_output = $humanFailure; inline_installer_source = 'candidate download fixture'; inline_artifacts = 'public latest stable'; runtime_path_empty = 'pass'; bootstrap_update = 'pass'; same_version_reinstall = 'pass'; legacy_install_update = 'pass'; bootstrap_update_output = $bootstrapUpdate; legacy_update_output = $legacyUpdate }

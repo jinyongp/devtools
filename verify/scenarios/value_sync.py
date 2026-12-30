@@ -177,6 +177,18 @@ def person(*args, answers=(), code=0):
     return text
 
 
+def run_app(expected):
+    """Runs the project command while the provider would never answer."""
+    silent = home / 'silent-bin/infisical'
+    if not silent.exists():
+        silent.parent.mkdir()
+        silent.write_text('#!/bin/sh\ntouch "$0.called"\nsleep 60\n')
+        silent.chmod(0o700)
+    subprocess.run([str(binary), *root, 'run', 'show'], cwd=project, check=True, timeout=30,
+                   env=dict(env, EXPECTED=expected, PATH=f"{silent.parent}:{env['PATH']}"))
+    assert not Path(f'{silent}.called').exists(), 'running a command asked the provider'
+
+
 DOWN, ENTER, ESCAPE, CTRL_C = '\x1b[B', '\r', '\x1b', '\x03'
 api('vault', 'init', '--backend', 'passphrase', '--passphrase-stdin', input=PASSWORD + '\n')
 try:
@@ -200,7 +212,7 @@ try:
     assert link['remote']['project'] == 'shop-b2' and link['remote']['env'] == 'dev' and link['env'] == ''
     assert [(key['key'], key['kind'], key['state']) for key in link['keys']] == [
         ('PUBLIC_URL', 'variable', 'unchanged'), ('TOKEN', 'secret', 'unchanged')], link
-    subprocess.run([str(binary), *root, 'run', 'show'], cwd=project, env=dict(env, EXPECTED=SECRET), check=True, timeout=30)
+    run_app(SECRET)
 
     # A push sends the vault change through a private pipe.
     api('secret', 'set', 'TOKEN', '--stdin', input=NEWER)
@@ -248,7 +260,7 @@ try:
     failure = api('values', 'pull', 'infisical', '--remote-project', 'docs-a1', '--remote-env', 'dev', code=3, error='provider_link_conflict')
     assert api(*failure['details']['remedies'][0]['argv'][1:])['unlinked'] is True
     assert remote()['values'] == before
-    subprocess.run([str(binary), *root, 'run', 'show'], cwd=project, env=dict(env, EXPECTED=SECRET), check=True, timeout=30)
+    run_app(SECRET)
     assert api('values', 'pull', 'infisical', '--remote-project', 'docs-a1', '--remote-env', 'dev')['link_created'] is True
 finally:
     subprocess.run([str(binary), *root, 'vault', 'lock'], cwd=project, env=env, capture_output=True, timeout=30)

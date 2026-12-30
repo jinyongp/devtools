@@ -68,6 +68,7 @@ Some linked topic guides are currently in Korean.
 
 - [Devtools with only Docker](docker.md) (Korean): run apps, databases, workers and jobs from the official image without a host installation.
 - [Values and commands](cli-contract.md): profiles, environment overrides, variables, secrets, dotenv import, and saved commands.
+- [Values at an external provider](cli-contract.md#외부-공급자에서-값-받기-values-pull) (Korean): pull values from Infisical and push them back.
 - [Local secret protection](secret-protection.md): one-time vault setup, reusable sessions, locking, migration, and recovery.
 - [Reusable value bundles and usage](cli-contract.md#재사용할-값-묶음-bundle): save var/sec selection once and inspect delivery without reading secrets.
 - [Diagnostics](doctor.md): `doctor`, `diagnostics`, required tools, and recovery.

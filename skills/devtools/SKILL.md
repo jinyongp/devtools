@@ -25,6 +25,7 @@ Use this skill alongside the source-work workflow. Do not create task records me
 | Run once; keep a server alive; restart; wait for readiness | `command run`, `process`, `project` | [execution.md](references/execution.md) |
 | Pick a free port; avoid worktree collisions; pass ports or URLs to apps | `[ports.NAME]`, `port`, `serve`, `bind`, `${bind.NAME}` | [ports.md](references/ports.md) |
 | Inject env values or secrets; reuse a subset; inspect changed input | `var`, `secret`, `env`, `bundle`, `values` | [values.md](references/values.md) |
+| Pull values from Infisical or push them there | `values pull/push/status/unlink` | [values.md](references/values.md#share-values-with-an-external-provider) |
 | Initialize/unlock/change local protection; fix protected execution | `vault` | [protection.md](references/protection.md) |
 | Stable local domains; HTTPS; LAN/public sharing | `proxy`, `expose` | [network.md](references/network.md) |
 | Claim/resume requested tasks; edit plans; record validation | `task`, workstreams | [tasks.md](references/tasks.md) |

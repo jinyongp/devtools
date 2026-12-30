@@ -9,6 +9,7 @@
 | Environment override | `env` and `--env` |
 | Repeated subset of var/sec keys | `bundle` |
 | Inspect selected inputs or changed deliveries | `values inspect/uses` |
+| Share values with an external provider | `values pull/push/status/unlink` |
 | Port or local URL | `bind`; see [ports.md](ports.md) |
 
 - Keep declarations tracked; keep stored secrets outside project files.
@@ -52,6 +53,40 @@
 - Locked verification may be `verification_pending`; old executions without delivery metadata are unknown. Public-only bodies retain `integrity_verified: false` even in a protected root.
 - Changed effective input becomes pending; default policy is notification. Unselected changes, hidden common overrides and same-value writes do not change delivery.
 - Existing processes retain their environment and output patterns until exit. Use an authorized managed restart to apply changed input.
+
+## Share values with an external provider
+
+Available on protocol 31 and later; discover `schema values pull`. The vault stays
+the place where values are managed. `run` and process starts read only the vault
+and never contact the provider, so pull before a run that needs newer values.
+
+1. Check what is linked: `values status`. It reads only local records.
+2. First use of an env needs a signed-in official `infisical` CLI and a location:
+   `values pull infisical --remote-project ID_OR_SLUG --remote-env SLUG`.
+   `--env` selects the devtools env; `--remote-env` selects the provider's.
+3. Preview with `--dry-run`, read each key's `state` and `action`, then run it again
+   without the option. Later calls need no provider name or location.
+
+- Sign-in belongs to the person: on `provider_login_required`, ask them to run
+  `infisical login`. Never ask for a token, password or Client Secret.
+- On `provider_not_linked`, offer the projects and environments in
+  `facts.remote_choices`. Do not pick one by name similarity, and do not create a
+  project without a request.
+- A plain pull also takes keys that exist only at the provider; a plain push sends only
+  shared keys that changed. A key is shared once it was pulled, or chosen with `--key`
+  or `--all`. New keys become secrets unless `--var KEY` says otherwise.
+- `sync_conflict` means both sides changed and nothing was written. Show the keys and
+  let the person choose a side: `--key KEY --overwrite` on `pull` takes the provider's
+  value, on `push` the vault's.
+- Deletions never travel by themselves. After removing a shared key from the vault,
+  `values push --delete KEY` removes it at the provider, for everyone who uses it.
+- `push_incomplete` lists pushed and remaining keys; run the same command again to
+  finish. On `push_outcome_unknown`, preview before pushing again.
+- `value_not_supported` names values the provider cannot store unchanged, such as empty
+  values or `${...}` references. Leave them in the vault.
+- `values unlink` forgets the link and keeps both sides' values. Links are per PC,
+  profile and env. They are absent from `devtools.toml`, backups and profile transfers.
+- A push changes shared data outside this PC. Run it only when the request covers it.
 
 ## Optional automatic restart
 

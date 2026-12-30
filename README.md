@@ -100,6 +100,8 @@ public variables remain readable. Complete vault setup before storing secrets. S
 [local secret protection](docs/secret-protection.md) for setup, passphrase/backend
 changes on supporting builds, and build availability.
 The [values guide](docs/cli-contract.md) covers secret registration and saved commands.
+To bring values from Infisical or send them there, use `devtools values pull` and
+`devtools values push` on supporting builds. Commands still run from the local vault.
 
 Use `devtools --help` or a command's help, such as `devtools task --help`, to
 explore the CLI. Run `devtools command list` to see your configured project commands.

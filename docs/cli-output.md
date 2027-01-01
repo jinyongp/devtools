@@ -2,7 +2,7 @@
 
 [문서 목록](README.md) · [설치와 첫 실행](../README.ko.md)
 
-이 문서는 현재 소스의 CLI protocol v32 입력과 출력 규칙을 설명합니다.
+이 문서는 현재 소스의 CLI protocol v33 입력과 출력 규칙을 설명합니다.
 이전 v0.22.3은 protocol v5입니다. 이전 protocol 전환과 JSON 경로 변경은
 아래 마이그레이션 절에 정리했습니다. 저장 파일 형식은 CLI protocol
 버전과 별개이며, `devtools.toml`에는 버전 필드를 두지 않습니다.
@@ -42,6 +42,18 @@ Protocol 31은 vault의 값을 외부 공급자와 주고받는 `values pull`, `
 메시지 끝에 [원인 문장](#저장소-오류의-원인-문장)이 붙고, `retry`는
 `after_dependency_change`, `remedies`는 그 원인을 푸는 다음 행동입니다.
 잠금 파일을 열지 못한 network 작업은 `canceled` 대신 `io_error`로 반환합니다.
+
+Protocol 32는 대시보드의 명령과 출력 필드를 없앱니다. `dashboard` 명령, `doctor`의 대시보드 항목,
+업데이트 결과의 `dashboard` 필드가 더는 없습니다.
+
+Protocol 33은 다른 컴퓨터에서 명령을 실행하는 설정(`[remote]`, `commands.NAME.run_on`, `inputs`,
+`outputs`)과 `run --on`, `remote check`, `remote attach`, `remote stop`을 추가합니다.
+`command list`, `command inspect`, `command explain`의 각 명령은 `run_on`, `inputs`, `outputs`를
+반환합니다. `remote check`는 `data.items`에 컴퓨터마다 `state`(`ready`, `not_set`)와 연결 정보를,
+`remote stop`은 `data.item`과 명령이 그때까지 돌고 있었는지를 `data.changed`로 반환합니다.
+`remote attach`는 `run`처럼 명령의 출력과 종료 코드를 그대로 전달합니다. 새 오류 코드는
+[진단 계약](diagnostic-contract.md#다른-컴퓨터에서-실행한-명령의-오류)에 정리했습니다.
+사용하는 방법은 [다른 컴퓨터에서 명령 실행하기](remote.md)를 따릅니다.
 
 ## 변경 요청 ID
 
@@ -137,7 +149,7 @@ stdout 선택이 JSON이면 stderr만 TTY여도 JSON 오류입니다. 기존 pro
 
 `ok: true`는 요청을 처리했다는 뜻이지 진단 대상이 정상이라는 뜻은 아닙니다. `doctor`의 `data.ready`, `process check`의 `data.readiness.ready`, 작업 검사의 `valid` 등은 별도로 확인해야 합니다. 기존 종료 코드와 진단 판정 규칙은 유지합니다.
 
-`schema_version`은 1이고 `protocol_version`은 32입니다. 현재 대상의 `edit_token` 또는
+`schema_version`은 1이고 `protocol_version`은 33입니다. 현재 대상의 `edit_token` 또는
 미리보기의 `apply_token`을 `--if-match`로 전달합니다. 기존 전체 조건과 함께 지정하면
 입력 오류입니다. `revision_conflict`와 `config_revision_conflict`에서
 `details.facts.condition_kind`는 `target`, `preview`, `revision` 중 하나입니다.

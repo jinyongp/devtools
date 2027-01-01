@@ -14,6 +14,7 @@ migration retain their own revision and digest rules.
 | Edit setup | `command add/update`, `config tool/preset/edit` | Revision, preview, `config check` |
 | Diagnose prerequisites | `doctor COMMAND` | `data.ready`, checks and remedies |
 | Run once in foreground | `command run NAME` (`run` alias) | Child exit code |
+| Run once on another computer | `command run --on HOST NAME`, see [remote.md](remote.md) | Child exit code, `error.code` |
 | Keep a server alive | `process start NAME` | Execution ID, status, readiness |
 | Start several servers | `project up NAME...` | Per-command outcomes and readiness |
 | Diagnose the installation | `diagnostics` | Subsystem results; stopped is not necessarily broken |

@@ -94,6 +94,10 @@ secret을 저장하기 전에 vault를 준비하세요. [설정과 적용 빌드
 secret 등록과 프로젝트 명령 설정은
 [값과 실행 가이드](docs/cli-contract.md)를 참고하세요.
 
+소스는 여기에 두고 명령만 다른 컴퓨터에서 실행하려면 `[remote]`를 설정하고 평소처럼
+`devtools run`을 쓰세요. 명령이 바꾼 파일과 커밋을 여기로 가져옵니다.
+[다른 컴퓨터에서 명령 실행하기](docs/remote.md)를 참고하세요.
+
 명령 사용법이 필요하면 `devtools --help` 또는 `devtools task --help`처럼
 기능별 도움말을 확인하세요. 등록한 프로젝트 명령은 `devtools command list`로 볼 수 있습니다.
 

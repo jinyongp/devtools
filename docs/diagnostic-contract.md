@@ -106,6 +106,33 @@ redaction 한도는 limit_kind와 실패 지점의 observed/limit를 제공한�
 패턴 수·개별 byte·합계 byte·states·state별 outputs를 구분한다. launcher 전달도 닫힌 enum과
 두 정수로 제한한다. 값 축소·bundle 검토를 안내하고 raw 우회를 권하지 않는다.
 
+### 다른 컴퓨터에서 실행한 명령의 오류
+
+`run --on`과 `[remote]`로 실행한 명령, `remote check/attach/stop`은 기존 오류에 다음 코드를 더한다.
+`facts.remote_host`는 `remote.hosts`의 이름이며 주소는 넣지 않는다.
+
+| 코드 | 뜻 | effects |
+| --- | --- | --- |
+| `remote_host_missing` | 환경변수가 비어 있거나 주소로 쓸 수 없는 값임 | none |
+| `remote_unreachable` | 연결하지 못했고 다음 위치가 없음. 시작하기 전에 끊긴 것도 포함 | none |
+| `remote_login_failed` | SSH 인증이나 host key 확인 실패 | none |
+| `remote_not_ready` | 지원하지 않는 운영체제이거나 보낸 devtools를 실행할 수 없음 | none |
+| `remote_download_failed` | 그쪽 운영체제에 맞는 devtools를 받지 못함 | none |
+| `remote_command_unsupported` | `serve`, `bind`, `compose`를 쓰는 명령, Windows나 Docker 모드의 devtools | none |
+| `remote_exclude_missing` | Git 저장소가 아닌데 `exclude`가 없음 | none |
+| `remote_input_missing` | `inputs`에 적은 것이 없음 | none |
+| `remote_source_unsupported` | 그쪽에 만들 수 없는 파일 이름. `facts.remote_names` | none |
+| `remote_transfer_failed` | 파일을 주고받다 실패. `reason`은 `send`나 `receive` | send는 none, receive는 partial |
+| `remote_result_unknown` | 시작한 뒤 결과를 확인하지 못함 | unknown |
+| `remote_changes_kept` | 명령은 끝났지만 여기서도 바뀌어 적용하지 않은 것이 있음. `facts.remote_kept` | partial |
+| `remote_run_not_found` | 결과를 기다리는 실행이 없거나 다른 devtools가 이미 받고 있음 | none |
+
+시작한 명령을 자동으로 다시 실행하지 않는다. `remote_result_unknown`의 `retry`는 `inspect_first`다.
+받을 결과가 남아 있으면 `remote attach`를 안내한다. 명령이 끝났으면 그
+종료 코드를 유지한다. 명령이 0으로 끝났는데 적용하지 못한 것이 있으면 3이다. 기다리기를 그만두면
+130이다. 여러 실행 중에 고르지 않으면 `facts.remote_runs`에 ID, 명령 이름, 컴퓨터 이름, 시작 시각을 담는다.
+그쪽에서 실패한 `tools` 검사는 기존 오류에 `facts.remote_host`를 더한다.
+
 ### 공개 정보의 범위
 
 | 영역 | 허용하는 사실 |
@@ -117,6 +144,7 @@ redaction 한도는 limit_kind와 실패 지점의 observed/limit를 제공한�
 | proxy upstream 실패 | route key·host·listener·exposure ID·pool·backend port, 고정 category·upstream 단계·backend status, safe/unsafe, 횟수·시각·elapsed 구간; 요청 경로·query·header·원격 주소·원문 error 없음 |
 | task·workstream | task/workstream/run 식별자, revision, 상태와 관련 resource; 실행 context credential 없음 |
 | backup·cleanup | 사용자가 선택한 artifact 역할·request/preview ID·보존 상태 |
+| 다른 컴퓨터의 실행 | `remote.hosts`의 이름, 실행 ID, 명령 이름, 겹친 파일·브랜치의 이름과 저장한 위치, 만들 수 없는 파일 이름; 환경변수의 값 없음 |
 | storage·installer | domain/resource·작업·safe reason·numeric OS code·복구용 basename. installer의 세부 단계는 facts.stage |
 
 전체 argv/env/PATH, secret·body 원문, private storage의 전체 경로, 토큰·session/context 권한,

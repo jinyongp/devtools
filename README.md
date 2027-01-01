@@ -103,6 +103,10 @@ The [values guide](docs/cli-contract.md) covers secret registration and saved co
 To bring values from Infisical or send them there, use `devtools values pull` and
 `devtools values push` on supporting builds. Commands still run from the local vault.
 
+To run a command on another computer while the source stays here, set up `[remote]`
+and use `devtools run` as usual. The files and commits that the command changes come
+back. See [commands on another computer](docs/remote.md) (Korean).
+
 Use `devtools --help` or a command's help, such as `devtools task --help`, to
 explore the CLI. Run `devtools command list` to see your configured project commands.
 

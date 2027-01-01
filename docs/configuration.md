@@ -213,6 +213,39 @@ devtools config fmt
 반환한다. 무조건 재시도하지 말고 파일을 다시 조회해 후보 반영 여부와 복구 안내를 확인한다.
 파일 게시·권한 보존의 자세한 규칙은 [저장 계약](config-edit-contract.md#저장동시성권한)을 따른다.
 
+## 다른 컴퓨터에서 실행하는 설정
+
+protocol 33 빌드는 명령을 SSH로 연결한 다른 컴퓨터에서 실행하는 필드를 읽는다. 이전 빌드는 모르는
+필드로 설정 전체를 거절한다.
+
+```toml
+[remote]
+run_on = ["builder", "local"]
+exclude = ["node_modules/", ".env"]
+
+[remote.hosts.builder]
+host_env = "BUILDER_HOST"
+
+[commands.build]
+exec = ["pnpm", "build"]
+run_on = ["builder"]
+inputs = ["certs/dev.pem"]
+outputs = ["dist"]
+```
+
+- `run_on`에는 `local`이나 `remote.hosts`의 이름을 시도할 순서대로 적는다. 명령의 `run_on`이
+  `[remote]`의 `run_on`보다 먼저다. 빈 배열과 없는 이름은 거절한다.
+- `host_env`는 주소를 읽을 환경변수의 이름이다. 주소는 `devtools.toml`에 적을 수 없다.
+- `exclude`는 `.gitignore`와 같은 문법이며 `devtools.toml`이 있는 폴더를 기준으로 한다. 생략과 빈
+  배열은 뜻이 다르다. Git 저장소가 아닌 폴더는 이 필드가 있어야 보낼 수 있다.
+- `inputs`와 `outputs`는 `devtools.toml`이 있는 폴더 아래의 상대 경로다. 절대 경로, `..`, `.git`은
+  거절한다.
+- `serve`, `bind`, `compose`를 쓰는 명령의 `run_on`에는 `local`만 적을 수 있다. `[remote]`의
+  `run_on`은 이런 명령에 적용하지 않는다.
+
+`command explain NAME`이 적용되는 `run_on`과 그 출처를 보여 준다. 사용하는 방법은
+[다른 컴퓨터에서 명령 실행하기](remote.md)를 따른다.
+
 ## Docker 모드 Compose 대상
 
 protocol 29 빌드는 Compose 서비스를 관리 대상으로 선언하는 필드를 읽는다. 이전 빌드는

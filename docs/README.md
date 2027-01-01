@@ -66,6 +66,7 @@ Some linked topic guides are currently in Korean.
 
 - [Configuration editing](configuration.md) (Korean): tools, presets, typed changes, revision guards, migration, and formatting.
 
+- [Commands on another computer](remote.md) (Korean): run a project command over SSH and get its files and commits back.
 - [Devtools with only Docker](docker.md) (Korean): run apps, databases, workers and jobs from the official image without a host installation.
 - [Values and commands](cli-contract.md): profiles, environment overrides, variables, secrets, dotenv import, and saved commands.
 - [Values at an external provider](cli-contract.md#외부-공급자에서-값-받기-values-pull) (Korean): pull values from Infisical and push them back.

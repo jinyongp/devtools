@@ -131,7 +131,9 @@ update 규칙은 다음과 같다.
 ```
 
 전체 본문은 Edit다. operation별 필수 필드는 schema의 Operation에 정의한다.
-project.update는 profile·bundle·env_files·defaults만 변경한다.
+project.update는 profile·bundle·env_files·defaults·compose·ingress·remote만 변경한다.
+`remote`의 `run_on`과 `exclude`는 배열 전체를 교체하고, `hosts`는 적은 이름만 바꾼다. 빈 `remote`는
+선언하지 않은 것과 같으므로 지운다. 지운 이름을 `run_on`에서 쓰고 있으면 거절한다.
 tool/preset/command/port/proxy에는 add/update/remove를 제공하고 command에만 rename을 제공한다.
 
 한 요청에서 같은 (resource kind, literal name)을 두 번 대상으로 삼으면 invalid_argument다.

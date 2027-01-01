@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -345,6 +346,21 @@ const (
 	holdVariable    = "DEVTOOLS_REMOTE_HOLD"
 )
 
+// loginArguments make a shell read the profile of the user. The "-" before the
+// name does that, but bash only follows it in some builds without a terminal.
+// That includes sh of macOS. Not every other shell knows the option.
+func loginArguments(shell string) []string {
+	name := filepath.Base(shell)
+	arguments := []string{"-" + name}
+	if resolved, err := filepath.EvalSymlinks(shell); err == nil {
+		name = filepath.Base(resolved)
+	}
+	if name == "bash" || name == "sh" && runtime.GOOS == "darwin" {
+		arguments = append(arguments, "-l")
+	}
+	return arguments
+}
+
 // launch starts the process that holds a new command. It is a login shell
 // first, because that is where the user's tools get on the search path.
 func (h *host) launch(ctx context.Context, run string) (_ net.Conn, err error) {
@@ -363,8 +379,8 @@ func (h *host) launch(ctx context.Context, run string) (_ net.Conn, err error) {
 	if shell == "" {
 		shell = "/bin/sh"
 	}
-	command := exec.Command(shell, "-c", `exec "$`+programVariable+`" __remote hold`)
-	command.Args[0] = "-" + filepath.Base(shell)
+	command := exec.Command(shell)
+	command.Args = append(loginArguments(shell), "-c", `exec "$`+programVariable+`" __remote hold`)
 	command.Env = append(os.Environ(), programVariable+"="+h.program, holdVariable+"="+run+" "+h.sender)
 	command.Stderr = log
 	if command.Dir, err = os.UserHomeDir(); err != nil {

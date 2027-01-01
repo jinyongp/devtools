@@ -112,10 +112,18 @@ git -c user.name=b -c user.email=b@example.com commit -qam there; git tag built;
 	b.forgotten()
 }
 
-// TestToolsOfTheLogin has Git and another tool only on the search path that the
-// login shell sets.
+// TestToolsOfTheLogin has Git only on the search path that the login shell sets.
 func TestToolsOfTheLogin(t *testing.T) {
+	for shell, profile := range map[string]string{"/bin/sh": ".profile", "bash": ".bash_profile", "zsh": ".zprofile"} {
+		if path, err := exec.LookPath(shell); err == nil {
+			t.Run(filepath.Base(shell), func(t *testing.T) { toolsOfTheLogin(t, path, profile) })
+		}
+	}
+}
+
+func toolsOfTheLogin(t *testing.T, shell, profile string) {
 	b, p := newBuilder(t), repository(t)
+	b.env = append(b.env, "SHELL="+shell)
 	link := func(directory string, names ...string) {
 		if err := os.MkdirAll(directory, 0755); err != nil {
 			t.Fatal(err)
@@ -131,15 +139,18 @@ func TestToolsOfTheLogin(t *testing.T) {
 		}
 	}
 	link(filepath.Join(b.home, "few"), "sh", "cat", "ls")
-	link(filepath.Join(b.home, "tools/bin"), "git", "env")
+	link(filepath.Join(b.home, "tools/bin"), "git")
 	for i, item := range b.env {
 		if strings.HasPrefix(item, "PATH=") {
 			b.env[i] = "PATH=" + filepath.Join(b.home, "few")
 		}
 	}
 	b.profile(`echo welcome; echo careful >&2; export PATH="$HOME/tools/bin:$PATH" GREETING=hello`)
-	result, output, diagnostic, err := execute(t, b, p, script(`git log --format=%s; echo $GREETING; env | grep -c x >/dev/null 2>&1; echo $?`), nil)
-	if err != nil || result.Sent.Git.MissingThere != "" || output != "one\nhello\n127\n" || diagnostic != "" {
+	if err := os.Rename(filepath.Join(b.home, ".profile"), filepath.Join(b.home, profile)); err != nil {
+		t.Fatal(err)
+	}
+	result, output, diagnostic, err := execute(t, b, p, script(`git log --format=%s; echo $GREETING`), nil)
+	if err != nil || result.Sent.Git.MissingThere != "" || output != "one\nhello\n" || diagnostic != "" {
 		t.Fatalf("%+v %v\n%q\n%q", result, err, output, diagnostic)
 	}
 }

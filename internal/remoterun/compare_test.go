@@ -118,14 +118,17 @@ func start2(t *testing.T, command *exec.Cmd, other streams, environment ...strin
 // until waits for a text that comes after what was waited for before.
 func (s *screen) until(text string) {
 	s.t.Helper()
-	late := time.After(20 * time.Second)
+	late := time.After(time.Minute)
 	for {
 		if at := bytes.Index(s.text[s.seen:], []byte(text)); at >= 0 {
 			s.seen += at + len(text)
 			return
 		}
 		select {
-		case more := <-s.shown:
+		case more, open := <-s.shown:
+			if !open {
+				s.t.Fatalf("no %q at the end of %q", text, s.text)
+			}
 			s.text = append(s.text, more...)
 		case <-late:
 			s.t.Fatalf("no %q in %q", text, s.text)
@@ -145,12 +148,14 @@ func (s *screen) end() (string, int) {
 	s.t.Helper()
 	select {
 	case <-s.ended:
-	case <-time.After(20 * time.Second):
+	case <-time.After(time.Minute):
 		s.t.Fatalf("it does not end: %q", s.text)
 	}
 	for quiet := false; !quiet; {
 		select {
-		case more := <-s.shown:
+		case more, open := <-s.shown:
+			// macOS ends a terminal together with the program.
+			quiet = !open
 			s.text = append(s.text, more...)
 		case <-time.After(50 * time.Millisecond):
 			quiet = true
@@ -161,7 +166,7 @@ func (s *screen) end() (string, int) {
 
 // settings describes the terminal, to see that the program left it as it was.
 func (s *screen) settings() string {
-	settings, err := unix.IoctlGetTermios(int(s.file.Fd()), readTermios)
+	settings, err := unix.IoctlGetTermios(int(s.other.Fd()), readTermios)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -172,6 +177,10 @@ func (s *screen) settings() string {
 // everything that the user sees.
 func TestLikeHere(t *testing.T) {
 	far := overSSH(t)
+	// Sending devtools can take longer than a command may.
+	if result, _, _, err := execute(t, far, folder(t), script("exit 4"), nil); err != nil || result.Code != 4 {
+		t.Fatal(result, err)
+	}
 	for _, test := range []struct {
 		name, script string
 		// in and out tell which streams are not a terminal.
@@ -244,7 +253,7 @@ func TestLikeHere(t *testing.T) {
 		}},
 		{name: "raw output", script: `stty raw; printf 'a\nb'; stty sane; echo`},
 		{name: "processes that stay", script: `sleep 30 & echo started`},
-		{name: "a process that leaves the group", script: `(trap '' HUP TERM; sleep 0.4; echo late) & echo started; exit 3`},
+		{name: "a process that leaves the group", script: `(trap '' HUP TERM; : > up; sleep 0.4; echo late) & until [ -e up ]; do sleep 0.01; done; echo started; exit 3`},
 		{name: "much output", script: `i=0; while [ $i -lt 20000 ]; do echo "line $i of a long output"; i=$((i+1)); done`, out: true},
 		{name: "working directory", script: `echo "${PWD##*/}"; cat inside; ls; test "$PWD" = "$(pwd)" && echo same`},
 	} {

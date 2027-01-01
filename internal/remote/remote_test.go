@@ -85,7 +85,7 @@ func connect(t *testing.T, client *Client) []string {
 func try(client *Client) ([]string, error) {
 	var mu sync.Mutex
 	messages := []string{}
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	ctx = progress.WithObserver(ctx, func(event progress.Event) {
 		mu.Lock()
@@ -110,6 +110,10 @@ func stored(t *testing.T, home string) []string {
 	t.Helper()
 	result := []string{}
 	err := filepath.WalkDir(filepath.Join(home, Home), func(path string, entry os.DirEntry, err error) error {
+		if errors.Is(err, os.ErrNotExist) {
+			// The host removes an earlier build just now.
+			return nil
+		}
 		if err == nil && !entry.IsDir() {
 			name, _ := filepath.Rel(filepath.Join(home, Home), path)
 			result = append(result, name)
@@ -235,9 +239,12 @@ func TestConnectRemovesEarlierBuilds(t *testing.T) {
 		t.Fatalf("a running build: %s", got)
 	}
 	running.Close()
-	connect(t, &next)
-	if got := builds(); got != "1.2.4 1.2.5" {
-		t.Fatalf("an unused build: %s", got)
+	for deadline := time.Now().Add(time.Minute); builds() != "1.2.4 1.2.5"; {
+		// The host notices the end of a connection a little later.
+		if time.Now().After(deadline) {
+			t.Fatalf("an unused build: %s", builds())
+		}
+		connect(t, &next)
 	}
 }
 

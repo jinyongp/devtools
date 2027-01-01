@@ -4,6 +4,7 @@ package terminal
 
 import (
 	"bufio"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -48,6 +49,8 @@ func TestNewTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = file.Close()
+	// macOS keeps a program until somebody read its output.
+	go func() { _, _ = io.Copy(io.Discard, lines) }()
 	if err := command.Wait(); err == nil || command.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGINT {
 		t.Fatal(command.ProcessState)
 	}

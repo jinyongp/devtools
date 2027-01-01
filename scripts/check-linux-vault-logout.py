@@ -35,6 +35,15 @@ def wait_for(predicate, message, seconds=20):
     raise RuntimeError(message)
 
 
+def publish(target, value):
+    # The waiting process reads the file as soon as its name exists.
+    unfinished = target.with_suffix('.part')
+    with unfinished.open('x') as output:
+        unfinished.chmod(0o600)
+        json.dump(value, output)
+    unfinished.rename(target)
+
+
 def phase(root, name):
     home = Path.home()
     if os.getuid() == 0 or not home.is_relative_to(root) or not os.environ.get('XDG_SESSION_ID'):
@@ -124,10 +133,7 @@ def phase(root, name):
         ready = {'uid': os.getuid(), 'login_session': os.environ['XDG_SESSION_ID'],
                  'vault_session': endpoint['session_id'], 'backend': api('vault', 'status')['item']['backend']}
         # Private fixture state; only comparison booleans go into the artifact.
-        target = home / (name + '.json')
-        with target.open('x') as output:
-            target.chmod(0o600)
-            json.dump(ready, output)
+        publish(home / (name + '.json'), ready)
         while True:
             time.sleep(1)  # Parent ends this actual verified logind session.
     finally:
@@ -260,10 +266,7 @@ def main():
         except Exception as error:
             if root.parent == Path('/tmp') and root.name.startswith('devtools-logout-') and name in ('before', 'after'):
                 message = str(error).replace(PASSWORD.decode(), '[redacted fixture password]').replace(SECRET, '[redacted fixture secret]')[:500]
-                target = root / 'home' / (name + '-error.json')
-                with target.open('x') as output:
-                    target.chmod(0o600)
-                    json.dump({'type': type(error).__name__, 'message': message}, output)
+                publish(root / 'home' / (name + '-error.json'), {'type': type(error).__name__, 'message': message})
             raise
     elif len(sys.argv) == 3 and sys.argv[1] == '--privileged':
         privileged(sys.argv[2])

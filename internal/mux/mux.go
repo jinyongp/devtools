@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 )
 
 const (
@@ -32,6 +33,10 @@ const (
 	ends
 	// stops tells that nobody reads the stream any more.
 	stops
+	// beats tells that the sender is still there, and rests that nothing comes
+	// until the next beat. They belong to no stream.
+	beats
+	rests
 )
 
 // ErrClosed reports a stream that the other side does not read any more.
@@ -39,8 +44,8 @@ var ErrClosed = errors.New("the other side closed the stream")
 
 // Connection carries the streams.
 type Connection struct {
-	writing sync.Mutex
-	out     io.Writer
+	// frames go to the only goroutine that writes, which can get stuck.
+	frames chan frame
 
 	mu      sync.Mutex
 	streams map[uint32]*Stream
@@ -48,13 +53,86 @@ type Connection struct {
 	opened  chan *Stream
 	done    chan struct{}
 	err     error
+	// heard is when something arrived, and resting is set after the other side
+	// told that it rests, or this one did.
+	heard   time.Time
+	resting bool
+	// beating keeps the order of beats and rests.
+	beating sync.Mutex
+}
+
+type frame struct {
+	data    []byte
+	written chan struct{}
 }
 
 // New starts to read the connection. Only one side may open streams.
 func New(connection io.ReadWriter) *Connection {
-	c := &Connection{out: connection, streams: map[uint32]*Stream{}, opened: make(chan *Stream, 16), done: make(chan struct{})}
+	c := &Connection{frames: make(chan frame), streams: map[uint32]*Stream{}, opened: make(chan *Stream, 16), done: make(chan struct{})}
 	go c.read(connection)
+	go c.write(connection)
 	return c
+}
+
+// Beat tells the other side regularly that this one is there.
+func (c *Connection) Beat(every time.Duration) {
+	go func() {
+		for {
+			select {
+			case <-c.done:
+				return
+			case <-time.After(every):
+			}
+			c.beating.Lock()
+			c.mu.Lock()
+			resting := c.resting
+			c.mu.Unlock()
+			if !resting {
+				_ = c.send(beats, 0, 0, nil)
+			}
+			c.beating.Unlock()
+		}
+	}()
+}
+
+// Rest stops the beat, because this process is about to stop, and Wake starts it
+// again.
+func (c *Connection) Rest() { c.rest(true, rests) }
+
+func (c *Connection) Wake() { c.rest(false, beats) }
+
+func (c *Connection) rest(resting bool, kind byte) {
+	c.beating.Lock()
+	defer c.beating.Unlock()
+	c.mu.Lock()
+	c.resting = resting
+	c.mu.Unlock()
+	_ = c.send(kind, 0, 0, nil)
+}
+
+// Watch ends the connection when the other side is silent for longer than limit.
+// Without that, a side that lost its network would be missed only hours later.
+// One that did not say anything yet can take longer.
+func (c *Connection) Watch(limit time.Duration) {
+	began := time.Now()
+	go func() {
+		for {
+			select {
+			case <-c.done:
+				return
+			case <-time.After(limit / 10):
+			}
+			c.mu.Lock()
+			silent := !c.resting && time.Since(c.heard) > limit
+			if c.heard.IsZero() {
+				silent = time.Since(began) > 20*limit
+			}
+			c.mu.Unlock()
+			if silent {
+				c.fail(errors.New("the other side is silent"))
+			}
+		}
+	}()
 }
 
 // Stream is one of the streams. It can be read and written at the same time.
@@ -117,17 +195,43 @@ func (c *Connection) Err() error {
 }
 
 func (c *Connection) send(kind byte, number uint32, size int, data []byte) error {
-	frame := make([]byte, header, header+len(data))
-	frame[0] = kind
-	binary.BigEndian.PutUint32(frame[1:], number)
-	binary.BigEndian.PutUint32(frame[5:], uint32(size))
-	c.writing.Lock()
-	defer c.writing.Unlock()
-	_, err := c.out.Write(append(frame, data...))
-	if err != nil {
-		c.fail(err)
+	head := make([]byte, header, header+len(data))
+	head[0] = kind
+	binary.BigEndian.PutUint32(head[1:], number)
+	binary.BigEndian.PutUint32(head[5:], uint32(size))
+	f := frame{data: append(head, data...), written: make(chan struct{})}
+	select {
+	case c.frames <- f:
+	case <-c.done:
+		return c.Err()
 	}
-	return err
+	select {
+	case <-f.written:
+		return nil
+	case <-c.done:
+	}
+	select {
+	case <-f.written:
+		// It was written just before the end.
+		return nil
+	default:
+		return c.Err()
+	}
+}
+
+func (c *Connection) write(out io.Writer) {
+	for {
+		select {
+		case f := <-c.frames:
+			if _, err := out.Write(f.data); err != nil {
+				c.fail(err)
+				return
+			}
+			close(f.written)
+		case <-c.done:
+			return
+		}
+	}
 }
 
 func (c *Connection) fail(err error) {
@@ -156,6 +260,15 @@ func (c *Connection) read(in io.Reader) {
 			return
 		}
 		kind, number, size := head[0], binary.BigEndian.Uint32(head[1:]), int(binary.BigEndian.Uint32(head[5:]))
+		c.mu.Lock()
+		c.heard = time.Now()
+		if kind == beats || kind == rests {
+			c.resting = kind == rests
+		}
+		c.mu.Unlock()
+		if kind == beats || kind == rests {
+			continue
+		}
 		var data []byte
 		if kind == carries {
 			if size > largest {

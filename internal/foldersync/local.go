@@ -38,6 +38,9 @@ type Request struct {
 	Inputs, Declared []string
 	// Outputs are ignored files and directories to get back.
 	Outputs []string
+	// Kept is what an exchange kept that broke off and is repeated now. It is
+	// not kept again.
+	Kept []Kept
 }
 
 // Result tells what an exchange changed.
@@ -58,6 +61,8 @@ type Kept struct {
 	// Saved is the file with the remote version, "" when the remote side deleted
 	// the path.
 	Saved string
+	// version is the remote one, empty when the path was deleted.
+	version Entry
 }
 
 // InputMissingError names an input that does not exist.
@@ -441,6 +446,13 @@ func (r *run) change(a *applier, p plan, outputs outputPlan, box *inbox, gone ma
 
 // keep saves the remote version of a path outside the folder.
 func (r *run) keep(c conflict, box *inbox) error {
+	version := c.remote
+	if c.deleted {
+		version = Entry{}
+	}
+	if slices.ContainsFunc(r.request.Kept, func(k Kept) bool { return k.Path == c.remote.Path && k.version.sameContent(version) }) {
+		return nil
+	}
 	if c.deleted {
 		r.result.Kept = append(r.result.Kept, Kept{Path: c.remote.Path})
 		return nil
@@ -477,8 +489,9 @@ func (r *run) keep(c conflict, box *inbox) error {
 		if err := install(got.file, target, 0600, modified(got.entry)); err != nil {
 			return err
 		}
+		version = got.entry
 	}
-	r.result.Kept = append(r.result.Kept, Kept{Path: c.remote.Path, Saved: target})
+	r.result.Kept = append(r.result.Kept, Kept{Path: c.remote.Path, Saved: target, version: version})
 	return nil
 }
 

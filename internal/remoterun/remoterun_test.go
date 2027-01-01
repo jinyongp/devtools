@@ -26,6 +26,9 @@ import (
 func TestMain(m *testing.M) {
 	// The Git settings of this computer must not matter.
 	_, _ = os.Setenv("GIT_CONFIG_GLOBAL", os.DevNull), os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	if text := os.Getenv("TEST_SILENCE"); text != "" {
+		silence, _ = time.ParseDuration(text)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "__remote" {
 		if err := Main(context.Background(), os.Args[2:], "1.2.3", "c0ffee", os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -52,6 +55,7 @@ type builder struct {
 	home   string
 	env    []string
 	client *remote.Client
+	server *testssh.Server
 }
 
 // overSSH returns a host behind the SSH server of the operating system.
@@ -63,7 +67,7 @@ func overSSH(t testing.TB) *builder {
 		Build: remote.Build{Version: "1.2.3", Commit: "c0ffee", Cache: testfs.TempDir(t), Sender: sender},
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(c.Sockets) })
-	return &builder{t: t, home: server.Home, client: c}
+	return &builder{t: t, home: server.Home, client: c, server: server}
 }
 
 func newBuilder(t testing.TB) *builder {
@@ -105,6 +109,9 @@ func (p *pipe) Close() {
 }
 
 func (b *builder) connect(ctx context.Context) (Connection, error) {
+	if _, err := os.Lstat(b.home + "-offline"); err == nil {
+		return nil, &remote.UnreachableError{Reason: "it is off"}
+	}
 	if b.client != nil {
 		return b.client.Connect(ctx)
 	}
@@ -125,10 +132,20 @@ func (b *builder) connect(ctx context.Context) (Connection, error) {
 	// The first line tells about the system.
 	for next := []byte{0}; next[0] != '\n'; {
 		if _, err := out.Read(next); err != nil {
-			return nil, err
+			_ = command.Wait()
+			return nil, &remote.UnreachableError{Reason: err.Error()}
 		}
 	}
 	return &pipe{out, in, command}, nil
+}
+
+// spot is where a project is.
+type spot struct{ Folder, Private, Kept string }
+
+func (p Project) spot() spot { return spot{p.Folder, p.Private, p.Kept} }
+
+func (s spot) project() Project {
+	return Project{Folder: s.Folder, Private: s.Private, Kept: s.Kept, Host: "builder", Exclude: []string{"ignored/"}}
 }
 
 // plan is what the program in the terminal runs.
@@ -137,7 +154,9 @@ type plan struct {
 	Home    string
 	Env     []string
 	Client  *remote.Client
-	Project Project
+	Project spot
+	// Attach continues with the earlier command.
+	Attach bool
 	// Arguments run in Directory.
 	Arguments []string
 	Directory string
@@ -162,18 +181,33 @@ func runPlan(text string) int {
 		return code
 	}
 	b := &builder{home: p.Home, env: p.Env, client: p.Client}
-	run, err := p.Project.Prepare(ctx, Command{Name: "test", Arguments: p.Arguments, Directory: p.Directory, Environment: os.Environ(), Values: p.Values})
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 98
+	there := p.Project.project()
+	there.Connect = b.connect
+	there.Notify = func(n Notice) {
+		fmt.Fprintln(os.Stderr, map[Notice]string{ConnectionLost: "connection lost", Reconnected: "reconnected"}[n])
 	}
-	defer run.Close()
+	var run *Run
+	if !p.Attach {
+		var err error
+		run, err = there.Prepare(ctx, Command{Name: "test", Arguments: p.Arguments, Directory: p.Directory, Environment: os.Environ(), Values: p.Values})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 98
+		}
+		defer run.Close()
+	}
 	connection, err := b.connect(ctx)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 97
 	}
-	result, err := run.Execute(ctx, connection, os.Stdin, os.Stdout, os.Stderr)
+	var result Result
+	if p.Attach {
+		left, _ := there.Earlier(ctx)
+		result, err = there.Attach(ctx, connection, left[0], Command{}, os.Stdin, os.Stdout, os.Stderr)
+	} else {
+		result, err = run.Execute(ctx, connection, os.Stdin, os.Stdout, os.Stderr)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 96

@@ -5,6 +5,7 @@ package remote
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -375,6 +376,12 @@ func TestConnectTellsWhyAHostIsOutOfReach(t *testing.T) {
 	}
 	if err = with(func(c *Client) { c.Address = "-oProxyCommand=touch /tmp/x" }); err == nil || errors.As(err, &unreachable) {
 		t.Fatalf("an option as the address: %v", err)
+	}
+	for _, said := range []string{"", "Failed to connect to new control master", "mux_client_request_session: read from master failed: Connection reset by peer"} {
+		want := cmp.Or(said, "the connection ended")
+		if err = with(func(c *Client) { c.SSH = []string{"sh", "-c", "echo '" + said + "' >&2; exit 255"} }); !errors.As(err, &unreachable) || unreachable.Reason != want {
+			t.Fatalf("a connection that ends right after the login: %v", err)
+		}
 	}
 	server.Stop()
 	started := time.Now()

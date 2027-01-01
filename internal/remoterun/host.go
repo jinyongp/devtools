@@ -22,7 +22,6 @@ import (
 	"github.com/jinyongp/devtools/internal/mux"
 	"github.com/jinyongp/devtools/internal/platformfs"
 	"github.com/jinyongp/devtools/internal/process"
-	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/remote"
 	"github.com/jinyongp/devtools/internal/wire"
 )
@@ -94,6 +93,7 @@ func serve(ctx context.Context, sender string, connection io.ReadWriter) error {
 		return err
 	}
 	h := &host{ctx: ctx, home: place, program: program, sender: sender, connection: mux.New(connection), exchanges: map[int]*exchange{}}
+	h.connection.Watch(silence)
 	// What is being put in place gets done even when the connection breaks.
 	work := sync.WaitGroup{}
 	defer work.Wait()
@@ -111,6 +111,9 @@ func serve(ctx context.Context, sender string, connection io.ReadWriter) error {
 		if err != nil {
 			return err
 		}
+		if len(o.Received) > 0 {
+			work.Go(func() { h.forget(o.Received) })
+		}
 		var serve func()
 		switch o.Kind {
 		case filesStream:
@@ -119,11 +122,26 @@ func serve(ctx context.Context, sender string, connection io.ReadWriter) error {
 			serve = func() { h.exchange(o).serveGit(stream) }
 		case runStream:
 			// The directory tells the exchange that there will be a process.
-			var made bool
+			made := false
 			if o.New {
 				made, err = h.home.create(o.Run)
 			}
-			serve = func() { h.serveRun(ctx, o, stream, made, err) }
+			serve = func() {
+				switch {
+				case err != nil:
+					refuse(stream, err)
+				case made:
+					h.serveRun(ctx, o, stream)
+				default:
+					h.serveAgain(ctx, o, stream)
+				}
+			}
+		case stopStream:
+			serve = func() {
+				where, err := h.stop(o.Run)
+				s := wire.New(stream)
+				_ = errors.Join(s.Send(stopped{Where: where, Failure: failureOf(unheld(err))}), s.Flush())
+			}
 		case withdrawStream:
 			serve = func() { h.exchange(o).begin.set(struct{}{}, errWithdrawn) }
 		default:
@@ -287,53 +305,130 @@ func (h *host) decide(ctx context.Context, o opening, ready bool) error {
 	return err
 }
 
-// serveRun connects the other side with the process that holds the command.
-func (h *host) serveRun(ctx context.Context, o opening, stream *mux.Stream, made bool, err error) {
+// serveRun starts a command and connects the other side with the process that
+// holds it.
+func (h *host) serveRun(ctx context.Context, o opening, stream *mux.Stream) {
 	launching, cancel := context.WithCancel(ctx)
 	defer cancel()
-	var connection net.Conn
-	switch {
-	case err != nil:
-	case made:
-		go func() {
-			if h.decide(launching, o, false) != nil {
-				cancel()
-			}
-		}()
-		connection, err = h.launch(launching, o.Run)
-	default:
-		connection, err = dial(h.home.run(o.Run))
-	}
+	go func() {
+		if h.decide(launching, o, false) != nil {
+			cancel()
+		}
+	}()
+	connection, err := h.launch(launching, o.Run)
+	var greeting []byte
 	if err == nil {
 		defer connection.Close()
-		there := o
-		there.Folder.ID = workID(h.sender, o.Folder)
-		err = writeOpening(connection, there)
+		greeting, err = h.greet(connection, o)
 	}
-	if launching.Err() != nil {
-		// The other side knows why.
+	switch {
+	case launching.Err() != nil:
+		h.tell(o.Run, stream, absent, record{})
 		return
-	}
-	if err != nil {
+	case err != nil:
 		refuse(stream, err)
 		return
 	}
-	stop := context.AfterFunc(ctx, func() { _ = connection.Close() })
-	defer stop()
-	go func() {
-		// Without the order to start, the process ends with this connection.
-		if !o.New || h.decide(ctx, o, true) == nil {
-			_, _ = io.Copy(connection, stream)
+	h.join(ctx, stream, connection, greeting, func() {
+		// Without the order to start, the process tells so and ends.
+		if h.decide(ctx, o, true) != nil {
+			h.home.withdraw(o.Run)
+			_, _ = io.Copy(io.Discard, stream)
 		}
+	})
+}
+
+// serveAgain connects the other side with a command that started earlier, or
+// tells what is left of it.
+func (h *host) serveAgain(ctx context.Context, o opening, stream *mux.Stream) {
+	for deadline := time.Now().Add(reachWait); ; time.Sleep(5 * time.Millisecond) {
+		connection, where, known, err := h.reach(ctx, o.Run)
+		switch {
+		case err != nil:
+			refuse(stream, err)
+			return
+		case connection == nil:
+			h.tell(o.Run, stream, where, known)
+			return
+		}
+		defer connection.Close()
+		greeting, err := h.greet(connection, o)
+		if err == nil {
+			h.join(ctx, stream, connection, greeting, func() {})
+			return
+		}
+		// The process ended just now, and another look finds what it left.
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			refuse(stream, err)
+			return
+		}
+	}
+}
+
+// greet tells the process who is there and reads the start of its answer, which
+// it gives at once.
+func (h *host) greet(connection net.Conn, o opening) ([]byte, error) {
+	o.Folder.ID = workID(h.sender, o.Folder)
+	if err := writeOpening(connection, o); err != nil {
+		return nil, err
+	}
+	greeting := make([]byte, 4<<10)
+	n, err := connection.Read(greeting)
+	if n > 0 {
+		err = nil
+	}
+	return greeting[:n], err
+}
+
+// join passes everything on between the other side and the process, after before.
+func (h *host) join(ctx context.Context, stream *mux.Stream, connection net.Conn, greeting []byte, before func()) {
+	defer context.AfterFunc(ctx, func() { _ = connection.Close() })()
+	go func() {
+		before()
+		_, _ = io.Copy(connection, stream)
 		_ = connection.Close()
 	}()
-	_, _ = io.Copy(stream, connection)
+	if _, err := stream.Write(greeting); err == nil {
+		_, _ = io.Copy(stream, connection)
+	}
 }
 
 func refuse(stream io.ReadWriter, err error) {
 	s := wire.New(stream)
-	failure := failureOf(protocol.NewError("remote_not_ready", "devtools cannot hold a command there: "+err.Error()+".", 3, nil))
-	_ = errors.Join(s.Send(report{Hello: &hello{Version: messageVersion}, Refused: &refusal{Failure: failure}}), s.Flush())
+	_ = errors.Join(s.Send(report{Hello: &hello{Version: messageVersion}, Refused: &refusal{Failure: failureOf(unheld(err))}}), s.Flush())
+}
+
+// tell answers for a command that no process holds any more.
+func (h *host) tell(run string, stream io.ReadWriter, where standing, known record) {
+	s := wire.New(stream)
+	var o order
+	if s.Receive(&o) != nil {
+		return
+	}
+	list := []report{{Hello: &hello{Version: messageVersion}}}
+	if where == ended {
+		list = append(list, report{Started: &started{}})
+		if o.Attach != nil && o.Attach.Seen < known.Output {
+			list = append(list, report{Lost: known.Output - o.Attach.Seen})
+		}
+		list = append(list, report{Ended: &outcome{Code: known.Exit}})
+	} else {
+		list = append(list, report{Gone: &gone{Started: where == unknown}})
+	}
+	for _, r := range list {
+		if s.Send(r) != nil {
+			return
+		}
+	}
+	for s.Flush() == nil {
+		o = order{}
+		if s.Receive(&o) != nil {
+			return
+		}
+		if o.Received {
+			_ = os.RemoveAll(h.home.run(run))
+		}
+	}
 }
 
 // startWait is enough for the slowest profile of a login shell.
@@ -488,9 +583,10 @@ type record struct {
 	// Outputs are those that existed when the command started.
 	Outputs []string  `json:"outputs"`
 	Started time.Time `json:"started"`
-	// Ended is set with Exit.
-	Ended bool `json:"ended"`
-	Exit  int  `json:"exit"`
+	// Ended is set with Exit, and with Output, the size of the output.
+	Ended  bool  `json:"ended"`
+	Exit   int   `json:"exit"`
+	Output int64 `json:"output"`
 }
 
 func readRecord(directory string) (r record, err error) {
@@ -524,7 +620,7 @@ func (h home) tidy(ctx context.Context) {
 	entries, _ := os.ReadDir(h.runs())
 	for _, entry := range entries {
 		directory := filepath.Join(h.runs(), entry.Name())
-		if known, err := readRecord(directory); err == nil {
+		if t, known := h.traces(ctx, entry.Name()); t.begun {
 			needed[known.Folder] = true
 			continue
 		}

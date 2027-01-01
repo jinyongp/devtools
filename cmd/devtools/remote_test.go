@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -226,6 +227,53 @@ func TestValuesInPackageScripts(t *testing.T) {
 	if here := p.compare(t, h, "npm run --silent build"); strings.Count(here, "common=two lines") != 2 {
 		t.Error(here)
 	}
+}
+
+// TestValuesAfterABreak asks for values while the connection is gone. The
+// request waits for the next one.
+func TestValuesAfterABreak(t *testing.T) {
+	p, h := shop(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	notices := []remoterun.Notice{}
+	project := remoterun.Project{
+		Folder: p.folder, Private: filepath.Join(p.root, "private"), Kept: filepath.Join(p.root, "kept"), Host: "builder", Exclude: []string{},
+		Connect: func(ctx context.Context) (remoterun.Connection, error) {
+			// The request is made by now.
+			time.Sleep(time.Second)
+			return h.client.Connect(ctx)
+		},
+		Notify: func(n remoterun.Notice) { notices = append(notices, n) },
+	}
+	run, err := project.Prepare(ctx, p.command("sh", "-c", "echo up; sleep 0.2; dvt run show; echo $?"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer run.Close()
+	connection, err := h.client.Connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := &breaker{server: h.server}
+	result, err := run.Execute(ctx, connection, nil, output, output)
+	if want := "up\ncommon=two\nlines env=base secret=[REDACTED] shared=vault shell=shell\n0\n"; err != nil || result.Code != 0 || output.String() != want {
+		t.Fatalf("%+v %v\n%s", result, err, output.String())
+	}
+	if len(notices) != 2 {
+		t.Fatal(notices)
+	}
+}
+
+// breaker ends the connections of a server with the first output.
+type breaker struct {
+	bytes.Buffer
+	server *testssh.Server
+	once   sync.Once
+}
+
+func (b *breaker) Write(data []byte) (int, error) {
+	b.once.Do(b.server.Break)
+	return b.Buffer.Write(data)
 }
 
 // secret is what no file and no list of processes may show. It is not in the

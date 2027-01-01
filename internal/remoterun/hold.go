@@ -52,6 +52,8 @@ type holder struct {
 	input           []byte
 	received, taken int64
 	inputEnded      bool
+	// signaled counts the signals from the other side.
+	signaled int
 	// closed are the places that nobody reads any more.
 	closed map[uint8]func()
 	size   func(order)
@@ -60,7 +62,8 @@ type holder struct {
 	suspended, resumed int
 	started            *started
 	refused            *refusal
-	ended              *ended
+	ended              *outcome
+	gone               *gone
 	asked              []*question
 	finished           bool
 }
@@ -85,8 +88,9 @@ type question struct {
 	answered bool
 }
 
-// firstWait is how long a holder waits for the connection that started it.
-const firstWait = time.Minute
+// firstWait is how long a holder waits for the process that started it, which
+// connects at once.
+const firstWait = 10 * time.Second
 
 func hold(parent context.Context) error {
 	place, program, err := currentHome()
@@ -126,6 +130,10 @@ func hold(parent context.Context) error {
 		return err
 	}
 	defer release()
+	if _, err := os.Lstat(h.directory); err != nil {
+		// Nobody wants the command any more. Locking would create it again.
+		return err
+	}
 	release, err = maintenance.LockShared(ctx, filepath.Join(h.directory, "lock"))
 	if err != nil {
 		return err
@@ -152,6 +160,8 @@ func hold(parent context.Context) error {
 	time.AfterFunc(firstWait, func() { h.change(func() { h.finished = h.finished || h.client == nil && h.start == nil }) })
 	if begin := h.wait(); begin != nil {
 		h.execute(command, *begin)
+		// Later, only the exit code is left.
+		time.AfterFunc(keepUnused, func() { h.change(func() { h.finished = h.finished || h.client == nil }) })
 	}
 	h.mu.Lock()
 	for !h.finished {
@@ -201,19 +211,61 @@ func (h *holder) answer(ctx context.Context, connection net.Conn) {
 		h.ask(o.Token, connection)
 	case runStream:
 		h.attend(o.Folder, connection)
+	case withdrawStream:
+		h.change(func() {
+			if h.start == nil {
+				h.gone = &gone{}
+			}
+		})
+	case stopStream:
+		h.stop()
+	case forgetStream:
+		// Somebody who is still connected lost that connection without a sign.
+		h.change(func() {
+			if h.ended != nil || h.refused != nil {
+				h.end()
+			}
+		})
 	}
+}
+
+// stop ends the command and waits for that. Somebody who is connected still gets
+// the result.
+func (h *holder) stop() {
+	h.cancel(process.SignalError{Signal: syscall.SIGTERM})
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.start == nil && h.client == nil {
+		h.end()
+	}
+	for h.ended == nil && h.refused == nil && !h.finished {
+		h.changed.Wait()
+	}
+	if h.client == nil && !h.finished {
+		h.end()
+	}
+	h.changed.Broadcast()
 }
 
 // attend follows the other side until its connection ends. A new connection
 // replaces an earlier one, which can be dead without a sign of it.
 func (h *holder) attend(folder Folder, connection net.Conn) {
 	c := &client{connection: connection, stream: wire.New(connection), shown: -1}
+	accepted := false
 	h.change(func() {
-		if h.client != nil {
+		if h.finished {
+			return
+		}
+		if accepted = true; h.client != nil {
 			_ = h.client.connection.Close()
 		}
 		h.client, h.folder = c, folder
 	})
+	if !accepted {
+		// This process ends just now. Without an answer, the other side looks again
+		// for what is left.
+		return
+	}
 	go h.report(c)
 	for {
 		var o order
@@ -261,6 +313,10 @@ func (h *holder) take(c *client, o order) {
 		c.shown = 0
 	case o.Attach != nil:
 		c.shown = o.Attach.Seen
+		if h.start == nil {
+			// This connection replaced the one that could have started it.
+			h.gone = &gone{}
+		}
 	}
 	if o.Input != nil {
 		// A part of it can be here from an earlier connection.
@@ -279,6 +335,7 @@ func (h *holder) take(c *client, o order) {
 		}
 	}
 	if number, known := signals[o.Signal]; known {
+		h.signaled++
 		h.cancel(process.SignalError{Signal: number})
 	}
 	if o.Size != nil && h.size != nil {
@@ -286,9 +343,7 @@ func (h *holder) take(c *client, o order) {
 	} else if o.Size != nil && h.start != nil {
 		h.start.Size = *o.Size
 	}
-	if o.Resume {
-		h.resumed = h.suspended
-	}
+	h.resumed = max(h.resumed, min(o.Resume, h.suspended))
 	if o.Seen > 0 {
 		h.output.seen(o.Seen)
 	}
@@ -338,7 +393,15 @@ func (h *holder) news(c *client) []report {
 	list := []report{}
 	if !c.hello {
 		c.hello = true
-		list = append(list, report{Hello: &hello{Version: messageVersion, Received: h.received}})
+		greeting := &hello{Version: messageVersion, Received: h.received, Signals: h.signaled, Running: h.ended == nil && h.refused == nil}
+		if h.start != nil {
+			greeting.Input, greeting.Output, greeting.Errors = h.start.Input, h.start.Output, h.start.Errors
+		}
+		list = append(list, report{Hello: greeting})
+	}
+	if h.gone != nil && !c.over {
+		c.over = true
+		list = append(list, report{Gone: h.gone})
 	}
 	if c.shown < 0 {
 		return list
@@ -374,7 +437,7 @@ func (h *holder) news(c *client) []report {
 			list = append(list, report{Values: &q.request})
 		}
 	}
-	if !c.over && c.shown == h.output.end && (h.refused != nil || h.ended != nil) {
+	if !c.over && c.shown >= h.output.end && (h.refused != nil || h.ended != nil) {
 		c.over = true
 		list = append(list, report{Refused: h.refused, Ended: h.ended})
 	}
@@ -408,7 +471,7 @@ func (h *holder) execute(ctx context.Context, s start) {
 	for _, lock := range []string{h.home.used(id), h.home.running(id)} {
 		release, err := use(ctx, lock)
 		if err != nil {
-			h.refuse(refusal{Failure: failureOf(held(err))})
+			h.refuse(refusal{Failure: failureOf(unheld(err))})
 			return
 		}
 		defer release()
@@ -422,7 +485,7 @@ func (h *holder) execute(ctx context.Context, s start) {
 	if checks := check(ctx, s, directory, environment); doctor.State(checks) != "ready" {
 		body, err := json.Marshal(checks)
 		if err != nil {
-			h.refuse(refusal{Failure: failureOf(held(err))})
+			h.refuse(refusal{Failure: failureOf(unheld(err))})
 			return
 		}
 		h.refuse(refusal{Checks: body})
@@ -430,12 +493,17 @@ func (h *holder) execute(ctx context.Context, s start) {
 	}
 	known := record{Version: messageVersion, Folder: id, Name: s.Name, Outputs: folder.Existing(s.Outputs), Started: time.Now()}
 	if err := known.write(context.WithoutCancel(ctx), h.directory); err != nil {
-		h.refuse(refusal{Failure: failureOf(held(err))})
+		h.refuse(refusal{Failure: failureOf(unheld(err))})
+		return
+	}
+	// From here on, its result counts. That is settled before it starts.
+	if err := claim(h.directory); err != nil {
+		h.refuse(refusal{Failure: failureOf(unheld(errors.New("the command is not wanted any more")))})
 		return
 	}
 	e, err := openStreams(s)
 	if err != nil {
-		h.refuse(refusal{Failure: failureOf(held(err))})
+		h.refuse(refusal{Failure: failureOf(unheld(err))})
 		return
 	}
 	h.connect(e)
@@ -450,19 +518,26 @@ func (h *holder) execute(ctx context.Context, s start) {
 		h.refuse(refusal{Failure: failureOf(failure)})
 		return
 	}
+	over := time.Now()
 	for _, p := range pumps {
-		h.finish(p)
+		h.finish(p, over)
 	}
 	known.Ended, known.Exit = true, code
 	if failure != nil {
 		known.Exit = failure.ExitCode
 	}
+	h.mu.Lock()
+	known.Output = h.output.end
+	h.mu.Unlock()
 	// Without the record, the result is only in this process.
 	_ = known.write(context.WithoutCancel(ctx), h.directory)
-	h.change(func() { h.ended = &ended{Code: code, Failure: failureOf(failure)} })
+	h.change(func() { h.ended = &outcome{Code: code, Failure: failureOf(failure)} })
 }
 
-func held(err error) *protocol.Error {
+func unheld(err error) *protocol.Error {
+	if err == nil {
+		return nil
+	}
 	return protocol.NewError("remote_not_ready", "devtools cannot hold a command there: "+err.Error()+".", 3, nil)
 }
 
@@ -545,8 +620,9 @@ const (
 	pumpCheck = 10 * time.Millisecond
 )
 
-// finish waits until everything that the command wrote is here.
-func (h *holder) finish(p *pump) {
+// finish waits until everything that the command wrote is here. On a busy
+// computer, some of it can still wait to be read when the command is over.
+func (h *holder) finish(p *pump, over time.Time) {
 	for followed := time.Duration(0); followed < noisy; {
 		select {
 		case <-p.done:
@@ -554,7 +630,7 @@ func (h *holder) finish(p *pump) {
 		case <-time.After(pumpCheck):
 		}
 		if since := p.waiting.Load(); since != 0 {
-			if time.Since(time.Unix(0, since)) > quiet {
+			if time.Since(time.Unix(0, max(since, over.UnixNano()))) > quiet {
 				return
 			}
 			followed += pumpCheck

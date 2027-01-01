@@ -213,6 +213,30 @@ func (c *console) pause() {
 	c.wakeUp()
 }
 
+// rest gives the terminal back while nobody answers, so that Ctrl-C reaches this
+// process. What is typed waits for the command.
+func (c *console) rest() { c.leave() }
+
+// goOn ends rest.
+func (c *console) goOn() {
+	c.mu.Lock()
+	c.paused = false
+	c.mu.Unlock()
+	c.wakeUp()
+}
+
+// adapt follows what the command has there. An earlier process can have started
+// it with other streams.
+func (c *console) adapt(h *hello) {
+	if c.inTerminal && !h.Input {
+		// The terminal here stays as it is, and so do its keys for signals.
+		c.inTerminal, c.plain = false, false
+	}
+	if c.outputs[toTerminal] == nil && (h.Output || h.Errors) {
+		c.outputs[toTerminal] = c.out
+	}
+}
+
 func (c *console) wakeUp() { _, _ = c.wake[1].Write([]byte{0}) }
 
 // enter hands every key to the command.

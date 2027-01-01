@@ -4,15 +4,14 @@ package remoterun
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -45,7 +44,23 @@ type Project struct {
 	ExcludeRoot string
 	// Index is the file that Git gave to the hook that started this process.
 	Index string
+	// Connect makes a new connection after one broke. Without it, nothing is
+	// tried again.
+	Connect func(context.Context) (Connection, error)
+	// Patience is how long that is tried, 0 for as long as the user waits.
+	Patience time.Duration
+	// Notify tells what happens to the connection of a running command.
+	Notify func(Notice)
 }
+
+// Notice is something that the user has to know at once.
+type Notice int
+
+const (
+	// ConnectionLost comes before new attempts to connect.
+	ConnectionLost Notice = iota + 1
+	Reconnected
+)
 
 // Command is what runs in the copy.
 type Command struct {
@@ -72,6 +87,9 @@ type Command struct {
 	// finds the profile that a name there means here. Only Profile gets an answer.
 	Answer    func(context.Context, ValuesRequest) (*values.Snapshot, *protocol.Error)
 	ProfileOf func(name string) (string, *protocol.Error)
+	// Note is kept here until the result arrived, for the process that gets it.
+	// It must not have secrets.
+	Note json.RawMessage
 }
 
 // Exchanged is what an exchange did.
@@ -80,8 +98,33 @@ type Exchanged struct {
 	Git   gitsync.Result
 }
 
+// add puts the results of an exchange that had to be repeated together. What the
+// first one did can appear in the next one again.
+func (e *Exchanged) add(next Exchanged) {
+	f, g := &e.Files, &e.Git
+	f.Sent, f.Received = f.Sent+next.Files.Sent, f.Received+next.Files.Received
+	f.Outputs = joined(f.Outputs, next.Files.Outputs)
+	f.Kept = append(f.Kept, next.Files.Kept...)
+	f.Left = next.Files.Left
+	g.MissingHere, g.MissingThere = next.Git.MissingHere, next.Git.MissingThere
+	g.Updated, g.Saved = joined(g.Updated, next.Git.Updated), joined(g.Saved, next.Git.Saved)
+	g.HeadKept, g.IndexKept = joined(g.HeadKept, next.Git.HeadKept), joined(g.IndexKept, next.Git.IndexKept)
+	g.StayedThere, g.LeftThere, g.LeftHere = next.Git.StayedThere, next.Git.LeftThere, next.Git.LeftHere
+}
+
+func joined[T comparable](list, next []T) []T {
+	for _, item := range next {
+		if !slices.Contains(list, item) {
+			list = append(list, item)
+		}
+	}
+	return list
+}
+
 // Result is how a command ended.
 type Result struct {
+	// ID finds the command again while its result is not here.
+	ID string
 	// Started is set when the command ran, and Code is its exit code.
 	Started bool
 	Code    int
@@ -96,9 +139,23 @@ type Result struct {
 	Sent, Received Exchanged
 }
 
-// ErrUnknown reports a command whose connection broke after it may have
-// started.
-var ErrUnknown = errors.New("the connection ended and the result of the command is unknown")
+var (
+	// ErrDetached reports that the user stopped to wait for a command. It goes on.
+	ErrDetached = errors.New("devtools stopped waiting for the command")
+	// ErrUnknown reports a command that the host does not hold any more, after a
+	// restart for example. What it changed is here.
+	ErrUnknown = errors.New("the host does not know how the command ended")
+)
+
+// LostError reports a connection that did not come back while a command ran, or
+// could have started.
+type LostError struct{ Reason error }
+
+func (e *LostError) Error() string {
+	return "the connection was lost and the result of the command is unknown: " + e.Reason.Error()
+}
+
+func (e *LostError) Unwrap() error { return e.Reason }
 
 // Run is a command that is ready to be sent.
 type Run struct {
@@ -122,13 +179,8 @@ type transfer struct {
 // Prepare reads the folder, which finds most problems before there is a
 // connection. The caller must call Close.
 func (p Project) Prepare(ctx context.Context, c Command) (*Run, error) {
-	sum := sha256.Sum256([]byte(p.Folder))
-	name := filepath.Base(p.Folder)
-	if name == "/" {
-		name = "root"
-	}
 	roots := p.roots(c)
-	r := &Run{project: p, command: c, folder: Folder{ID: hex.EncodeToString(sum[:8]), Name: name}}
+	r := &Run{project: p, command: c, folder: p.copied()}
 	r.start = start{
 		Name: c.Name, Arguments: c.Arguments, Directory: c.Directory, Environment: Variables(c.Environment, roots), Roots: roots,
 		IsolatedRoot: c.IsolatedRoot, Values: c.Values, Outputs: c.Outputs, Requirements: requirements{Profile: c.Profile, Env: c.Env, Tools: c.Tools, Offset: c.Offset},
@@ -137,8 +189,18 @@ func (p Project) Prepare(ctx context.Context, c Command) (*Run, error) {
 	r.start.Umask = syscall.Umask(0)
 	syscall.Umask(r.start.Umask)
 	var err error
-	r.prepared, err = p.prepare(ctx, c)
+	r.prepared, err = p.prepare(ctx, c, nil)
 	return r, err
+}
+
+// copied names the copy of the folder.
+func (p Project) copied() Folder {
+	sum := sha256.Sum256([]byte(p.Folder))
+	name := filepath.Base(p.Folder)
+	if name == "/" {
+		name = "root"
+	}
+	return Folder{ID: hex.EncodeToString(sum[:8]), Name: name}
 }
 
 // roots returns the paths of the folder, the real one and the one that the
@@ -172,7 +234,8 @@ func (r *Run) Close() {
 	}
 }
 
-func (p Project) prepare(ctx context.Context, c Command) (*transfer, error) {
+// prepare reads the folder. kept is what an exchange kept that is repeated.
+func (p Project) prepare(ctx context.Context, c Command, kept []foldersync.Kept) (*transfer, error) {
 	t := &transfer{settled: newResult[foldersync.Files]()}
 	waiting := func(what string) {
 		t.mu.Lock()
@@ -197,12 +260,23 @@ func (p Project) prepare(ctx context.Context, c Command) (*transfer, error) {
 		Folder: p.Folder, Private: p.Private, Kept: p.Kept,
 		Waiting: func() { waiting("Waiting for another transfer to " + p.Host) },
 		Settled: func(files foldersync.Files) { t.settled.set(files, nil) },
-	}.Prepare(ctx, foldersync.Request{Rules: rules, Inputs: c.Inputs, Declared: c.Declared, Outputs: c.Outputs})
+	}.Prepare(ctx, foldersync.Request{Rules: rules, Inputs: c.Inputs, Declared: c.Declared, Outputs: c.Outputs, Kept: kept})
 	t.hide()
 	if err != nil {
 		return nil, err
 	}
 	return t, nil
+}
+
+// complete reports whether all files were sent. Until then, the host cannot start
+// a command.
+func (t *transfer) complete() bool {
+	select {
+	case <-t.settled.ready:
+		return t.settled.err == nil
+	default:
+		return false
+	}
 }
 
 func (t *transfer) hide() {
@@ -265,94 +339,6 @@ type Connection interface {
 	Close()
 }
 
-// Execute sends the folder, runs the command, and gets back what it changed. The
-// command sees the given streams as a local one would.
-func (r *Run) Execute(ctx context.Context, connection Connection, in io.Reader, out, diagnostic io.Writer) (Result, error) {
-	defer connection.Close()
-	streams := mux.New(connection)
-	id := make([]byte, 16)
-	// Read never fails.
-	_, _ = rand.Read(id)
-	o := opening{Kind: runStream, Folder: r.folder, Exchange: 1, Run: hex.EncodeToString(id), New: true}
-	stream, err := streams.Open()
-	if err == nil {
-		err = writeOpening(stream, o)
-	}
-	if err != nil {
-		return Result{}, err
-	}
-	l, err := newLocal(r, in, out, diagnostic)
-	if err != nil {
-		return Result{}, err
-	}
-	defer l.close()
-	// The order to start is on its way while the files still are, and waits there.
-	messages := wire.New(stream)
-	go l.send(messages, told{})
-	go l.receive(messages)
-	withdraw := o
-	withdraw.Kind = withdrawStream
-	stop := context.AfterFunc(ctx, func() {
-		l.interrupt(ctx)
-		if stream, err := streams.Open(); err == nil {
-			_ = errors.Join(writeOpening(stream, withdraw), stream.Close())
-		}
-	})
-	defer stop()
-	prepared := r.prepared
-	r.prepared = nil
-	finished := progress.Begin(ctx, "Sending source to "+r.project.Host)
-	result := Result{}
-	result.Sent, err = prepared.run(ctx, streams, o)
-	finished()
-	if err != nil {
-		l.signal("TERM")
-	}
-	l.wait(ctx)
-	l.mu.Lock()
-	refused, ended, started := l.refused, l.ended, l.started
-	result.Lost, result.OutputFailure = l.lost, l.failure
-	l.mu.Unlock()
-	if started != nil {
-		result.Started, result.Left = true, started.Left
-	}
-	if ended != nil {
-		result.Code = ended.Code
-	}
-	if refused != nil {
-		l.order(func() { l.received = true })
-	}
-	switch {
-	case started != nil && ended != nil:
-		// It can have started just before the exchange was stopped here.
-	case started == nil && err != nil:
-		return result, err
-	case started == nil && ctx.Err() != nil && (refused != nil || streams.Err() == nil):
-		return result, context.Cause(ctx)
-	case refused != nil:
-		return result, r.refusal(refused)
-	default:
-		return result, ErrUnknown
-	}
-	// What the command changed comes back whatever its exit code is, and also
-	// when Ctrl-C stopped it.
-	rest, release := signal.NotifyContext(context.WithoutCancel(ctx), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	defer release()
-	last, err := r.project.prepare(rest, r.command)
-	if err != nil {
-		return result, err
-	}
-	o.Exchange, o.New = 2, false
-	if result.Received, err = last.run(rest, streams, o); err != nil {
-		return result, err
-	}
-	l.order(func() { l.received = true })
-	if ended.Failure != nil {
-		return result, ended.Failure.error()
-	}
-	return result, nil
-}
-
 // refusal explains why the command did not start.
 func (r *Run) refusal(refused *refusal) error {
 	if refused.Failure != nil {
@@ -380,40 +366,57 @@ func (e *RequirementsError) Error() string { return "the host does not have what
 // local is this side of a running command.
 type local struct {
 	run     *Run
+	id      string
 	console *console
+	// waiting is the note here that the result did not arrive yet.
+	waiting *slot
+	// earlier is set for a command that another process started, and quiet when
+	// only its result is wanted.
+	earlier, quiet bool
+	// reported are earlier commands that the host can forget.
+	reported []string
+	// link is the current connection. Only the goroutine that waits for the
+	// command replaces it.
+	link *link
 
 	mu      sync.Mutex
 	changed *sync.Cond
-	// waiting is output that is not written yet, and written the offset after
-	// what is.
-	waiting []piece
-	written int64
-	lost    int64
+	// hello is the greeting on the current connection.
+	hello *hello
+	// unwritten is output that is not written yet. written is the offset after
+	// what is, and arrived the one after all of it.
+	unwritten        []piece
+	written, arrived int64
+	lost             int64
 	// input was read here. Its first byte has the offset taken.
 	input      []byte
 	taken      int64
 	inputEnded bool
 	signals    []string
-	closed     []uint8
-	answers    []valuesAnswer
-	size       terminal.Size
-	suspended  int
-	resumed    int
-	started    *started
-	refused    *refusal
-	ended      *ended
+	// signaled is how many signals the command got from an earlier process.
+	signaled  int
+	closed    []uint8
+	answers   []valuesAnswer
+	size      terminal.Size
+	suspended int
+	resumed   int
+	started   *started
+	refused   *refusal
+	ended     *outcome
+	missing   *gone
+	// left tells why this side does not wait any more for a command that can
+	// still run.
+	left error
 	// received tells the other side that nothing is needed there any more.
 	received bool
 	// gone is set when the connection ended, and over when this side is done.
 	gone, over bool
 	// failure is the first error of an output.
 	failure error
-	// sent is closed when no more orders are sent.
-	sent chan struct{}
 }
 
-func newLocal(r *Run, in io.Reader, out, diagnostic io.Writer) (*local, error) {
-	l := &local{run: r, sent: make(chan struct{})}
+func newLocal(r *Run, waiting *slot, id string, in io.Reader, out, diagnostic io.Writer) (*local, error) {
+	l := &local{run: r, id: id, waiting: waiting}
 	l.changed = sync.NewCond(&l.mu)
 	var err error
 	l.console, err = openConsole(in, out, diagnostic)
@@ -451,7 +454,11 @@ func (l *local) interrupt(ctx context.Context) {
 
 // told is what the other side of a connection knows.
 type told struct {
+	// attached is set for a command that started on an earlier connection.
+	attached bool
+	// started is set after the order to start it, or to attach to it.
 	started    bool
+	greeted    bool
 	input      int64
 	inputEnded bool
 	signals    int
@@ -467,8 +474,8 @@ type told struct {
 const seenStep = 1 << 20
 
 // send passes on what changed here.
-func (l *local) send(s *wire.Stream, known told) {
-	defer close(l.sent)
+func (l *local) send(s *wire.Stream, k *link, known told) {
+	defer close(k.sent)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for !l.gone && !known.received {
@@ -495,10 +502,26 @@ func (l *local) send(s *wire.Stream, known told) {
 
 func (l *local) news(known *told) []order {
 	list := []order{}
-	if !known.started {
-		known.started = true
+	switch {
+	case known.started:
+	case known.attached:
+		list = append(list, order{Attach: &attach{Seen: l.arrived}})
+		known.seen = l.arrived
+	default:
 		list = append(list, order{Start: &l.run.start})
 		known.size = l.run.start.Size
+	}
+	known.started = true
+	if known.attached && !known.greeted {
+		if l.hello == nil {
+			return list
+		}
+		// The rest depends on what arrived there.
+		known.greeted = true
+		if l.earlier && l.taken < l.hello.Received && len(l.input) == 0 {
+			l.taken = l.hello.Received
+		}
+		known.input, known.signals, known.answers = max(l.taken, l.hello.Received), max(0, l.hello.Signals-l.signaled), len(l.answers)
 	}
 	if from := known.input - l.taken; from < int64(len(l.input)) {
 		for rest := l.input[from:]; len(rest) > 0; {
@@ -527,7 +550,7 @@ func (l *local) news(known *told) []order {
 	}
 	if l.resumed > known.resumed {
 		known.resumed = l.resumed
-		list = append(list, order{Resume: true})
+		list = append(list, order{Resume: l.resumed})
 	}
 	if l.written-known.seen >= seenStep {
 		known.seen = l.written
@@ -541,7 +564,8 @@ func (l *local) news(known *told) []order {
 }
 
 // receive follows the process there until the connection ends.
-func (l *local) receive(s *wire.Stream) {
+func (l *local) receive(s *wire.Stream, k *link) {
+	defer close(k.ended)
 	for {
 		var r report
 		if err := s.Receive(&r); err != nil {
@@ -554,10 +578,20 @@ func (l *local) receive(s *wire.Stream) {
 
 func (l *local) take(r report) {
 	switch {
+	case r.Hello != nil:
+		if l.hello = r.Hello; l.earlier && l.started == nil {
+			// The signals before belong to the process that started it.
+			l.signaled = r.Hello.Signals
+		}
+	case r.Gone != nil:
+		l.missing = r.Gone
 	case r.Started != nil:
-		l.started = r.Started
+		if l.started == nil {
+			l.started = r.Started
+		}
 	case r.Output != nil:
-		l.waiting = append(l.waiting, *r.Output)
+		l.unwritten = append(l.unwritten, *r.Output)
+		l.arrived = r.Output.At + int64(len(r.Output.Data))
 	case r.Lost > 0:
 		l.lost += r.Lost
 	case r.Taken > 0:
@@ -611,43 +645,87 @@ func (l *local) values(request ValuesRequest) (*values.Snapshot, *protocol.Error
 	return c.Answer(context.Background(), request)
 }
 
-// wait makes the command look like a local one until it ends.
-func (l *local) wait(ctx context.Context) {
+// wait makes the command look like a local one until it ends. It returns an error
+// when the command can still run.
+func (l *local) wait(ctx context.Context) error {
+	// A host that does not tell in time whether the command started is not waited
+	// for when nobody wants it any more.
+	defer context.AfterFunc(ctx, func() {
+		time.AfterFunc(answerWait, func() {
+			l.order(func() {
+				if l.started == nil && l.left == nil {
+					l.left = ErrDetached
+				}
+			})
+		})
+	})()
+	hide := func() {}
+	shown := l.quiet
 	l.mu.Lock()
-	for l.started == nil && !l.finished() {
-		l.changed.Wait()
-	}
-	running := l.started != nil
-	l.mu.Unlock()
-	if !running {
-		return
-	}
-	defer progress.Suspend(ctx)()
-	done := make(chan struct{})
-	l.console.attach(l, done)
-	writing := sync.WaitGroup{}
-	writing.Go(l.write)
-	l.mu.Lock()
-	for !l.finished() {
-		if l.suspended > l.resumed && len(l.waiting) == 0 {
+	// The start, the output and the end can arrive together.
+	for !l.finished() || l.started != nil && !shown {
+		var err error
+		switch {
+		case l.started != nil && !shown:
+			shown = true
+			l.mu.Unlock()
+			hide = l.show(ctx)
+			l.mu.Lock()
+		case l.quiet && l.hello != nil && l.hello.Running && l.started != nil:
+			l.left = errRunning
+		case l.gone && l.started == nil && ctx.Err() != nil:
+			l.left = ErrDetached
+		case l.gone:
+			l.mu.Unlock()
+			err = l.rejoin(ctx)
+			l.mu.Lock()
+			if err != nil {
+				l.left = err
+			}
+		case l.suspended > l.resumed && len(l.unwritten) == 0:
 			number := l.suspended
 			l.mu.Unlock()
+			streams := l.link.streams
+			streams.Rest()
 			l.console.pause()
+			streams.Wake()
 			l.mu.Lock()
 			l.resumed, l.size = number, l.console.size()
 			l.changed.Broadcast()
-			continue
+		default:
+			l.changed.Wait()
 		}
-		l.changed.Wait()
 	}
+	l.changed.Broadcast()
+	left := l.left
 	l.mu.Unlock()
-	writing.Wait()
-	close(done)
-	l.console.detach()
+	hide()
+	return left
+}
+
+// show hands the terminal to the command. The returned function takes it back
+// after the output.
+func (l *local) show(ctx context.Context) func() {
+	resume := progress.Suspend(ctx)
+	done := make(chan struct{})
+	if l.earlier {
+		l.console.adapt(l.hello)
+	}
+	l.console.attach(l, done)
+	writing := sync.WaitGroup{}
+	writing.Go(l.write)
+	return func() {
+		writing.Wait()
+		close(done)
+		l.console.detach()
+		resume()
+	}
 }
 
 // finished reports that nothing more comes from the command.
-func (l *local) finished() bool { return l.gone || l.refused != nil || l.ended != nil }
+func (l *local) finished() bool {
+	return l.refused != nil || l.ended != nil || l.missing != nil || l.left != nil
+}
 
 // write shows the output of the command.
 func (l *local) write() {
@@ -655,20 +733,20 @@ func (l *local) write() {
 	defer l.mu.Unlock()
 	failed := [3]bool{}
 	for {
-		for len(l.waiting) == 0 {
+		for len(l.unwritten) == 0 {
 			if l.finished() {
 				return
 			}
 			l.changed.Wait()
 		}
-		next := l.waiting[0]
+		next := l.unwritten[0]
 		l.mu.Unlock()
 		var err error
 		if target := l.console.target(next.To); target != nil && !failed[next.To] {
 			_, err = target.Write(next.Data)
 		}
 		l.mu.Lock()
-		l.waiting = l.waiting[1:]
+		l.unwritten = l.unwritten[1:]
 		l.written = next.At + int64(len(next.Data))
 		if err != nil {
 			// A command here would get this error from its next write.
@@ -685,12 +763,19 @@ func (l *local) write() {
 // close ends this side after the last orders were sent.
 func (l *local) close() {
 	l.order(func() { l.over = true })
-	select {
-	case <-l.sent:
-	case <-time.After(closeWait):
-		// Nothing gets through any more.
+	if l.link != nil {
+		select {
+		case <-l.link.sent:
+		case <-time.After(closeWait):
+			// Nothing gets through any more.
+		}
+		l.link.connection.Close()
 	}
 	l.console.close()
+	if !l.quiet {
+		l.waiting.leave(l.written)
+	}
+	l.waiting.release()
 }
 
 const closeWait = 2 * time.Second

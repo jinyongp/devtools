@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"time"
 
 	"github.com/jinyongp/devtools/internal/project"
 	"github.com/jinyongp/devtools/internal/protocol"
@@ -17,6 +18,10 @@ import (
 // messageVersion is the number of the messages between a sender and the process
 // that holds a command. That process can come from an older devtools.
 const messageVersion = 1
+
+// silence is how long a host waits for a sign of the other side before it gives
+// the folder free. ssh looks for a silent host itself.
+var silence = 30 * time.Second
 
 // Folder is the copy of one folder on a host. Its name is the last part of the
 // path that commands see.
@@ -29,6 +34,10 @@ const (
 	runStream   = "run"
 	// withdrawStream stops a new command that did not start yet.
 	withdrawStream = "withdraw"
+	// stopStream ends a command and drops its result, and forgetStream drops the
+	// result of one that ended.
+	stopStream   = "stop"
+	forgetStream = "forget"
 	// valuesStream asks for values from a command there, and pathStream for the
 	// search path that a login gives.
 	valuesStream = "values"
@@ -47,6 +56,8 @@ type opening struct {
 	New bool
 	// Token proves that a request for values comes from the command.
 	Token string
+	// Received are earlier commands whose results arrived.
+	Received []string
 }
 
 const openingLimit = 64 << 10
@@ -89,14 +100,20 @@ type order struct {
 	Closed []uint8
 	Signal string
 	Size   *terminal.Size
-	// Resume continues a command after Ctrl-Z.
-	Resume bool
+	// Resume continues a command after this Ctrl-Z, counted from 1.
+	Resume int
 	// Seen is how much output is here.
 	Seen int64
 	// Values answers a request.
 	Values *valuesAnswer
 	// Received ends the run. Its output and files are here.
 	Received bool
+}
+
+// stopped answers a request to stop a command.
+type stopped struct {
+	Where   standing
+	Failure *failure
 }
 
 // attach continues with the output after an offset.
@@ -162,6 +179,8 @@ type piece struct {
 type report struct {
 	Hello  *hello
 	Output *piece
+	// Gone tells that no process holds the command any more.
+	Gone *gone
 	// Lost is how much output there is no room for while nobody reads it.
 	Lost int64
 	// Started tells that the command runs, or ran already.
@@ -172,15 +191,24 @@ type report struct {
 	Taken int64
 	// Suspended counts how often Ctrl-Z stopped the command.
 	Suspended int
-	Ended     *ended
+	Ended     *outcome
 	Values    *valuesRequest
 }
 
 type hello struct {
 	Version int
-	// Received is how much input arrived.
+	// Received is how much input arrived, and Signals how many signals.
 	Received int64
+	Signals  int
+	// Running is set while there is no result.
+	Running bool
+	// Input, Output and Errors tell which of the three are a terminal there.
+	Input, Output, Errors bool
 }
+
+// gone is what is left of a command that did not end by itself. Without Started,
+// it did not start and never will.
+type gone struct{ Started bool }
 
 type started struct {
 	// Left are variables that name something which exists only here.
@@ -193,7 +221,8 @@ type refusal struct {
 	Failure *failure
 }
 
-type ended struct {
+// outcome is how a command ended.
+type outcome struct {
 	Code    int
 	Failure *failure
 }

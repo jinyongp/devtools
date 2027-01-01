@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -129,6 +130,16 @@ func (s *Server) Stop() {
 	_ = s.command.Process.Kill()
 	_ = s.command.Wait()
 	s.command = nil
+}
+
+// Break ends the connections, as a lost network does. What they started goes on.
+func (s *Server) Break() {
+	for _, id := range s.Sessions() {
+		name, _ := exec.Command("ps", "-o", "comm=", "-p", strconv.Itoa(id)).Output()
+		if strings.HasPrefix(filepath.Base(string(name)), "sshd") {
+			_ = syscall.Kill(id, syscall.SIGKILL)
+		}
+	}
 }
 
 // Sessions returns the processes that serve connections.

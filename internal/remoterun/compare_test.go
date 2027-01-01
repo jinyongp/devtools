@@ -306,7 +306,7 @@ func TestLikeHere(t *testing.T) {
 					other.out = &bytes.Buffer{}
 					other.errors = other.out
 				}
-				w := plan{Local: b == nil, Project: p, Arguments: []string{"sh", "-c", test.script}, Directory: "sub"}
+				w := plan{Local: b == nil, Project: p.spot(), Arguments: []string{"sh", "-c", test.script}, Directory: "sub"}
 				if b != nil {
 					w.Home, w.Env, w.Client = b.home, b.env, b.client
 				}

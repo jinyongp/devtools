@@ -253,43 +253,6 @@ func TestStoppedAtAnyTime(t *testing.T) {
 	t.Logf("%d started, %d did not", seen[true], seen[false])
 }
 
-// TestLostConnection ends the connection while the command runs.
-func TestLostConnection(t *testing.T) {
-	b, p := newBuilder(t), folder(t)
-	ctx := t.Context()
-	run, err := p.Prepare(ctx, script("echo started; sleep 0.5; touch finished"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer run.Close()
-	connection, err := b.connect(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := writer(func([]byte) error { return connection.(*pipe).command.Process.Kill() })
-	result, err := run.Execute(ctx, connection, nil, out, io.Discard)
-	if !errors.Is(err, ErrUnknown) || !result.Started {
-		t.Fatalf("%+v %v", result, err)
-	}
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if found, _ := filepath.Glob(filepath.Join(b.root(), "work/*/files/*/finished")); len(found) == 1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the command did not go on")
-		}
-	}
-	// Its result is still there.
-	entries, err := os.ReadDir(filepath.Join(b.root(), "runs"))
-	if err != nil || len(entries) != 1 || len(b.processes()) != 1 {
-		t.Fatal(entries, err, b.processes())
-	}
-	_ = exec.Command("pkill", "-TERM", "-f", b.root()).Run()
-	for len(b.processes()) > 0 {
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
 type writer func([]byte) error
 
 func (w writer) Write(b []byte) (int, error) { return len(b), w(b) }
@@ -298,7 +261,7 @@ func (w writer) Write(b []byte) (int, error) { return len(b), w(b) }
 func TestReadersThatLeave(t *testing.T) {
 	run := func(b *builder) string {
 		p := folder(t)
-		w := plan{Local: b == nil, Project: p, Arguments: []string{"sh", "-c", "yes; echo $? >&2"}}
+		w := plan{Local: b == nil, Project: p.spot(), Arguments: []string{"sh", "-c", "yes; echo $? >&2"}}
 		if b != nil {
 			w.Home, w.Env = b.home, b.env
 		}

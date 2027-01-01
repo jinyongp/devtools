@@ -454,14 +454,19 @@ func (s *Session) refused() error {
 		}
 		return &NotReadyError{Reason: "no command could be started there: " + reason}
 	}
+	if reason == "" {
+		// ssh tells why a login failed, but not that the connection ended after it.
+		return &UnreachableError{Reason: "the connection ended"}
+	}
 	text := s.errors.text()
-	for _, part := range []string{"ssh: connect to host ", "Could not resolve hostname", "timed out", "Connection closed by", "Connection reset by", "kex_exchange_identification", "banner exchange", "Broken pipe"} {
+	for _, part := range []string{
+		"ssh: connect to host ", "Could not resolve hostname", "timed out", "Connection closed by", "Connection reset by", "kex_exchange_identification", "banner exchange", "Broken pipe",
+		// The process that shares a connection can lose it right after the login.
+		"new control master", "Control master terminated", "from master failed", "master hello exchange failed", "master alive",
+	} {
 		if strings.Contains(text, part) {
 			return &UnreachableError{Reason: reason}
 		}
-	}
-	if reason == "" {
-		reason = "ssh gave no reason"
 	}
 	return &LoginError{Reason: reason}
 }

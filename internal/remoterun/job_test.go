@@ -104,7 +104,7 @@ func TestJobControl(t *testing.T) {
 			t.Parallel()
 			for _, local := range []bool{true, false} {
 				where := map[bool]string{true: "here", false: "there"}[local]
-				w := plan{Local: local, Project: folder(t), Arguments: []string{"bash", "-c", test.script}, Directory: "."}
+				w := plan{Local: local, Project: folder(t).spot(), Arguments: []string{"bash", "-c", test.script}, Directory: "."}
 				ended := func() {}
 				if !local {
 					b := newBuilder(t)
@@ -139,4 +139,58 @@ func TestJobControl(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestLongPause stops a command for longer than a host waits for a sign of the
+// other side. It has to stay stopped.
+func TestLongPause(t *testing.T) {
+	shell, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is not installed")
+	}
+	b, p := newBuilder(t), folder(t)
+	const silence = "TEST_SILENCE=300ms"
+	b.env = append(b.env, silence)
+	w := plan{Project: p.spot(), Arguments: []string{"sh", "-c", "echo ready; while :; do echo >> lines; sleep 0.02; done"}, Home: b.home, Env: b.env}
+	command := program(t, w)
+	line := "'" + strings.Join(command.Args, "' '") + "'"
+	start := filepath.Join(t.TempDir(), "job")
+	if err := os.WriteFile(start, []byte("#!/bin/sh\nexec "+line+"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	s := start2(t, exec.Command(shell, "--norc", "--noprofile", "-i"), streams{}, "PS1=$ ", "PATH="+filepath.Dir(start)+":"+os.Getenv("PATH"), "HISTFILE=", silence)
+	s.until("$ ")
+	s.types("job\n")
+	s.until("ready")
+	size := func() int64 {
+		t.Helper()
+		info, err := os.Stat(b.file("lines"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Size()
+	}
+	// Longer than the silence, which the beat covers.
+	time.Sleep(700 * time.Millisecond)
+	s.types("\x1a")
+	s.until("Stopped")
+	s.until("$ ")
+	before := size()
+	time.Sleep(700 * time.Millisecond)
+	if after := size(); after != before {
+		t.Errorf("the command went on from %d to %d lines", before, after)
+	}
+	s.types("fg\n")
+	for deadline := time.Now().Add(10 * time.Second); size() == before; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the command did not go on")
+		}
+	}
+	s.types("\x03")
+	s.until("$ ")
+	s.types("exit\n")
+	if text, _ := s.end(); strings.Contains(text, "connection lost") {
+		t.Errorf("%q", text)
+	}
+	b.settled(p)
 }

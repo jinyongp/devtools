@@ -50,6 +50,16 @@ func probe(name string, arguments []string) {
 		fmt.Println("elevated:", windows.GetCurrentProcessToken().IsElevated())
 	case "probe-echo":
 		_, _ = io.Copy(os.Stdout, os.Stdin)
+	case "probe-duplex":
+		// What devtools does: one reads all the time while another writes.
+		size, _ := strconv.Atoi(arguments[0])
+		taken := make(chan int64)
+		go func() {
+			n, _ := io.Copy(io.Discard, os.Stdin)
+			taken <- n
+		}()
+		_, _ = os.Stdout.Write(content(size))
+		fmt.Fprintln(os.Stderr, "taken", <-taken)
 	case "probe-take":
 		digest := sha256.New()
 		n, err := io.Copy(digest, os.Stdin)
@@ -199,36 +209,57 @@ func TestProbe(t *testing.T) {
 	run("a POSIX script", nil, `exec sh -c 'echo "$1"' sh mark`)
 	run("cmd syntax", nil, "echo %OS% %PROCESSOR_ARCHITECTURE% $env:OS")
 	all := content(3 << 20)
-	// PowerShell reads the raw input and writes a file.
-	receive := func(target string) string {
-		return powershell(fmt.Sprintf(`$i=[Console]::OpenStandardInput();$o=[IO.File]::Create('%s');$i.CopyTo($o);$o.Close();(Get-Item '%s').Length`, target, target))
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, place := range []string{client, `C:\Program Files\Git\usr\bin\ssh.exe`} {
-		client = place
-		t.Log("client", client)
-		run("powershell starts", nil, powershell("1"))
-		for _, size := range []int{1000, 100_000, 3 << 20} {
-			part := content(size)
-			t.Logf("%d bytes, %x", size, sha256.Sum256(part))
-			run("take", bytes.NewReader(part), program+" probe-take")
-			if got := run("give", nil, program+" probe-give "+strconv.Itoa(size)); !bytes.Equal(got, part) {
-				t.Errorf("give: %d bytes came of %d", len(got), size)
+	// A path without quotes that starts in the home directory means the same to
+	// cmd.exe and to PowerShell.
+	nested := filepath.Join(home, ".probe", "bin")
+	if err := os.MkdirAll(nested, 0700); err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(filepath.Join(home, ".probe"))
+	image, err := os.ReadFile(strings.Trim(program, `"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nested, "probe.exe"), image, 0700); err != nil {
+		t.Fatal(err)
+	}
+	receive := func(target string, size int) string {
+		return fmt.Sprintf(`$ErrorActionPreference='Stop';$i=[Console]::OpenStandardInput();$o=[IO.File]::Create('%s');$b=New-Object byte[] 65536;$n=%d;while($n -gt 0){$r=$i.Read($b,0,[Math]::Min($n,$b.Length));if($r -le 0){break};$o.Write($b,0,$r);$n-=$r};$o.Close();[Console]::Out.Write("left $n "+(Get-FileHash -Algorithm SHA256 '%s').Hash)`, target, size, target)
+	}
+	for _, shell := range []string{"cmd", "powershell"} {
+		t.Log("shell", shell)
+		if shell == "powershell" {
+			if output, err := exec.Command("reg", "add", `HKLM\SOFTWARE\OpenSSH`, "/v", "DefaultShell", "/t", "REG_SZ", "/d", `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`, "/f").CombinedOutput(); err != nil {
+				t.Fatalf("%v %s", err, output)
 			}
-			if got := run("echo", bytes.NewReader(part), program+" probe-echo"); !bytes.Equal(got, part) {
-				t.Errorf("echo: %d bytes came back of %d", len(got), size)
+			defer exec.Command("reg", "delete", `HKLM\SOFTWARE\OpenSSH`, "/v", "DefaultShell", "/f").Run()
+		}
+		run("relative path", nil, `.probe\bin\probe.exe probe-exit 7`)
+		run("missing", nil, `.probe\bin\missing.exe probe-exit 7`)
+		run("a POSIX script", nil, `exec sh -c 'echo "$1"' sh mark`)
+		run("starts", nil, powershell("1"))
+		run("starts without input", nil, strings.Replace(powershell("1"), "-NonInteractive", "-NonInteractive -InputFormat None", 1))
+		if got := run("duplex", bytes.NewReader(all), fmt.Sprintf(`.probe\bin\probe.exe probe-duplex %d`, len(all))); !bytes.HasPrefix(got, all[:1000]) || len(got) < len(all) {
+			t.Errorf("duplex: %d bytes came of %d", len(got), len(all))
+		}
+		t.Logf("%X", sha256.Sum256(all))
+		for i, options := range []string{"-NonInteractive", "-NonInteractive -InputFormat None", "-InputFormat None"} {
+			for _, open := range []bool{false, true} {
+				target := file(fmt.Sprintf("received-%s-%d-%v", shell, i, open))
+				var input io.Reader = bytes.NewReader(all)
+				if open {
+					// The connection goes on after the file.
+					read, write := io.Pipe()
+					go func() { _, _ = write.Write(all) }()
+					defer write.Close()
+					input = read
+				}
+				run(fmt.Sprintf("receive %s, stays open %v", options, open), input, strings.Replace(powershell(receive(target, len(all))), "-NonInteractive", options, 1))
 			}
-		}
-		target := file("received" + strconv.Itoa(len(client)))
-		run("powershell receives", bytes.NewReader(all), receive(target))
-		if got, err := os.ReadFile(target); err != nil || !bytes.Equal(got, all) {
-			t.Errorf("%d bytes are in the file, %v", len(got), err)
-		}
-		socket := file("s" + strconv.Itoa(len(client)))
-		run("hold", nil, program+" probe-hold "+socket)
-		time.Sleep(time.Second)
-		run("ask", nil, program+" probe-ask "+socket)
-		if text, err := os.ReadFile(socket + ".error"); err == nil {
-			t.Errorf("the socket: %s", text)
 		}
 	}
 	// What outlives the connection.

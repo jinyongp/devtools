@@ -22,7 +22,11 @@ on:
         description: Focused feedback; full remains the final completion gate
         type: choice
         default: full
-        options: [full, network, installer, powershell, providers, completion, lifecycle, suite, product, race, config, api]
+        options: [full, network, installer, powershell, providers, completion, lifecycle, suite, product, race, config, api, tests]
+      tests:
+        description: Arguments of go test for focus=tests, separated by spaces
+        type: string
+        default: ''
       installer_repetitions:
         description: Repeat the x64-on-ARM64 installer journey to diagnose native crashes (1-20)
         type: number
@@ -75,7 +79,7 @@ jobs:
         # main push. Reuse that evidence; product builds and installs VERSION again.
         # A full run has more jobs than start at once, in no fixed order, so
         # short work shares a lane.
-        lane: ${{ fromJSON(inputs.reuse-source && '["product"]' || (inputs.focus == 'config' && '["suite-rest"]') || (inputs.focus == 'suite' && '["suite-cli","suite-runtime","suite-rest","suite-tasks","suite-values","suite-git"]') || (inputs.focus == 'race' && '["race","race-data"]') || (inputs.focus == 'powershell' && '["installer-ps7","installer-x64"]') || (inputs.focus == 'installer' && '["installer-ps5","installer-ps7","installer-x64"]') || ((inputs.focus == 'product' || inputs.focus == 'completion') && '["product"]') || ((inputs.focus == 'network' || inputs.focus == 'providers' || inputs.focus == 'lifecycle' || inputs.focus == 'api') && '["boundaries"]') || '["suite-cli","suite-runtime","product","race","installer-x64","race-data","suite-values","suite-rest","suite-tasks","suite-git","installer-ps7","installer-ps5","boundaries"]') }}
+        lane: ${{ fromJSON(inputs.reuse-source && '["product"]' || (inputs.focus == 'config' && '["suite-rest"]') || (inputs.focus == 'tests' && '["chosen-tests"]') || (inputs.focus == 'suite' && '["suite-cli","suite-runtime","suite-rest","suite-tasks","suite-values","suite-git"]') || (inputs.focus == 'race' && '["race","race-data"]') || (inputs.focus == 'powershell' && '["installer-ps7","installer-x64"]') || (inputs.focus == 'installer' && '["installer-ps5","installer-ps7","installer-x64"]') || ((inputs.focus == 'product' || inputs.focus == 'completion') && '["product"]') || ((inputs.focus == 'network' || inputs.focus == 'providers' || inputs.focus == 'lifecycle' || inputs.focus == 'api') && '["boundaries"]') || '["suite-cli","suite-runtime","product","race","installer-x64","race-data","suite-values","suite-rest","suite-tasks","suite-git","installer-ps7","installer-ps5","boundaries"]') }}
         runner: [windows-11-arm, windows-2025]
         include:
           - runner: windows-2025
@@ -136,6 +140,15 @@ jobs:
           $release = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
           $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
           @{ elevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator); commit = $env:DEVTOOLS_SOURCE_COMMIT; workflow_commit = $env:GITHUB_SHA; runner_image = $env:ImageVersion; image_os = $env:ImageOS; os = $os.Caption; version = $os.Version; build = $os.BuildNumber; display_version = $release.DisplayVersion; architecture = $actual; focus = '${{ inputs.focus || 'full' }}'; lane = '${{ matrix.lane }}'; powershell = $PSVersionTable.PSVersion.ToString() } | ConvertTo-Json | Set-Content -Encoding utf8 runner.json
+      - name: Chosen tests
+        working-directory: ${{ steps.ntfs.outputs.workspace }}
+        if: ${{ matrix.lane == 'chosen-tests' }}
+        env:
+          ARGUMENTS: ${{ inputs.tests }}
+        run: |
+          $arguments = -split $env:ARGUMENTS
+          & go test -count=1 @arguments
+          if ($LASTEXITCODE -ne 0) { throw 'A chosen test failed' }
       - name: Standalone native Windows API diagnostics
         working-directory: ${{ steps.ntfs.outputs.workspace }}
         if: ${{ matrix.lane == 'boundaries' && inputs.focus == 'api' }}

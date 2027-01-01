@@ -42,7 +42,7 @@ CLI, 프로세스, 저장소 변경의 완료 기준은 사용자가 하려던 �
 
 | Workflow | 실행 시점과 보호 범위 | 유지 방침 |
 | --- | --- | --- |
-| Windows platform boundaries | 모든 PR, 관련 push, Release 호출. x64·ARM64 Go/vet, 보안·복구·프로세스, 패키지·설치, x64 race | 전체 필수 gate 유지. `focus`는 빠른 진단용 |
+| Windows platform boundaries | 모든 PR, 관련 push, Release 호출. x64·ARM64 Go/vet, 보안·복구·프로세스, 패키지·설치, x64 race | 전체 필수 gate 유지. `focus`는 빠른 진단용이고, `focus=tests`는 `tests`로 고른 시험만 돌린다 |
 | Unix validation | 관련 PR, 수동 실행, Release 호출. Linux·macOS race/static, 네 아키텍처 handoff·다른 UID | 전체 기능 검사 유지. 과거 성능 비교는 Release·선택 수동 실행. `macos_tests`는 고른 시험만 macOS에서 돌리는 빠른 진단용 |
 | Proxy consumer compatibility | Unix에서 재사용, 독립 수동 실행. 실제 Framework/Library, Chromium/Firefox/WebKit, LAN, Windows·WSL2 browser | Chromium을 HTTP/HTTPS 두 작업으로 분할. 공개 provider는 명시 dispatch만 |
 | Docker engine probe | 수동 실행. Linux Docker Engine(rootful·rootless)과 Intel macOS·Windows x64에 설치한 Docker Desktop에서 소켓 그룹 전달, 읽기 전용 디렉터리 바인드의 원자적 교체 반영, 루프백 게시, 소켓을 가진 컨테이너가 엔진이 알려 준 경로로 자기 체크아웃의 폴더를 다른 컨테이너에 마운트하는지, 443 게시 여부와 Devtools가 만든 컨테이너로의 Compose Watch 동기화를 확인. Linux에서는 최소 지원 Compose로도 Watch를 실행 | Docker 모드 구현 전 조사용. hosted runner의 중첩 가상화는 공식 지원이 아니므로 필수 gate로 쓰지 않는다. Apple silicon은 hosted runner에서 검증할 수 없다 |

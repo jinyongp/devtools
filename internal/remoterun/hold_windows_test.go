@@ -106,7 +106,7 @@ func TestShellsOfTheServer(t *testing.T) {
 	system := os.Getenv("SystemRoot") + `\System32\`
 	for name, shell := range map[string]string{
 		"cmd": system + "cmd.exe", "powershell": system + `WindowsPowerShell\v1.0\powershell.exe`,
-		"pwsh": `C:\Program Files\PowerShell\7\pwsh.exe`, "bash": `C:\Program Files\Git\usr\bin\bash.exe`,
+		"pwsh": `C:\Program Files\PowerShell\7\pwsh.exe`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			b, p := overSSH(t), repository(t)
@@ -137,13 +137,18 @@ func TestShellsOfTheServer(t *testing.T) {
 	}
 }
 
-// TestShellThatLetsNothingLeave has a shell that ends every program with itself.
+// TestShellThatLetsNothingLeave has a shell with a job of its own, which its
+// programs cannot leave.
 func TestShellThatLetsNothingLeave(t *testing.T) {
-	b, p := overSSH(t), folder(t)
-	b.server.(*testssh.Server).Shell(t, `C:\Program Files\Git\bin\bash.exe`)
-	result, output, _, err := execute(t, b, p, script("echo not reached"), nil)
-	if err == nil || !strings.Contains(err.Error(), "the SSH server or its shell ends every program with the connection") || result.Started || output != "" {
-		t.Fatalf("%+v %v %q", result, err, output)
+	for _, shell := range []string{`C:\Program Files\Git\bin\bash.exe`, `C:\Program Files\Git\usr\bin\bash.exe`} {
+		t.Run(filepath.Base(filepath.Dir(filepath.Dir(shell))), func(t *testing.T) {
+			b, p := overSSH(t), folder(t)
+			b.server.(*testssh.Server).Shell(t, shell)
+			result, output, _, err := execute(t, b, p, script("echo not reached"), nil)
+			if err == nil || !strings.Contains(err.Error(), "the SSH server or its shell ends every program with the connection") || result.Started || output != "" {
+				t.Fatalf("%+v %v %q", result, err, output)
+			}
+			b.forgotten()
+		})
 	}
-	b.forgotten()
 }

@@ -29,9 +29,29 @@ try {
   page.on('pageerror', error => report.errors.push(error.message));
   let loads = 0;
   page.on('load', () => { loads += 1; });
-  const connected = page.waitForEvent('console', { predicate: message => message.text().includes('[vite] connected'), timeout });
-  await page.goto(input.web, { timeout });
-  await connected;
+  // Docker changes the network of this computer when it replaces a container, and
+  // Chromium then drops what it is loading. Only that opens the page again.
+  const dropped = text => text?.includes('ERR_NETWORK_CHANGED');
+  const open = async () => {
+    Object.assign(report, { sockets: [], errors: [] });
+    loads = 0;
+    const connected = page.waitForEvent('console', { predicate: message => message.text().includes('[vite] connected'), timeout });
+    const lost = page.waitForEvent('requestfailed', { predicate: request => dropped(request.failure()?.errorText), timeout });
+    const ready = Promise.race([connected.then(() => true), lost.then(() => false)]);
+    // The one that does not happen ends with an error.
+    for (const wait of [connected, lost, ready]) wait.catch(() => {});
+    try {
+      await page.goto(input.web, { timeout });
+    } catch (error) {
+      if (dropped(error.message)) return false;
+      throw error;
+    }
+    return ready;
+  };
+  for (let tries = 1; !await open(); tries += 1) {
+    if (tries === 5) throw new Error('the network of this computer kept changing');
+    await page.waitForTimeout(1000);
+  }
   report.address = await page.locator('#address').textContent();
   await page.click('#count');
   // Atomic enough for a watcher: one short write.

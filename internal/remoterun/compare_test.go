@@ -131,8 +131,33 @@ func (s *screen) until(text string) {
 			}
 			s.text = append(s.text, more...)
 		case <-late:
-			s.t.Fatalf("no %q in %q", text, s.text)
+			s.t.Fatalf("no %q in %q\n%s", text, s.text, s.processes())
 		}
+	}
+}
+
+// processes lists what runs, to tell why a program does not go on. The programs
+// of the tests also show where they wait.
+func (s *screen) processes() string {
+	output, _ := exec.Command("ps", "-A", "-o", "pid=,ppid=,pgid=,tpgid=,stat=,tty=,args=").Output()
+	name := filepath.Base(os.Args[0])
+	found := strings.Builder{}
+	for line := range strings.Lines(string(output)) {
+		// Long arguments are not needed.
+		if fields := strings.Fields(line); len(fields) > 6 && (fields[5] != "?" && fields[5] != "??" || strings.Contains(line, name) || strings.Contains(line, "__remote")) {
+			fmt.Fprintf(&found, "%.200s\n", strings.TrimSpace(line))
+		}
+	}
+	_ = syscall.Kill(s.status.Process.Pid, syscall.SIGQUIT)
+	for {
+		select {
+		case more, open := <-s.shown:
+			if found.Write(more); open {
+				continue
+			}
+		case <-time.After(time.Second):
+		}
+		return found.String()
 	}
 }
 
@@ -149,7 +174,7 @@ func (s *screen) end() (string, int) {
 	select {
 	case <-s.ended:
 	case <-time.After(time.Minute):
-		s.t.Fatalf("it does not end: %q", s.text)
+		s.t.Fatalf("it does not end: %q\n%s", s.text, s.processes())
 	}
 	for quiet := false; !quiet; {
 		select {

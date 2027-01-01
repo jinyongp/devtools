@@ -244,7 +244,8 @@ func TestStoppedAtAnyTime(t *testing.T) {
 		b.forgotten()
 		found, _ := filepath.Glob(filepath.Join(b.root(), "work", "*"+run.folder.ID, "files/*/ran"))
 		var signal process.SignalError
-		if !result.Started && (len(found) > 0 || !errors.As(err, &signal)) || result.Started && (err != nil || result.Code != 130) {
+		// A shell can go on after a signal that came while "touch" ended.
+		if !result.Started && (len(found) > 0 || !errors.As(err, &signal)) || result.Started && (err != nil || result.Code != 130 && result.Code != 137) {
 			t.Fatalf("after %d ms: %+v, %v, %v", 2*i, result, err, found)
 		}
 		seen[result.Started]++

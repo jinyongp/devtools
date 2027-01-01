@@ -9,7 +9,6 @@ package testssh
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/base64"
 	"fmt"
 	"io"
 	"net"
@@ -20,7 +19,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf16"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -48,6 +46,8 @@ func probe(name string, arguments []string) {
 		directory, err := os.Getwd()
 		fmt.Println("directory:", directory, err)
 		fmt.Println("elevated:", windows.GetCurrentProcessToken().IsElevated())
+	case "probe-console":
+		probeConsole(arguments[0], arguments[1])
 	case "probe-echo":
 		_, _ = io.Copy(os.Stdout, os.Stdin)
 	case "probe-duplex":
@@ -227,13 +227,11 @@ func TestProbe(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(nested, "probe.exe"), image, 0700); err != nil {
 		t.Fatal(err)
 	}
-	receive := func(target string, size int) string {
-		return fmt.Sprintf(`$ErrorActionPreference='Stop';$i=[Console]::OpenStandardInput();$o=[IO.File]::Create('%s');$b=New-Object byte[] 65536;$n=%d;while($n -gt 0){$r=$i.Read($b,0,[Math]::Min($n,$b.Length));if($r -le 0){break};$o.Write($b,0,$r);$n-=$r};$o.Close();[Console]::Out.Write("left $n "+(Get-FileHash -Algorithm SHA256 '%s').Hash)`, target, size, target)
-	}
-	for _, shell := range []string{"cmd", "powershell"} {
+	for _, shell := range []string{"cmd", "powershell", "pwsh", "bash"} {
 		t.Log("shell", shell)
-		if shell == "powershell" {
-			if output, err := exec.Command("reg", "add", `HKLM\SOFTWARE\OpenSSH`, "/v", "DefaultShell", "/t", "REG_SZ", "/d", `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`, "/f").CombinedOutput(); err != nil {
+		if shell != "cmd" {
+			path := map[string]string{"powershell": `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`, "pwsh": `C:\Program Files\PowerShell\7\pwsh.exe`, "bash": `C:\Program Files\Git\bin\bash.exe`}[shell]
+			if output, err := exec.Command("reg", "add", `HKLM\SOFTWARE\OpenSSH`, "/v", "DefaultShell", "/t", "REG_SZ", "/d", path, "/f").CombinedOutput(); err != nil {
 				t.Fatalf("%v %s", err, output)
 			}
 			defer exec.Command("reg", "delete", `HKLM\SOFTWARE\OpenSSH`, "/v", "DefaultShell", "/f").Run()
@@ -241,27 +239,12 @@ func TestProbe(t *testing.T) {
 		run("relative path", nil, `.probe\bin\probe.exe probe-exit 7`)
 		run("missing", nil, `.probe\bin\missing.exe probe-exit 7`)
 		run("a POSIX script", nil, `exec sh -c 'echo "$1"' sh mark`)
-		run("starts", nil, powershell("1"))
-		run("starts without input", nil, strings.Replace(powershell("1"), "-NonInteractive", "-NonInteractive -InputFormat None", 1))
-		if got := run("duplex", bytes.NewReader(all), fmt.Sprintf(`.probe\bin\probe.exe probe-duplex %d`, len(all))); !bytes.HasPrefix(got, all[:1000]) || len(got) < len(all) {
+		if got := run("duplex", bytes.NewReader(all), fmt.Sprintf(`.probe\bin\probe.exe probe-duplex %d`, len(all))); shell != "bash" && !bytes.HasPrefix(got, all) {
 			t.Errorf("duplex: %d bytes came of %d", len(got), len(all))
 		}
-		t.Logf("%X", sha256.Sum256(all))
-		for i, options := range []string{"-NonInteractive", "-NonInteractive -InputFormat None", "-InputFormat None"} {
-			for _, open := range []bool{false, true} {
-				target := file(fmt.Sprintf("received-%s-%d-%v", shell, i, open))
-				var input io.Reader = bytes.NewReader(all)
-				if open {
-					// The connection goes on after the file.
-					read, write := io.Pipe()
-					go func() { _, _ = write.Write(all) }()
-					defer write.Close()
-					input = read
-				}
-				run(fmt.Sprintf("receive %s, stays open %v", options, open), input, strings.Replace(powershell(receive(target, len(all))), "-NonInteractive", options, 1))
-			}
-		}
+		unpacks(t, shell, home, image, run)
 	}
+	_ = exec.Command("reg", "delete", `HKLM\SOFTWARE\OpenSSH`, "/v", "DefaultShell", "/f").Run()
 	// What outlives the connection.
 	input, hold := io.Pipe()
 	command, output := ssh(input, program+" probe-start "+file("beat"))
@@ -281,14 +264,4 @@ func TestProbe(t *testing.T) {
 	if outside == "" || outside == read("beat.outside") {
 		t.Error("the process outside of the job ended with the connection")
 	}
-}
-
-// powershell is a command line that runs a script, whatever the shell is.
-func powershell(script string) string {
-	words := utf16.Encode([]rune(script))
-	encoded := make([]byte, 0, 2*len(words))
-	for _, word := range words {
-		encoded = append(encoded, byte(word), byte(word>>8))
-	}
-	return "powershell -NoProfile -NonInteractive -EncodedCommand " + base64.StdEncoding.EncodeToString(encoded)
 }

@@ -1,9 +1,11 @@
 package remoterun
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -60,7 +62,14 @@ func (h *host) look() (Inspection, error) {
 	if command.Dir, err = os.UserHomeDir(); err != nil {
 		return answer, err
 	}
-	output, err := command.Output()
+	// It starts as the process that holds a command does.
+	output := bytes.Buffer{}
+	command.Stdout = &output
+	if err = startHolder(command); err != nil {
+		err = fmt.Errorf("%s does not start: %w", first, err)
+	} else {
+		err = command.Wait()
+	}
 	if err != nil {
 		if h.ctx.Err() == nil && ctx.Err() != nil {
 			err = errors.New(first + " did not finish within " + startWait.String())
@@ -68,7 +77,7 @@ func (h *host) look() (Inspection, error) {
 		return answer, err
 	}
 	// The shell can print something first.
-	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
+	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
 	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &answer); err != nil || answer.MissingGit == "" {
 		return answer, err
 	}

@@ -112,7 +112,7 @@ func TestTogether(t *testing.T) {
 			}
 		}},
 		{"a command without an end", func(r runner, start func(string) *job) {
-			endless := start("echo up; echo up > up; trap 'echo down > down; exit 0' INT; while :; do sleep 0.02; done")
+			endless := start("echo up > up; echo up; trap 'echo down > down; exit 0' INT; while :; do sleep 0.02; done")
 			endless.until("up")
 			start("cat up; echo tested > tested").wait()
 			start("cat tested").wait()

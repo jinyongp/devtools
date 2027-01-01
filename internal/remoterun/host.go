@@ -444,7 +444,8 @@ func (h *host) tell(run string, stream io.ReadWriter, where standing, known reco
 		if s.Receive(&o) != nil {
 			return
 		}
-		if o.Received {
+		if o.Received && where != absent {
+			// Otherwise, the file that prevents the start has to stay.
 			_ = h.home.remove(run)
 		}
 	}
@@ -628,11 +629,12 @@ func (h home) tidy(ctx context.Context) {
 	entries, _ := os.ReadDir(h.runs())
 	for _, entry := range entries {
 		directory := filepath.Join(h.runs(), entry.Name())
-		if t, known := h.traces(ctx, entry.Name()); t.begun {
+		t, known := h.traces(ctx, entry.Name())
+		if t.begun {
 			needed[known.Folder] = true
 			continue
 		}
-		if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > 24*time.Hour && free(ctx, filepath.Join(directory, "lock")) {
+		if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > 24*time.Hour && !t.held {
 			_ = os.RemoveAll(directory)
 		}
 	}

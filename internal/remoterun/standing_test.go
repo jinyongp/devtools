@@ -81,16 +81,32 @@ func TestStartAfterTheAnswer(t *testing.T) {
 }
 
 // TestPreventedWhileItsProcessStarts asks for a command when its process does
-// not listen yet.
+// not listen yet. The other side takes the answer before that changes.
 func TestPreventedWhileItsProcessStarts(t *testing.T) {
 	h := &host{ctx: t.Context(), home: home(testfs.TempDir(t)), sender: sender}
 	run := strings.Repeat("0", 32)
 	if _, err := h.home.create(run); err != nil {
 		t.Fatal(err)
 	}
-	if connection, where, _, err := h.reach(t.Context(), run); connection != nil || where != absent || err != nil {
+	connection, where, known, err := h.reach(t.Context(), run)
+	if connection != nil || where != absent || err != nil {
 		t.Fatal(connection, where, err)
 	}
+	here, there := net.Pipe()
+	told := make(chan struct{})
+	go func() {
+		h.tell(run, there, where, known)
+		close(told)
+	}()
+	messages, answer := wire.New(here), report{}
+	err = errors.Join(messages.Send(order{Attach: &attach{}}), messages.Flush())
+	for err == nil && answer.Gone == nil {
+		err = messages.Receive(&answer)
+	}
+	if err = errors.Join(err, messages.Send(order{Received: true}), messages.Flush(), here.Close()); err != nil || answer.Gone.Started {
+		t.Fatalf("%+v %v", answer, err)
+	}
+	<-told
 	late := &holder{home: h.home, program: filepath.Join(t.TempDir(), programName), directory: h.home.run(run), folder: Folder{ID: "folder", Name: "project"}}
 	late.changed = sync.NewCond(&late.mu)
 	release, err := use(t.Context(), h.home.used("folder"))

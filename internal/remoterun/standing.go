@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/jinyongp/devtools/internal/maintenance"
 )
 
 // standing is where a command is. It does not depend on a connection.
@@ -58,7 +60,7 @@ func (h home) traces(ctx context.Context, run string) (traces, record) {
 		return traces{}, record{}
 	}
 	// The lock comes first. A process that ends in between wrote the rest before.
-	t := traces{exists: true, held: !free(ctx, filepath.Join(directory, "lock"))}
+	t := traces{exists: true, held: held(ctx, filepath.Join(directory, "lock"))}
 	_, err := os.Lstat(filepath.Join(directory, begunName))
 	claimed := err == nil
 	known, err := readRecord(directory)
@@ -67,6 +69,16 @@ func (h home) traces(ctx context.Context, run string) (traces, record) {
 	t.begun = claimed && !t.prevented
 	t.finished = err == nil && known.Ended
 	return t, known
+}
+
+// held reports whether somebody holds a lock. It creates nothing, because the
+// directory can be about to go.
+func held(ctx context.Context, path string) bool {
+	release, free, err := maintenance.TryQueryExclusive(ctx, path)
+	if free {
+		release()
+	}
+	return !free && !errors.Is(err, os.ErrNotExist)
 }
 
 // begunName is a file that settles whether a command starts. Only one process
@@ -149,13 +161,14 @@ func (h *host) forget(runs []string) {
 		if !runID.MatchString(run) {
 			continue
 		}
-		connection, where, _, err := h.reach(h.ctx, run)
+		connection, _, _, err := h.reach(h.ctx, run)
 		switch {
-		case err != nil || where == absent:
+		case err != nil:
 		case connection != nil:
 			_ = writeOpening(connection, opening{Kind: forgetStream})
 			_ = connection.Close()
 		default:
+			// Its process can leave something when both remove it.
 			_ = h.home.remove(run)
 		}
 	}

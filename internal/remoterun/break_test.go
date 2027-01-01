@@ -111,6 +111,8 @@ func (b *builder) offline(off bool) {
 // counted is a command that notes each of its runs.
 func counted(b *builder, id int, more string) (Command, func() int) {
 	file := filepath.Join(b.home, fmt.Sprint("count-", id))
+	// The home of an SSH server has the one of an earlier test.
+	_ = os.Remove(file)
 	return script(fmt.Sprintf("echo run >> %q; %s", file, more)), func() int {
 		text, _ := os.ReadFile(file)
 		return strings.Count(string(text), "run")
@@ -124,8 +126,18 @@ func (b *builder) settled(p Project) {
 	p.Connect = nil
 	// A busy computer must not look silent here.
 	b.env = append(b.env, "TEST_SILENCE=")
-	if result, output, _, err := execute(b.t, b, p, script("echo last"), nil); err != nil || result.Code != 0 || output != "last\n" {
-		b.t.Fatal(result, output, err)
+	last := func() {
+		b.t.Helper()
+		if result, output, _, err := execute(b.t, b, p, script("echo last"), nil); err != nil || result.Code != 0 || output != "last\n" {
+			b.t.Fatal(result, output, err)
+		}
+	}
+	last()
+	for deadline := time.Now().Add(firstWait + 10*time.Second); len(b.processes()) > 0 && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if b.age() {
+		last()
 	}
 	b.forgotten()
 	if left, attended := p.Earlier(b.t.Context()); len(left)+len(attended) != 0 {
@@ -190,6 +202,7 @@ func TestBrokenAtAnyTime(t *testing.T) {
 				}
 				if held {
 					goOn = filepath.Join(b.home, fmt.Sprint("go-on-", i))
+					_ = os.Remove(goOn)
 				}
 				timers, breaking := []*time.Timer{}, sync.WaitGroup{}
 				// One that is under way must not end a connection of the next run.
@@ -291,7 +304,6 @@ func TestBrokenAtAnyTime(t *testing.T) {
 			for _, w := range silenced {
 				w.Connection.Close()
 			}
-			b.age()
 			b.settled(p)
 		})
 	}
@@ -366,6 +378,88 @@ func TestBrokenWithoutTheAnswer(t *testing.T) {
 	})
 	if t.Logf("%d bytes, %d of %d started before that was known", all, early.Load(), count); early.Load() == 0 {
 		t.Error("the command never started before the answer")
+	}
+	b.restart()
+}
+
+// unsure is a connection that breaks with one of its messages. The host gets
+// that one, but this side does not know it.
+type unsure struct {
+	*fragile
+	messages int
+	wait     func()
+}
+
+func (u *unsure) Write(b []byte) (int, error) {
+	n, err := u.fragile.Write(b)
+	if u.messages--; u.messages == 0 {
+		u.break1()
+		u.wait()
+	}
+	return n, err
+}
+
+// TestBrokenWhileSending breaks the connection with each of the first messages.
+func TestBrokenWhileSending(t *testing.T) {
+	before := silence
+	silence = time.Second
+	t.Cleanup(func() { silence = before })
+	b := newBuilder(t)
+	// The host holds the folder for a broken connection until then.
+	b.env = append(b.env, "TEST_SILENCE=1s")
+	try := func(t *testing.T, p Project, id, messages int) bool {
+		c, runs := counted(b, id, "exit 5")
+		connection, err := b.connect(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Connect = b.connect
+		run, err := p.Prepare(t.Context(), c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer run.Close()
+		started, waited := false, make(chan struct{})
+		result, err := run.Execute(t.Context(), &unsure{fragile: weak(t, connection, true), messages: messages, wait: func() {
+			for deadline := time.Now().Add(time.Second); !started && time.Now().Before(deadline); started = runs() != 0 {
+				time.Sleep(5 * time.Millisecond)
+			}
+			close(waited)
+		}}, nil, io.Discard, io.Discard)
+		// This side can give its answer much earlier.
+		select {
+		case <-waited:
+		case <-time.After(2 * time.Second):
+		}
+		if result.Started && (err != nil || result.Code != 5 || runs() != 1) || !result.Started && (!errors.Is(err, ErrNeverStarted) || runs() != 0) {
+			t.Errorf("%+v %v, ran %d times", result, err, runs())
+		}
+		return started
+	}
+	const count = 24
+	started := atomic.Int32{}
+	for group, name := range []string{"Git", "no Git here"} {
+		t.Run(name, func(t *testing.T) {
+			projects := []Project{}
+			for range count {
+				projects = append(projects, repository(t))
+			}
+			if group == 1 {
+				// The end of the files is the last message before the start.
+				t.Setenv("PATH", t.TempDir())
+			}
+			for i, p := range projects {
+				t.Run(fmt.Sprint(i+1), func(t *testing.T) {
+					t.Parallel()
+					if try(t, p, group*count+i, i+1) {
+						started.Add(1)
+					}
+				})
+			}
+		})
+	}
+	if t.Logf("%d of %d started when this side was not sure", started.Load(), 2*count); started.Load() == 0 || started.Load() == 2*count {
+		t.Error("the messages are not around the start")
 	}
 	b.restart()
 }
@@ -449,9 +543,11 @@ func TestBrokenWhileReceiving(t *testing.T) {
 }
 
 // age makes the commands that never started old enough to be removed with the
-// next connection. Their process there was killed before it could do that.
-func (b *builder) age() {
+// next connection, and reports whether there are any. Their process there was
+// killed before it could do that.
+func (b *builder) age() bool {
 	b.t.Helper()
+	found := false
 	list, _ := filepath.Glob(filepath.Join(b.root(), "runs", "*"))
 	for _, directory := range list {
 		if t, _ := home(b.root()).traces(b.t.Context(), filepath.Base(directory)); t.begun {
@@ -459,8 +555,9 @@ func (b *builder) age() {
 		}
 		b.t.Log("never started:", filepath.Base(directory))
 		before := time.Now().Add(-25 * time.Hour)
-		_ = os.Chtimes(directory, before, before)
+		found, _ = true, os.Chtimes(directory, before, before)
 	}
+	return found
 }
 
 // file is a path in the only copy of a folder there.
@@ -668,8 +765,19 @@ func TestRefusedWhileDisconnected(t *testing.T) {
 		}
 		go func() {
 			defer release()
-			for free(t.Context(), lock+".turnstile") && t.Context().Err() == nil {
-				time.Sleep(time.Millisecond)
+			// Somebody waits there and is not just looking.
+			for turn := lock + ".turnstile"; t.Context().Err() == nil; time.Sleep(time.Millisecond) {
+				if free(t.Context(), turn) {
+					continue
+				}
+				looked, err := maintenance.LockShared(t.Context(), turn)
+				if err != nil {
+					return
+				}
+				looked()
+				if !free(t.Context(), turn) {
+					break
+				}
 			}
 			b.cut()
 		}()
@@ -679,7 +787,6 @@ func TestRefusedWhileDisconnected(t *testing.T) {
 			}
 			return b.connect(ctx)
 		}
-		p.Patience = time.Second
 		run, err := p.Prepare(t.Context(), c)
 		if err != nil {
 			t.Fatal(err)

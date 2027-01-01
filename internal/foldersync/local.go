@@ -25,6 +25,9 @@ type Local struct {
 	Kept string
 	// Waiting is called when another exchange of the same folder is running.
 	Waiting func()
+	// Last is called before the end of the content leaves. From then on, the remote
+	// side can have all of it, also when Run fails.
+	Last func()
 	// Settled is called when the files here are final and their content was sent,
 	// before the remote side has them in place.
 	Settled func(Files)
@@ -543,6 +546,9 @@ func (r *run) send(p plan, a *applier) error {
 		} else if !entry.same(c.Entry) {
 			sent = append(sent, entry)
 		}
+	}
+	if r.Last != nil {
+		r.Last()
 	}
 	if err := r.stream.Flush(); err != nil {
 		return err

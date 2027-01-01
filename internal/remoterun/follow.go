@@ -71,7 +71,8 @@ func (r *Run) Execute(ctx context.Context, connection Connection, in io.Reader, 
 	switch {
 	case err == nil:
 		l.told()
-	case !prepared.complete():
+	case !prepared.last.Load():
+		// The host cannot start it without the files.
 		waiting.forget()
 		return result, err
 	}

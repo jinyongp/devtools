@@ -172,18 +172,10 @@ func hold(parent context.Context) error {
 	if begin := h.wait(); begin != nil {
 		h.execute(command, *begin)
 		// Later, only the exit code is left.
-		keep, leave := keepUnused, func() { h.finished = true }
+		time.AfterFunc(keepUnused, func() { h.change(func() { h.finished = h.finished || h.client == nil }) })
 		if h.refused != nil {
-			// Somebody who lost the connection before gets the reason.
-			keep, leave = firstWait, h.end
+			h.expire()
 		}
-		time.AfterFunc(keep, func() {
-			h.change(func() {
-				if h.client == nil {
-					leave()
-				}
-			})
-		})
 	}
 	h.mu.Lock()
 	for !h.finished {
@@ -303,8 +295,7 @@ func (h *holder) attend(folder Folder, connection net.Conn) {
 	h.leave(c)
 }
 
-// leave forgets a connection that ended. Nobody has to get the result of a
-// command that did not run.
+// leave forgets a connection that ended.
 func (h *holder) leave(c *client) {
 	_ = c.connection.Close()
 	h.change(func() {
@@ -312,10 +303,24 @@ func (h *holder) leave(c *client) {
 			return
 		}
 		h.client = nil
-		if h.start == nil || h.refused != nil {
+		if h.start == nil {
 			h.end()
+		} else if h.refused != nil {
+			h.expire()
 		}
 		h.output.shrink()
+	})
+}
+
+// expire forgets a command that did not run. Somebody who lost the connection
+// just before can still ask why.
+func (h *holder) expire() {
+	time.AfterFunc(firstWait, func() {
+		h.change(func() {
+			if h.client == nil {
+				h.end()
+			}
+		})
 	})
 }
 
@@ -551,6 +556,10 @@ func (h *holder) execute(ctx context.Context, s start) {
 	e.close()
 	if h.started == nil {
 		// Only this goroutine sets it.
+		if failure == nil {
+			// Windows only tells the exit code of a command that was stopped before.
+			failure = protocol.NewError("canceled", "Execution canceled.", 130, nil)
+		}
 		h.refuse(refusal{Failure: failureOf(failure)})
 		return
 	}

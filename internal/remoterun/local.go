@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -179,6 +180,8 @@ type transfer struct {
 	files   *foldersync.Exchange
 	git     *gitsync.Exchange
 	settled result[foldersync.Files]
+	// last is set when the host can have all files.
+	last atomic.Bool
 	// shown ends the messages about waiting.
 	mu    sync.Mutex
 	shown []func()
@@ -265,6 +268,7 @@ func (p Project) prepare(ctx context.Context, c Command, kept []foldersync.Kept)
 	t.files, err = foldersync.Local{
 		Folder: p.Folder, Private: p.Private, Kept: p.Kept,
 		Waiting: func() { waiting("Waiting for another transfer to " + p.Host) },
+		Last:    func() { t.last.Store(true) },
 		Settled: func(files foldersync.Files) { t.settled.set(files, nil) },
 	}.Prepare(ctx, foldersync.Request{Rules: rules, Inputs: c.Inputs, Declared: c.Declared, Outputs: c.Outputs, Kept: kept})
 	t.hide()
@@ -272,17 +276,6 @@ func (p Project) prepare(ctx context.Context, c Command, kept []foldersync.Kept)
 		return nil, err
 	}
 	return t, nil
-}
-
-// complete reports whether all files were sent. Until then, the host cannot start
-// a command.
-func (t *transfer) complete() bool {
-	select {
-	case <-t.settled.ready:
-		return t.settled.err == nil
-	default:
-		return false
-	}
 }
 
 func (t *transfer) hide() {

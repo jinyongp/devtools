@@ -76,6 +76,14 @@ func HearCtrlC() error {
 	return nil
 }
 
+// SpeakUTF8 makes UTF-8 the text of the console of this process, as "chcp 65001"
+// does. Programs without a console of their own write their output that way, too.
+// It would be the old code page of the language of Windows otherwise.
+func SpeakUTF8() error {
+	const utf8 = 65001
+	return errors.Join(windows.SetConsoleCP(utf8), windows.SetConsoleOutputCP(utf8))
+}
+
 func answerLogoff(event uintptr) uintptr {
 	if event == windows.CTRL_LOGOFF_EVENT {
 		return 1

@@ -216,6 +216,10 @@ def check_windows():
     made, source = (project / 'dist/tool.exe').read_bytes(), (Path(windows['system']) / 'where.exe').read_bytes()
     assert result.returncode == 0 and hashlib.sha256(made).digest() == hashlib.sha256(source).digest(), (result.stdout, result.stderr)
 
+    # A program that follows the code page of its console writes UTF-8 for this side.
+    result = run('run', 'text')
+    assert result.returncode == 0 and result.stdout == '한글\n', (result.stdout, result.stderr)
+
     # Names that Windows does not tell apart or does not allow stop the run before it starts.
     for names in (['README', 'readme'], ['a:b'], ['aux']):
         for name in names:
@@ -265,6 +269,9 @@ exec = ["sh", "-c", "cat again/target; ./run.sh; git status --short; echo echo m
 [commands.program]
 exec = ["cmd", "/c", "mkdir dist & copy /b %SystemRoot%\\\\System32\\\\where.exe dist\\\\tool.exe"]
 outputs = ["dist"]
+
+[commands.text]
+exec = ["cmd", "/c", "echo 한글"]
 
 [commands.size]
 exec = ["cmd", "/c", "mode con"]

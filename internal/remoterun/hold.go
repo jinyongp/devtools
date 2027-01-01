@@ -172,7 +172,18 @@ func hold(parent context.Context) error {
 	if begin := h.wait(); begin != nil {
 		h.execute(command, *begin)
 		// Later, only the exit code is left.
-		time.AfterFunc(keepUnused, func() { h.change(func() { h.finished = h.finished || h.client == nil }) })
+		keep, leave := keepUnused, func() { h.finished = true }
+		if h.refused != nil {
+			// Somebody who lost the connection before gets the reason.
+			keep, leave = firstWait, h.end
+		}
+		time.AfterFunc(keep, func() {
+			h.change(func() {
+				if h.client == nil {
+					leave()
+				}
+			})
+		})
 	}
 	h.mu.Lock()
 	for !h.finished {
@@ -317,6 +328,8 @@ func (h *holder) end() {
 // take follows an order while the state is locked.
 func (h *holder) take(c *client, o order) {
 	switch {
+	case o.Start != nil && h.gone != nil:
+		// Somebody knows already that it does not start.
 	case o.Start != nil && h.start == nil:
 		h.start, c.shown = o.Start, 0
 		for _, v := range o.Start.Values {
@@ -515,8 +528,12 @@ func (h *holder) execute(ctx context.Context, s start) {
 		return
 	}
 	// From here on, its result counts. That is settled before it starts.
-	if err := claim(h.directory); err != nil {
-		h.refuse(refusal{Failure: failureOf(unheld(errors.New("the command is not wanted any more")))})
+	if err := claim(h.directory); errors.Is(err, os.ErrExist) {
+		// Somebody knows already that it does not start.
+		h.change(func() { h.gone, h.refused = &gone{}, &refusal{} })
+		return
+	} else if err != nil {
+		h.refuse(refusal{Failure: failureOf(unheld(err))})
 		return
 	}
 	e, err := openStreams(s)

@@ -273,8 +273,8 @@ func (l *local) attach(received []string) opening {
 	return opening{Kind: runStream, Folder: l.run.folder, Run: l.id, Exchange: 1, Received: received}
 }
 
-// told drops the notes about commands that the host forgot. It answered after it
-// got their names.
+// told drops the notes about commands that the host forgot. It did that before
+// it answered.
 func (l *local) told() {
 	l.run.project.told(l.reported)
 	l.reported = nil

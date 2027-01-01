@@ -114,7 +114,9 @@ func (h *host) reach(ctx context.Context, run string) (net.Conn, standing, recor
 		switch where {
 		case preparing:
 			if claim(directory) == nil {
-				return nil, absent, known, h.home.remove(run)
+				// The file stays. Its process can still be about to look for it, and
+				// removes it later.
+				return nil, absent, known, nil
 			}
 			// It starts just now, or is gone.
 		case ended, unknown:

@@ -4,11 +4,17 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jinyongp/devtools/internal/foldersync"
+	"github.com/jinyongp/devtools/internal/testfs"
+	"github.com/jinyongp/devtools/internal/wire"
 )
 
 func TestStandings(t *testing.T) {
@@ -45,6 +51,64 @@ func TestConnectionAtTheEnd(t *testing.T) {
 	_ = here.SetReadDeadline(time.Now().Add(10 * time.Second))
 	if n, err := here.Read(make([]byte, 100)); n != 0 || !errors.Is(err, io.EOF) {
 		t.Fatal(n, err)
+	}
+}
+
+// TestStartAfterTheAnswer has a connection that arrives after the one which
+// replaced it. The other side knows by then that the command does not start.
+func TestStartAfterTheAnswer(t *testing.T) {
+	h := &holder{directory: filepath.Join(t.TempDir(), "run"), closed: map[uint8]func(){}}
+	h.changed = sync.NewCond(&h.mu)
+	for _, o := range []order{{Attach: &attach{}}, {Start: &start{}}} {
+		here, there := net.Pipe()
+		go h.answer(t.Context(), there)
+		messages := wire.New(here)
+		if err := errors.Join(writeOpening(here, opening{Kind: runStream}), messages.Send(o), messages.Flush()); err != nil {
+			t.Fatal(err)
+		}
+		for answer := (report{}); answer.Gone == nil; {
+			if err := messages.Receive(&answer); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if o.Start != nil {
+			_ = here.Close()
+		}
+	}
+	if h.wait() != nil {
+		t.Error("it starts")
+	}
+}
+
+// TestPreventedWhileItsProcessStarts asks for a command when its process does
+// not listen yet.
+func TestPreventedWhileItsProcessStarts(t *testing.T) {
+	h := &host{ctx: t.Context(), home: home(testfs.TempDir(t)), sender: sender}
+	run := strings.Repeat("0", 32)
+	if _, err := h.home.create(run); err != nil {
+		t.Fatal(err)
+	}
+	if connection, where, _, err := h.reach(t.Context(), run); connection != nil || where != absent || err != nil {
+		t.Fatal(connection, where, err)
+	}
+	late := &holder{home: h.home, program: filepath.Join(t.TempDir(), programName), directory: h.home.run(run), folder: Folder{ID: "folder", Name: "project"}}
+	late.changed = sync.NewCond(&late.mu)
+	release, err := use(t.Context(), h.home.used("folder"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if err := os.MkdirAll(foldersync.Remote{Directory: h.home.work("folder"), Name: "project"}.Folder(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	late.execute(t.Context(), start{Arguments: []string{program, "-test.run=^$"}})
+	// Another look finds the process, which gives the same answer.
+	if late.started != nil || late.gone == nil {
+		t.Errorf("%+v %+v %+v", late.started, late.gone, late.refused)
 	}
 }
 

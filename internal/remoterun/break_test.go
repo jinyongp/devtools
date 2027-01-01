@@ -20,8 +20,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jinyongp/devtools/internal/maintenance"
 	"github.com/jinyongp/devtools/internal/mux"
 	"github.com/jinyongp/devtools/internal/process"
+	"github.com/jinyongp/devtools/internal/project"
 	"github.com/jinyongp/devtools/internal/remote"
 	"github.com/jinyongp/devtools/internal/wire"
 )
@@ -165,6 +167,15 @@ func TestBrokenAtAnyTime(t *testing.T) {
 			}
 			seen := map[string]int{}
 			silenced := []*fragile{}
+			// Those that never started, as the user is told, do not run later either.
+			never := map[int]func() int{}
+			defer func() {
+				for i, runs := range never {
+					if runs() != 0 {
+						t.Errorf("command %d ran after the answer that it never started", i)
+					}
+				}
+			}()
 			// The first run sends the folder. The next one is not broken either, and
 			// tells how long the others take on this computer.
 			whole := time.Duration(0)
@@ -262,6 +273,8 @@ func TestBrokenAtAnyTime(t *testing.T) {
 					}
 				} else if !errors.Is(err, ErrNeverStarted) || runs() != 0 || out.Len() != 0 {
 					t.Fatalf("cut after %v: %v, ran %d times\n%s", cut, err, runs(), out.String())
+				} else {
+					never[i] = runs
 				}
 				if left, attended := p.Earlier(t.Context()); len(left)+len(attended) != 0 {
 					t.Fatal(left, attended)
@@ -441,7 +454,7 @@ func (b *builder) age() {
 	b.t.Helper()
 	list, _ := filepath.Glob(filepath.Join(b.root(), "runs", "*"))
 	for _, directory := range list {
-		if _, err := os.Lstat(filepath.Join(directory, begunName)); err == nil {
+		if t, _ := home(b.root()).traces(b.t.Context(), filepath.Base(directory)); t.begun {
 			continue
 		}
 		b.t.Log("never started:", filepath.Base(directory))
@@ -634,6 +647,54 @@ func TestRestartedHost(t *testing.T) {
 		t.Fatalf("%+v %v", result, err)
 	}
 	b.settled(p)
+}
+
+// TestRefusedWhileDisconnected breaks the connection after the order to start
+// and before the host finds that the command cannot start.
+func TestRefusedWhileDisconnected(t *testing.T) {
+	b := newBuilder(t)
+	for name, again := range map[string]bool{"connected again": true, "nobody asks": false} {
+		p := folder(t)
+		if _, output, _, err := execute(t, b, p, script("echo first"), nil); err != nil || output != "first\n" {
+			t.Fatal(output, err)
+		}
+		c := script("echo not reached")
+		c.Tools = map[string]project.Tool{"no-such-tool": {Executable: "no-such-tool"}}
+		// The process that holds the command waits for this after the order.
+		lock := home(b.root()).running(workID(sender, p.copied()))
+		release, err := maintenance.LockExclusive(t.Context(), lock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			defer release()
+			for free(t.Context(), lock+".turnstile") && t.Context().Err() == nil {
+				time.Sleep(time.Millisecond)
+			}
+			b.cut()
+		}()
+		p.Connect = func(ctx context.Context) (Connection, error) {
+			if !again {
+				return nil, errors.New("no network")
+			}
+			return b.connect(ctx)
+		}
+		p.Patience = time.Second
+		run, err := p.Prepare(t.Context(), c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		connection, err := b.connect(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := run.Execute(t.Context(), connection, nil, io.Discard, io.Discard)
+		run.Close()
+		if missing := (*RequirementsError)(nil); err == nil || result.Started || errors.As(err, &missing) != again {
+			t.Errorf("%s: %+v %v", name, result, err)
+		}
+	}
+	b.forgotten()
 }
 
 // TestOutputWhileDisconnected writes more than the host keeps.

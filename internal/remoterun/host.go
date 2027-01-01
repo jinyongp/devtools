@@ -102,6 +102,8 @@ func serve(ctx context.Context, sender string, connection io.ReadWriter) error {
 	defer h.home.keepSpare()
 	defer work.Wait()
 	work.Go(func() { h.home.tidy(ctx) })
+	forgotten := make(chan struct{})
+	close(forgotten)
 	for {
 		stream, err := h.connection.Accept()
 		if err != nil {
@@ -116,12 +118,22 @@ func serve(ctx context.Context, sender string, connection io.ReadWriter) error {
 			return err
 		}
 		if len(o.Received) > 0 {
-			work.Go(func() { h.forget(o.Received) })
+			done := make(chan struct{})
+			forgotten = done
+			work.Go(func() {
+				defer close(done)
+				h.forget(o.Received)
+			})
 		}
 		var serve func()
 		switch o.Kind {
 		case filesStream:
-			serve = func() { h.exchange(o).serveFiles(ctx, stream) }
+			before := forgotten
+			serve = func() {
+				// After the files, the other side does not tell it again.
+				<-before
+				h.exchange(o).serveFiles(ctx, stream)
+			}
 		case gitStream:
 			serve = func() { h.exchange(o).serveGit(stream) }
 		case runStream:

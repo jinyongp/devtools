@@ -180,9 +180,11 @@ func (c *computers) run(person bool, arguments ...string) answer {
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = c.hangs() })
 	defer stop()
+	began := time.Now()
 	if err := command.Run(); command.ProcessState == nil {
 		c.t.Fatal(err)
 	}
+	c.t.Logf("%v after %v", arguments, time.Since(began).Round(time.Millisecond))
 	// The progress depends on the speed of the computer.
 	shown := slices.DeleteFunc(strings.SplitAfter(other.String(), "\n"), func(line string) bool {
 		first, rest, _ := strings.Cut(line, " ")
@@ -336,7 +338,10 @@ func TestFolderWithoutGit(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.used()
-	c.run(false, "run", "where").failed(3, "remote_exclude_missing/no_repository")
+	details := c.run(false, "run", "where").failed(3, "remote_exclude_missing/no_repository")
+	if host := details["facts"].(map[string]any)["remote_host"]; host != "builder" {
+		t.Fatalf("the host is %q", host)
+	}
 	if n := c.used(); n != 0 {
 		t.Fatalf("ssh was started %d times", n)
 	}

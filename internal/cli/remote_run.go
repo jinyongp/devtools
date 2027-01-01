@@ -111,6 +111,7 @@ func (a *App) runElsewhere(ctx context.Context, streams IO, request Request, com
 		return processResult{}, failure, true
 	}
 	r := a.remoteRun(streams, request, command, folder)
+	r.place = places[0]
 	if err := folder.check(); err != nil {
 		return processResult{}, r.failure(err, remoterun.Result{}), true
 	}

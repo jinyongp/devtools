@@ -49,8 +49,8 @@ devtools run check:all
 | Windows ARM64 | 일반 Go 테스트 | 필수 Actions의 native 프로세스·잠금 경쟁 검사; Go race detector 없음 |
 | WSL | Linux 빌드와 검사 | 실제 WSL2/Windows 네트워크는 별도 미검증 범위 |
 
-macOS·Linux CI는 OS마다 정적 검사, 네 묶음의 Go race 검사(`cli`, `values`, `vault`,
-`rest`)와 읽기 전용 조회 잠금 검사(`locks`)를 실행한다. Linux는 모두 별도 작업으로 병렬 실행한다.
+macOS·Linux CI는 OS마다 정적 검사, 다섯 묶음의 Go race 검사(`cli`, `values`, `vault`,
+`remote`, `rest`)와 읽기 전용 조회 잠금 검사(`locks`)를 실행한다. Linux는 모두 별도 작업으로 병렬 실행한다.
 Apple Silicon runner는 GitHub가 배정하지 못해 작업을 취소하는 일이 잦으므로, 오래 걸리는 `cli`만
 따로 두고 나머지와 `handoff`를 `combined` 작업 하나에서 차례로 실행한다. 한 검사가 실패해도 나머지는
 계속 실행한다. `valuehandoff`·`runnerengine`은 `handoff` 검사가

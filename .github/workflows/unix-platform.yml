@@ -64,7 +64,7 @@ jobs:
         # except the long cli lane share one runner.
         include:
           - {os: macos-26, arch: arm64, checks: cli}
-          - {os: macos-26, arch: arm64, lane: combined, checks: static values vault rest locks handoff}
+          - {os: macos-26, arch: arm64, lane: combined, checks: static values vault remote rest locks handoff}
           - {os: macos-15-intel, arch: amd64, checks: handoff}
           - {os: ubuntu-24.04-arm, arch: arm64, checks: handoff}
           - {os: ubuntu-24.04, arch: amd64, checks: handoff}
@@ -72,10 +72,11 @@ jobs:
           - {os: ubuntu-24.04, arch: amd64, checks: cli}
           - {os: ubuntu-24.04, arch: amd64, checks: values}
           - {os: ubuntu-24.04, arch: amd64, checks: vault}
+          - {os: ubuntu-24.04, arch: amd64, checks: remote}
           - {os: ubuntu-24.04, arch: amd64, checks: rest}
           - {os: ubuntu-24.04, arch: amd64, checks: locks}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.lane == 'combined' && 40 || 20 }}
+    timeout-minutes: ${{ matrix.lane == 'combined' && 50 || 20 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -124,8 +125,8 @@ jobs:
         shell: bash
         env:
           CHECKS: ${{ matrix.checks }}
-          # The macOS CLI package takes about nine minutes on a warm runner.
-          GOFLAGS: ${{ matrix.os == 'macos-26' && matrix.checks == 'cli' && '-timeout=14m' || '' }}
+          # The macOS CLI package takes about twelve minutes, and others up to nine.
+          GOFLAGS: ${{ matrix.os == 'macos-26' && '-timeout=14m' || '' }}
         run: |
           mkdir -p bin/ci-evidence
           date -u '+%Y-%m-%dT%H:%M:%SZ' > bin/ci-evidence/started-at.txt

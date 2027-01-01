@@ -18,6 +18,8 @@ class GoTestLanes(unittest.TestCase):
             self.assertEqual(partition[lane], ["github.com/jinyongp/devtools/internal/" + lane])
         self.assertCountEqual(partition["handoff"], ["github.com/jinyongp/devtools/internal/" + name
                                                   for name in ("valuehandoff", "runnerengine")])
+        self.assertCountEqual(partition["remote"], ["github.com/jinyongp/devtools/" + name for name in (
+            "cmd/devtools", "internal/foldersync", "internal/gitsync", "internal/mux", "internal/remote", "internal/remoterun")])
         self.assertIn(packages[-1], partition["rest"])
 
     def test_invalid_and_empty_lanes_fail_closed(self):

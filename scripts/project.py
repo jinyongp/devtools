@@ -48,7 +48,7 @@ def check_skill_release():
     run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_package.py"])
 
 
-GO_TEST_LANES = ("cli", "values", "vault", "handoff", "rest")
+GO_TEST_LANES = ("cli", "values", "vault", "handoff", "remote", "rest")
 WINDOWS_GO_TEST_LANES = ("suite-cli", "suite-values", "suite-tasks", "suite-runtime", "suite-git", "suite-rest")
 
 
@@ -58,9 +58,12 @@ def go_test_lane(packages, lane):
     # Handoff runs on all four native Unix architectures; do not repeat those
     # packages in rest. Newly added packages still enter rest automatically.
     groups = {"cli": ("cli",), "values": ("values",), "vault": ("vault",),
-              "handoff": ("valuehandoff", "runnerengine")}
+              "handoff": ("valuehandoff", "runnerengine"),
+              "remote": ("foldersync", "gitsync", "mux", "remote", "remoterun")}
     dedicated = {"github.com/jinyongp/devtools/internal/" + name: group
                  for group, names in groups.items() for name in names}
+    # Its tests run commands on a host with the whole program.
+    dedicated["github.com/jinyongp/devtools/cmd/devtools"] = "remote"
     selected = [package for package in packages if dedicated.get(package, "rest") == lane]
     if not selected:
         raise ValueError("Empty Go test lane: " + lane)

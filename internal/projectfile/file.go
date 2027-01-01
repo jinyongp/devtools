@@ -143,8 +143,15 @@ func (s *Snapshot) Recheck() *protocol.Error {
 	return nil
 }
 
+// errReplaced reports a path that has another file than the one that was read.
+var errReplaced = errors.New("the file was replaced")
+
 func CheckWritable(s *Snapshot) *protocol.Error {
-	if err := safeTarget(s); err != nil {
+	err := safeTarget(s)
+	if errors.Is(err, errReplaced) {
+		return Error("config_revision_conflict", "target_changed", nil)
+	}
+	if err != nil {
 		return Error("config_unsafe_target", "unsafe_file", err)
 	}
 	return nil
@@ -169,8 +176,8 @@ func publish(ctx context.Context, s *Snapshot, data []byte, ops publication) (*S
 	if e := protocol.ContextError(ctx.Err()); e != nil {
 		return nil, e
 	}
-	if err := safeTarget(s); err != nil {
-		return nil, Error("config_unsafe_target", "unsafe_file", err)
+	if e := CheckWritable(s); e != nil {
+		return nil, e
 	}
 	if e := s.Recheck(); e != nil {
 		return nil, atStage(e, "publish.initial_recheck")
@@ -188,7 +195,9 @@ func publish(ctx context.Context, s *Snapshot, data []byte, ops publication) (*S
 		}
 	}()
 	stage("created")
-	if err = copyMetadata(s, f); err != nil {
+	if err = copyMetadata(s, f); errors.Is(err, errReplaced) {
+		return nil, atStage(Error("config_revision_conflict", "target_changed", nil), "publish.copy_metadata")
+	} else if err != nil {
 		return nil, atStage(Error("config_write_unsupported", "permission_preservation", err), "publish.copy_metadata")
 	}
 	writeStage := "publish.write_candidate"
@@ -217,8 +226,8 @@ func publish(ctx context.Context, s *Snapshot, data []byte, ops publication) (*S
 	if e := protocol.ContextError(ctx.Err()); e != nil {
 		return nil, e
 	}
-	if err = safeTarget(s); err != nil {
-		return nil, Error("config_unsafe_target", "unsafe_file", err)
+	if e := CheckWritable(s); e != nil {
+		return nil, e
 	}
 	if e := s.Recheck(); e != nil {
 		return nil, atStage(e, "publish.final_recheck")

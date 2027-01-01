@@ -56,8 +56,11 @@ func safeTarget(s *Snapshot) error {
 	if e != nil {
 		return e
 	}
-	if !i.Mode().IsRegular() || !os.SameFile(i, s.Info) {
+	if !i.Mode().IsRegular() {
 		return os.ErrPermission
+	}
+	if !os.SameFile(i, s.Info) {
+		return errReplaced
 	}
 	f, e := os.Open(s.Path)
 	if e != nil {
@@ -80,8 +83,11 @@ func copyMetadata(s *Snapshot, dst *os.File) error {
 	}
 	defer src.Close()
 	i, e := src.Stat()
-	if e != nil || !os.SameFile(i, s.Info) {
+	if e != nil {
 		return os.ErrInvalid
+	}
+	if !os.SameFile(i, s.Info) {
+		return errReplaced
 	}
 	sd, e := windows.GetSecurityInfo(windows.Handle(src.Fd()), windows.SE_FILE_OBJECT, securityFields)
 	if e != nil {

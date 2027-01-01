@@ -192,6 +192,35 @@ func TestPublicationRefusesHardlinkAndReadonly(t *testing.T) {
 	}
 }
 
+// TestPublicationTellsThatAnotherEditWasFirst replaces the file like another
+// edit does, at each point where it can happen.
+func TestPublicationTellsThatAnotherEditWasFirst(t *testing.T) {
+	for _, at := range []string{"read", "created", "flushed"} {
+		t.Run(at, func(t *testing.T) {
+			path, s := fileFixture(t)
+			replace := func(stage string) {
+				if stage != at {
+					return
+				}
+				if err := os.WriteFile(path+".new", []byte("profile='other'\n"), 0640); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(path+".new", path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			replace("read")
+			_, e := publish(context.Background(), s, []byte("profile='mine'\n"), publication{stage: replace})
+			if e == nil || e.Code != "config_revision_conflict" || e.Details["reason"] != "target_changed" {
+				t.Fatal(e)
+			}
+			if body, err := os.ReadFile(path); err != nil || string(body) != "profile='other'\n" {
+				t.Fatalf("%q %v", body, err)
+			}
+		})
+	}
+}
+
 func TestPublicationDetectsSameBytesReplacementAfterPublish(t *testing.T) {
 	path, snapshot := fileFixture(t)
 	data := []byte("profile='next'\n")

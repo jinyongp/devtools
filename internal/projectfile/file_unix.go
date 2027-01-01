@@ -74,7 +74,13 @@ func safeTarget(s *Snapshot) error {
 		return err
 	}
 	st, ok := i.Sys().(*syscall.Stat_t)
-	if !ok || !i.Mode().IsRegular() || st.Nlink != 1 || i.Mode().Perm()&0222 == 0 || !os.SameFile(i, s.Info) {
+	if !ok || !i.Mode().IsRegular() {
+		return os.ErrPermission
+	}
+	if !os.SameFile(i, s.Info) {
+		return errReplaced
+	}
+	if st.Nlink != 1 || i.Mode().Perm()&0222 == 0 {
 		return os.ErrPermission
 	}
 	return nil
@@ -86,8 +92,11 @@ func copyMetadata(s *Snapshot, dst *os.File) error {
 	}
 	defer src.Close()
 	i, err := src.Stat()
-	if err != nil || !os.SameFile(i, s.Info) {
+	if err != nil {
 		return os.ErrInvalid
+	}
+	if !os.SameFile(i, s.Info) {
+		return errReplaced
 	}
 	st := s.Info.Sys().(*syscall.Stat_t)
 	di, err := dst.Stat()

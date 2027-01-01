@@ -229,7 +229,7 @@ def check_windows():
     code, shown = terminal('run', 'size')
     assert code == 0 and '33' in shown and '91' in shown, (code, shown)
     began = time.monotonic()
-    code, shown = terminal('run', 'wait', when='ready', keys=b'\x03')
+    code, shown = terminal('run', 'wait', when='TTL', keys=b'\x03')
     assert code == 130 and time.monotonic() - began < 30, (code, shown)
     assert api('remote', 'attach', error='remote_run_not_found')
 
@@ -270,7 +270,7 @@ outputs = ["dist"]
 exec = ["cmd", "/c", "mode con"]
 
 [commands.wait]
-exec = ["cmd", "/c", "echo ready& ping -n 60 127.0.0.1 > nul"]
+exec = ["ping", "-n", "60", "127.0.0.1"]
 ''')
 for name, text in {'source': 'not committed', 'version': '1', '.gitignore': 'dist/\n'}.items():
     (project / name).write_text(text + '\n')

@@ -14,8 +14,10 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/jinyongp/devtools/internal/testfs"
+	"golang.org/x/sys/windows"
 )
 
 // The test binary is the devtools that is sent, and it stands in for ssh.
@@ -43,8 +45,22 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// session runs a command line like the SSH server of Windows does.
+// session runs a command line like the SSH server of Windows does, which ends
+// everything with the connection.
 func session(shell, home, line string) int {
+	job, err := windows.CreateJobObject(nil, nil)
+	limits := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if err == nil {
+		_, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)))
+	}
+	if err == nil {
+		err = windows.AssignProcessToJobObject(job, windows.CurrentProcess())
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 255
+	}
 	option := "-c"
 	if strings.EqualFold(filepath.Base(shell), "cmd.exe") {
 		option = "/c"

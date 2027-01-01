@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime/debug"
 	"sync"
 	"testing"
 	"time"
@@ -167,10 +166,6 @@ func runPlan(text string) int {
 	if err := json.Unmarshal([]byte(text), &p); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 99
-	}
-	if limit, err := time.ParseDuration(os.Getenv("TEST_STUCK")); err == nil {
-		debug.SetTraceback("all")
-		time.AfterFunc(limit, func() { panic("stuck") })
 	}
 	ctx, stop := signalContext()
 	defer stop()

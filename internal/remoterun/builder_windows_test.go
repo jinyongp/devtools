@@ -37,14 +37,6 @@ const staying = "TEST_STAYING"
 // playSession runs a command in a job that ends with this process. The command
 // ignores Ctrl-C, because it is the first one of a group.
 func playSession(arguments []string) int {
-	if arguments[0] == "__job" {
-		playProbe(arguments[1])
-		return 0
-	}
-	if arguments[0] == "__ctrl" {
-		playCtrlC(arguments[1:])
-		return 0
-	}
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return 91

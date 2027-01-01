@@ -4,8 +4,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/jinyongp/devtools/internal/testfs"
 )
 
 // operation is something that a command does in a project, here or there.
@@ -57,9 +61,29 @@ func history(p *project) {
 	}
 }
 
+var model sync.Once
+
 func plainProject(t *testing.T) *project {
-	p := newProject(t)
-	history(p)
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		p := newProject(t)
+		history(p)
+		return p
+	}
+	// Starting Git that often takes long there, so each one is a copy.
+	first := &project{t: t, folder: filepath.Join(shared, "model")}
+	model.Do(func() {
+		if err := os.Mkdir(first.folder, 0700); err != nil {
+			t.Fatal(err)
+		}
+		first.git("init", "--quiet", "--initial-branch=main")
+		history(first)
+	})
+	p := &project{t: t, folder: filepath.Join(testfs.TempDir(t), "project")}
+	if err := os.CopyFS(p.folder, os.DirFS(first.folder)); err != nil {
+		t.Fatal(err)
+	}
+	p.git("update-index", "-q", "--refresh")
 	return p
 }
 

@@ -65,7 +65,7 @@ class TrustTests(unittest.TestCase):
 
     def test_every_native_lane_is_required(self):
         _, jobs = fixture()
-        both = ('suite-cli', 'suite-values', 'suite-tasks', 'suite-runtime', 'suite-rest', 'product')
+        both = ('suite-cli', 'suite-values', 'suite-tasks', 'suite-runtime', 'suite-git', 'suite-rest', 'product')
         names = [f'Windows {arch} / {lane}' for arch in ('amd64', 'arm64') for lane in both]
         for name in (*names, 'Windows amd64 / race', 'Windows amd64 / race-data'):
             with self.subTest(job=name):

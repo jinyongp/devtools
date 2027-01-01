@@ -75,7 +75,7 @@ jobs:
         # main push. Reuse that evidence; product builds and installs VERSION again.
         # A full run has more jobs than start at once, in no fixed order, so
         # short work shares a lane.
-        lane: ${{ fromJSON(inputs.reuse-source && '["product"]' || (inputs.focus == 'config' && '["suite-rest"]') || (inputs.focus == 'suite' && '["suite-cli","suite-runtime","suite-rest","suite-tasks","suite-values"]') || (inputs.focus == 'race' && '["race","race-data"]') || (inputs.focus == 'powershell' && '["installer-ps7","installer-x64"]') || (inputs.focus == 'installer' && '["installer-ps5","installer-ps7","installer-x64"]') || ((inputs.focus == 'product' || inputs.focus == 'completion') && '["product"]') || ((inputs.focus == 'network' || inputs.focus == 'providers' || inputs.focus == 'lifecycle' || inputs.focus == 'api') && '["boundaries"]') || '["suite-cli","suite-runtime","product","race","installer-x64","race-data","suite-values","suite-rest","suite-tasks","installer-ps7","installer-ps5","boundaries"]') }}
+        lane: ${{ fromJSON(inputs.reuse-source && '["product"]' || (inputs.focus == 'config' && '["suite-rest"]') || (inputs.focus == 'suite' && '["suite-cli","suite-runtime","suite-rest","suite-tasks","suite-values","suite-git"]') || (inputs.focus == 'race' && '["race","race-data"]') || (inputs.focus == 'powershell' && '["installer-ps7","installer-x64"]') || (inputs.focus == 'installer' && '["installer-ps5","installer-ps7","installer-x64"]') || ((inputs.focus == 'product' || inputs.focus == 'completion') && '["product"]') || ((inputs.focus == 'network' || inputs.focus == 'providers' || inputs.focus == 'lifecycle' || inputs.focus == 'api') && '["boundaries"]') || '["suite-cli","suite-runtime","product","race","installer-x64","race-data","suite-values","suite-rest","suite-tasks","suite-git","installer-ps7","installer-ps5","boundaries"]') }}
         runner: [windows-11-arm, windows-2025]
         include:
           - runner: windows-2025
@@ -259,7 +259,9 @@ jobs:
             ConvertTo-Json -InputObject $packages | Set-Content -Encoding utf8 windows-go-packages.json
             # Isolate costly packages on separate runners. Within each shard,
             # avoid CPU contention that starves real-process IPC deadlines.
-            & go test -p 1 -json -count=1 -timeout 8m @packages | Tee-Object -FilePath windows-product-suite-results.jsonl
+            # Git starts thousands of processes there, whose speed varies a lot.
+            $limit = if ('${{ matrix.lane }}' -eq 'suite-git') { '15m' } else { '8m' }
+            & go test -p 1 -json -count=1 -timeout $limit @packages | Tee-Object -FilePath windows-product-suite-results.jsonl
             if ($LASTEXITCODE -ne 0) { throw 'Complete native product suite failed' }
             & go vet @packages
             if ($LASTEXITCODE -ne 0) { throw 'Complete native product vet failed' }

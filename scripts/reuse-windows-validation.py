@@ -17,6 +17,7 @@ REQUIRED_STEPS = {
                      'Test portable project and release tooling with native packages'},
     'suite-tasks': {'Complete native Go product suite'},
     'suite-runtime': {'Prepare actual package-manager shims', 'Complete native Go product suite'},
+    'suite-git': {'Complete native Go product suite'},
     'suite-rest': {'Complete native Go product suite'},
     'boundaries': {'Verify handle cleanup negative control', 'Test opt-in large storage recovery',
                    'Repeat native project lifecycle', 'Repeat native TLS-only startup'},

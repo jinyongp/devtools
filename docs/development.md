@@ -72,10 +72,10 @@ Unix의 Go race 작업은 성공·실패 모두 `unix-tests-<OS>-<lane>-attempt-
 게시 후 관찰 실패는 `causes`에 원래 읽기 오류를 남긴다.
 
 Windows의 전체 Go suite는 x64·ARM64 각각 `suite-cli`, `suite-values`, `suite-tasks`,
-`suite-runtime`, `suite-rest` 다섯 작업으로 병렬 실행한다.
-긴 CLI·값 처리·프로세스와 서버 패키지를 따로 실행하고, 값 전달은 작업 관리와 함께 실행한다.
+`suite-runtime`, `suite-git`, `suite-rest` 여섯 작업으로 병렬 실행한다.
+긴 CLI·값 처리·프로세스와 서버·Git 상태 패키지를 따로 실행하고, 값 전달은 작업 관리와 함께 실행한다.
 새 패키지는 자동으로 `suite-rest`에 포함한다. 분할한 전체 패키지의 테스트와 vet가
-모두 성공해야 Windows 필수 검사가 통과하며, Release의 소스 검증 재사용도 같은 다섯 작업을
+모두 성공해야 Windows 필수 검사가 통과하며, Release의 소스 검증 재사용도 같은 여섯 작업을
 양쪽 아키텍처에서 확인한다. 실제 사용자·ACL 검사는 `suite-rest`, 패키지 관리자 shim과
 ARM64의 x64 provider fixture는 `suite-runtime`에서 준비한다.
 

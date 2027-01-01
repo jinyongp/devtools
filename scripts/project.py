@@ -49,7 +49,7 @@ def check_skill_release():
 
 
 GO_TEST_LANES = ("cli", "values", "vault", "handoff", "rest")
-WINDOWS_GO_TEST_LANES = ("suite-cli", "suite-values", "suite-tasks", "suite-runtime", "suite-rest")
+WINDOWS_GO_TEST_LANES = ("suite-cli", "suite-values", "suite-tasks", "suite-runtime", "suite-git", "suite-rest")
 
 
 def go_test_lane(packages, lane):
@@ -75,6 +75,7 @@ def windows_go_test_lane(packages, lane):
         "suite-values": ("values",),
         "suite-tasks": ("tasks", "valuehandoff", "runnerengine"),
         "suite-runtime": ("expose", "lifecycle", "process", "proxy", "services"),
+        "suite-git": ("gitsync",),
     }
     dedicated = {"github.com/jinyongp/devtools/internal/" + name: group
                  for group, names in groups.items() for name in names}

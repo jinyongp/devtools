@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -113,11 +114,31 @@ func (r *project) write(files string) {
 	}
 }
 
+// shared is a directory for all tests together.
+var shared string
+
+// realGit skips the program in front of Git on Windows, which starts a second
+// one each time.
+func realGit() error {
+	output, err := exec.Command("git", "--exec-path").Output()
+	if err != nil {
+		return err
+	}
+	// It is ROOT/SYSTEM/libexec/git-core, and the scripts of Git need ROOT/usr/bin.
+	system := filepath.Dir(filepath.Dir(filepath.FromSlash(strings.TrimSpace(string(output)))))
+	separator := string(filepath.ListSeparator)
+	return os.Setenv("PATH", filepath.Join(system, "bin")+separator+os.Getenv("PATH")+separator+filepath.Join(filepath.Dir(system), "usr", "bin"))
+}
+
 func TestMain(m *testing.M) {
 	directory, err := os.MkdirTemp("", "gitsync-")
+	if err == nil && runtime.GOOS == "windows" {
+		err = realGit()
+	}
 	if err != nil {
 		panic(err)
 	}
+	shared = directory
 	config := filepath.Join(directory, ".gitconfig")
 	err = os.WriteFile(config, []byte("[user]\n\tname = Test User\n\temail = test@example.invalid\n[core]\n\tautocrlf = false\n[protocol \"file\"]\n\tallow = always\n"), 0600)
 	if err != nil {

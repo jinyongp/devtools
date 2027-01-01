@@ -60,8 +60,8 @@ class WindowsGoTestLanes(unittest.TestCase):
         partition = {lane: project.windows_go_test_lane(packages, lane)
                      for lane in project.WINDOWS_GO_TEST_LANES}
         self.assertEqual(Counter(package for group in partition.values() for package in group), Counter(packages))
-        for name in ("cli", "values"):
-            self.assertEqual(partition["suite-" + name], ["github.com/jinyongp/devtools/internal/" + name])
+        for lane, name in (("cli", "cli"), ("values", "values"), ("git", "gitsync")):
+            self.assertEqual(partition["suite-" + lane], ["github.com/jinyongp/devtools/internal/" + name])
         for name in ("expose", "process", "proxy", "services", "lifecycle"):
             self.assertIn("github.com/jinyongp/devtools/internal/" + name, partition["suite-runtime"])
         for name in ("tasks", "valuehandoff", "runnerengine"):

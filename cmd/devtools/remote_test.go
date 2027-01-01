@@ -59,8 +59,11 @@ func newPlace(t *testing.T, configuration string, files map[string]string) *plac
 		t.Fatal(err)
 	}
 	p.program = filepath.Join(programs, "devtools")
-	if output, err := exec.Command("cp", source, p.program).CombinedOutput(); err != nil {
-		t.Fatalf("%v %s", err, output)
+	// macOS checks each new program once, which takes a while.
+	if os.Link(source, p.program) != nil {
+		if output, err := exec.Command("cp", source, p.program).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, output)
+		}
 	}
 	if err := os.Symlink("devtools", filepath.Join(programs, "dvt")); err != nil {
 		t.Fatal(err)

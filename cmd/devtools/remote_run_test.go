@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -147,6 +146,23 @@ func (c *computers) command(person bool, arguments ...string) *exec.Cmd {
 		command.Env = append(command.Env, name+"=")
 	}
 	return command
+}
+
+// complete asks for candidates until there are some. On a busy computer none
+// can arrive within the time that a shell waits for them.
+func (c *computers) complete(words ...string) (output string) {
+	c.t.Helper()
+	c.until("no candidates", func() bool {
+		command := c.command(false, "__complete")
+		command.Stdin = strings.NewReader(strings.Join(words, "\x00") + "\x00")
+		found, err := command.Output()
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		output = string(found)
+		return output != ""
+	})
+	return output
 }
 
 type answer struct {
@@ -423,10 +439,8 @@ func TestRunsWithoutTheirDevtools(t *testing.T) {
 		t.Fatal(facts)
 	}
 	other := runs[1].(map[string]any)["id"].(string)
-	complete := c.command(false, "__complete")
-	complete.Stdin = strings.NewReader("remote\x00stop\x00\x00")
-	if output, err := complete.Output(); err != nil || !strings.Contains(string(output), other+"\n") {
-		t.Fatalf("%v: %q", err, output)
+	if output := c.complete("remote", "stop", ""); !strings.Contains(output, other+"\n") {
+		t.Fatalf("%q", output)
 	}
 	var stopped struct {
 		Data struct {
@@ -485,9 +499,7 @@ func TestRemoteCheck(t *testing.T) {
 	c.run(false, "remote", "check", "nowhere").failed(2, "invalid_argument/invalid_value")
 	c.reach("connect to host builder port 22: Connection refused")
 	c.run(false, "remote", "check").failed(3, "remote_unreachable/no_connection")
-	complete := c.command(false, "__complete")
-	complete.Stdin = strings.NewReader("run\x00--on\x00\x00")
-	if output, err := complete.Output(); err != nil || string(output) != "builder\nlocal\nspare\n" {
-		t.Fatalf("%v: %s", err, strconv.Quote(string(output)))
+	if output := c.complete("run", "--on", ""); output != "builder\nlocal\nspare\n" {
+		t.Fatalf("%q", output)
 	}
 }

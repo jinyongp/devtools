@@ -39,6 +39,9 @@ else:
     ssh.mkdir(mode=0o700)
     for key in ('host', 'user'):
         subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(ssh / key)], check=True, timeout=30)
+# The files with which the commands and this program wait for each other.
+flags = host / 'remote-fixture'
+flags.mkdir()
 # The sessions get another home directory, and the wrapper keeps the settings of
 # this user out.
 (ssh / 'sshd_config').write_text(f'''ListenAddress 127.0.0.1
@@ -151,12 +154,12 @@ def break_connections():
 
 
 def start(name):
-    """Start a command that waits for the file "go" in the home directory of the host."""
+    """Start a command that waits for the file "go" on the host."""
     for file in ('go', 'started'):
-        (host / file).unlink(missing_ok=True)
+        (flags / file).unlink(missing_ok=True)
     process = subprocess.Popen([str(binary), 'run', name], cwd=project, env=there, stdin=subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    wait_for((host / 'started').exists, f'{name} did not start on the host')
+    wait_for((flags / 'started').exists, f'{name} did not start on the host')
     return process
 
 
@@ -248,10 +251,10 @@ exec = ["sh", "-c", "mkdir -p dist; cp source dist/result; echo 2 > version; git
 outputs = ["dist"]
 
 [commands.slow]
-exec = ["sh", "-c", "echo first; echo x >> ~/count; touch ~/started; while [ ! -e ~/go ]; do sleep 0.05; done; echo there > version; echo last; exit 5"]
+exec = ["sh", "-c", "echo first; echo x >> ~/remote-fixture/count; touch ~/remote-fixture/started; while [ ! -e ~/remote-fixture/go ]; do sleep 0.05; done; echo there > version; echo last; exit 5"]
 
 [commands.plain]
-exec = ["sh", "-c", "touch ~/started; while [ ! -e ~/go ]; do sleep 0.05; done; echo there > version"]
+exec = ["sh", "-c", "touch ~/remote-fixture/started; while [ ! -e ~/remote-fixture/go ]; do sleep 0.05; done; echo there > version"]
 
 [commands.outer]
 exec = ["dvt", "run", "place"]
@@ -303,20 +306,20 @@ try:
     # A broken connection neither ends the command nor starts it again.
     process = start('slow')
     break_connections()
-    (host / 'go').touch()
+    (flags / 'go').touch()
     output, errors = process.communicate(timeout=60)
     assert process.returncode == 5 and output == 'first\nlast\n', (process.returncode, output, errors)
-    assert (host / 'count').read_text() == 'x\n' and (project / 'version').read_text() == 'there\n'
+    assert (flags / 'count').read_text() == 'x\n' and (project / 'version').read_text() == 'there\n'
     git('checkout', '-q', 'version')
 
     # The result of a command waits for a devtools that was killed here.
     process = start('slow')
     process.kill()
     process.communicate(timeout=30)
-    (host / 'go').touch()
+    (flags / 'go').touch()
     result = run('remote', 'attach')
     assert result.returncode == 5 and result.stdout == 'first\nlast\n', (result.returncode, result.stdout, result.stderr)
-    assert (host / 'count').read_text() == 'x\nx\n' and (project / 'version').read_text() == 'there\n'
+    assert (flags / 'count').read_text() == 'x\nx\n' and (project / 'version').read_text() == 'there\n'
     assert api('remote', 'attach', error='remote_run_not_found')
     git('checkout', '-q', 'version')
 
@@ -331,7 +334,7 @@ try:
     # What changed on both sides stays here. The other version is next to it.
     process = start('plain')
     (project / 'version').write_text('here\n')
-    (host / 'go').touch()
+    (flags / 'go').touch()
     output, errors = process.communicate(timeout=60)
     error = json.loads(errors)['error']
     assert process.returncode == 3 and error['code'] == 'remote_changes_kept' and error['details']['effects'] == 'partial', error

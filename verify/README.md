@@ -352,6 +352,9 @@ Actions에서 검증하며, Unix의 verify/run.py·HOME/XDG 격리·POSIX shell 
 - scripts/test-windows-product.py는 같은 job의 실제 candidate ZIP을 설치해 alias,
   값·secret·task, project/proxy/restart/stop, CA 검증 TLS와 암호화 profile 전송을 확인한다.
   private state는 DEVTOOLS_ISOLATED_ROOT에 분리한다. typed pending만 같은 UUID로 재개한다.
+- `WSL2 to Windows over SSH` job은 verify/wsl_remote.py로 일회용 WSL2 배포판을 만들고, 그 안에 설치한
+  Linux CLI가 같은 runner의 Windows SSH 서버에서 명령을 실행하게 한다. 내용은 `remote_run` 시나리오와
+  같고 권한·링크·줄바꿈·파일 이름·터미널처럼 Windows에서 다른 것을 더 본다. `focus=remote`로 이것만 실행한다.
 - release-assets에는 해당 native job에서 검증한 Windows ZIP을 checksum 대조 후 그대로 포함한다.
   focused dispatch는 진단용이며 full 최종 gate를 대체하지 않는다.
   결과는 `windows-platform-{arch}-{lane}` artifact에 보관한다. installer lane은

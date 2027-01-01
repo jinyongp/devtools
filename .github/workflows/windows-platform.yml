@@ -623,11 +623,15 @@ jobs:
     # Focused diagnostics and reused release lanes cannot satisfy the full PR gate.
     name: ${{ (inputs.focus == '' || inputs.focus == 'full') && !inputs.reuse-source && 'Windows validation' || 'Windows focused validation' }}
     if: ${{ always() }}
-    needs: native
+    needs: [native, wsl-remote]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      # A focused run and a reused release skip the jobs that they do not need.
       - name: Require all native Windows lanes
         env:
           NATIVE_RESULT: ${{ needs.native.result }}
-        run: test "$NATIVE_RESULT" = success
+          NATIVE_EXPECTED: ${{ inputs.focus == 'remote' && 'skipped' || 'success' }}
+          REMOTE_RESULT: ${{ needs.wsl-remote.result }}
+          REMOTE_EXPECTED: ${{ (inputs.reuse-source || (inputs.focus != '' && inputs.focus != 'full' && inputs.focus != 'remote')) && 'skipped' || 'success' }}
+        run: test "$NATIVE_RESULT" = "$NATIVE_EXPECTED" && test "$REMOTE_RESULT" = "$REMOTE_EXPECTED"

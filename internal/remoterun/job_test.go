@@ -105,9 +105,11 @@ func TestJobControl(t *testing.T) {
 			for _, local := range []bool{true, false} {
 				where := map[bool]string{true: "here", false: "there"}[local]
 				w := plan{Local: local, Project: folder(t), Arguments: []string{"bash", "-c", test.script}, Directory: "."}
+				ended := func() {}
 				if !local {
 					b := newBuilder(t)
 					w.Home, w.Env = b.home, b.env
+					ended = b.forgotten
 				}
 				text, err := json.Marshal(w)
 				if err != nil {
@@ -133,6 +135,7 @@ func TestJobControl(t *testing.T) {
 				if testing.Verbose() {
 					t.Logf("%s: %q", where, shown)
 				}
+				ended()
 			}
 		})
 	}

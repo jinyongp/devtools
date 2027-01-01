@@ -278,7 +278,7 @@ func (c *console) read(l *local) {
 		if watched[1].Revents == 0 {
 			continue
 		}
-		n, err := unix.Read(descriptor, buffer)
+		n, err := c.take(descriptor, buffer)
 		switch {
 		case errors.Is(err, unix.EINTR), errors.Is(err, unix.EAGAIN):
 		case n <= 0:
@@ -288,6 +288,25 @@ func (c *console) read(l *local) {
 			l.typed(buffer[:n], false)
 		}
 	}
+}
+
+// take reads what is there. After this process was stopped, macOS still reports
+// input that came meanwhile and that the shell has read. Without it, reading
+// would stop a job in the background again, and block one in the foreground.
+func (c *console) take(descriptor int, buffer []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.paused || c.inTerminal && !terminal.InputInForeground(descriptor) {
+		return 0, unix.EAGAIN
+	}
+	now := []unix.PollFd{{Fd: int32(descriptor), Events: unix.POLLIN}}
+	if _, err := unix.Poll(now, 0); err != nil {
+		return 0, err
+	}
+	if now[0].Revents == 0 {
+		return 0, unix.EAGAIN
+	}
+	return unix.Read(descriptor, buffer)
 }
 
 // copy passes on input that is not a file.

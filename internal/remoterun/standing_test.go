@@ -20,6 +20,7 @@ func TestStandings(t *testing.T) {
 		{"nothing is there", traces{}, absent},
 		{"the login shell works", traces{exists: true}, preparing},
 		{"its process checks the tools", traces{exists: true, held: true}, preparing},
+		{"the connection broke before the start", traces{exists: true, prevented: true, held: true}, absent},
 		{"it started", traces{exists: true, begun: true, held: true}, running},
 		{"the host restarted meanwhile", traces{exists: true, begun: true}, unknown},
 		{"it ended", traces{exists: true, begun: true, held: true, finished: true}, ended},

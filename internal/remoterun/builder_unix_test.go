@@ -50,6 +50,14 @@ func (b *builder) cut() {
 	}
 }
 
+// endHolder ends the process that holds a command, and not its connection.
+func (b *builder) endHolder() {
+	b.t.Helper()
+	if err := exec.Command("pkill", "-KILL", "-f", b.root()+".*__remote hold").Run(); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
 // restart ends everything that runs on a host, as a power failure does.
 func (b *builder) restart() {
 	b.t.Helper()

@@ -38,7 +38,11 @@ func startDetached(command *exec.Cmd, flags uint32) error {
 	return command.Start()
 }
 
-var getConsoleProcessList = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetConsoleProcessList")
+var (
+	consoleKernel         = windows.NewLazySystemDLL("kernel32.dll")
+	getConsoleProcessList = consoleKernel.NewProc("GetConsoleProcessList")
+	setConsoleCtrlHandler = consoleKernel.NewProc("SetConsoleCtrlHandler")
+)
 
 // Fail closed when an internal supervisor is invoked in a shared console.
 func RequireDedicatedConsole() error {
@@ -48,4 +52,23 @@ func RequireDedicatedConsole() error {
 		return errors.New("dedicated console required")
 	}
 	return nil
+}
+
+// SurviveLogoff keeps this process when somebody logs off. Windows tells every
+// console process of its services about that, whoever it was, and the commands of
+// its SSH server are among them. Without this, Go reports a SIGTERM.
+func SurviveLogoff() error {
+	handler := windows.NewCallback(answerLogoff)
+	// The last handler is asked first.
+	if ok, _, err := setConsoleCtrlHandler.Call(handler, 1); ok == 0 {
+		return err
+	}
+	return nil
+}
+
+func answerLogoff(event uintptr) uintptr {
+	if event == windows.CTRL_LOGOFF_EVENT {
+		return 1
+	}
+	return 0
 }

@@ -120,6 +120,8 @@ func counted(b *builder, id int, more string) (Command, func() int) {
 func (b *builder) settled(p Project) {
 	b.t.Helper()
 	p.Connect = nil
+	// A busy computer must not look silent here.
+	b.env = append(b.env, "TEST_SILENCE=")
 	if result, output, _, err := execute(b.t, b, p, script("echo last"), nil); err != nil || result.Code != 0 || output != "last\n" {
 		b.t.Fatal(result, output, err)
 	}
@@ -243,7 +245,8 @@ func TestBrokenAtAnyTime(t *testing.T) {
 				}), io.Discard)
 				run.Close()
 				calm()
-				if held && (!result.Started || len(notices) != 2) {
+				// A busy computer can be silent for too long, too.
+				if held && (!result.Started || len(notices) < 2) {
 					t.Fatalf("cut with the first output: %+v %v %v", result, err, notices)
 				}
 				if i < 2 {
@@ -254,7 +257,7 @@ func TestBrokenAtAnyTime(t *testing.T) {
 					if err != nil || result.Code != 5 || out.String() != want.String() || result.Lost != 0 || string(made) != fmt.Sprintln(i) || runs() != 1 {
 						t.Fatalf("cut after %v: %+v %v, ran %d times, made %q\n%s", cut, result, err, runs(), made, out.String())
 					}
-				} else if err == nil || runs() != 0 || out.Len() != 0 {
+				} else if !errors.Is(err, ErrNeverStarted) || runs() != 0 || out.Len() != 0 {
 					t.Fatalf("cut after %v: %v, ran %d times\n%s", cut, err, runs(), out.String())
 				}
 				if left, attended := p.Earlier(t.Context()); len(left)+len(attended) != 0 {
@@ -602,7 +605,15 @@ func TestRestartedHost(t *testing.T) {
 	}
 	b.settled(p)
 	// Only the process that held the command, while the connection stays.
-	result, _, _, err = execute(t, b, p, script(`touch fifth; kill -KILL $PPID; sleep 30`), nil)
+	run, err = p.Prepare(t.Context(), script("touch fifth; echo one; sleep 30"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer run.Close()
+	if connection, err = b.connect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	result, err = run.Execute(t.Context(), connection, nil, writer(func([]byte) error { b.endHolder(); return nil }), io.Discard)
 	if !errors.Is(err, ErrUnknown) || !result.Started || result.Received.Files.Received != 1 {
 		t.Fatalf("%+v %v", result, err)
 	}
@@ -612,7 +623,7 @@ func TestRestartedHost(t *testing.T) {
 // TestOutputWhileDisconnected writes more than the host keeps.
 func TestOutputWhileDisconnected(t *testing.T) {
 	b, p := newBuilder(t), folder(t)
-	e := b.detached(p, script("echo first; i=0; while [ $i -lt 300 ]; do head -c 40000 /dev/zero | tr '\\0' a; i=$((i+1)); done; echo last"))
+	e := b.detached(p, script("echo first; head -c 12000000 /dev/zero | tr '\\0' a; echo last"))
 	b.ended(e)
 	// Some of it can arrive together with the first line.
 	shown, err := os.ReadFile(filepath.Join(p.waiting(), e.ID, seenName))
@@ -621,8 +632,8 @@ func TestOutputWhileDisconnected(t *testing.T) {
 	}
 	before, _ := strconv.ParseInt(string(shown), 10, 64)
 	result, output, err := b.attach(p, e)
-	total := int64(len("first\n")+300*40000+len("last\n")) - before
-	if err != nil || result.Code != 0 || !strings.HasSuffix(output, "a\nlast\n") && !strings.HasSuffix(output, "alast\n") || result.Lost+int64(len(output)) != total || len(output) < unseenLimit-pieceSize || len(output) > unseenLimit {
+	total := int64(len("first\n")+12000000+len("last\n")) - before
+	if err != nil || result.Code != 0 || !strings.HasSuffix(output, "alast\n") || result.Lost+int64(len(output)) != total || len(output) < unseenLimit-pieceSize || len(output) > unseenLimit {
 		t.Fatalf("%d bytes, %d lost of %d: %+v %v", len(output), result.Lost, total, result, err)
 	}
 	b.settled(p)

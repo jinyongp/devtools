@@ -28,14 +28,20 @@ import (
 // forgotten checks that nothing of a command stays there.
 func (b *builder) forgotten() {
 	b.t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	// A process that nobody connected to ends after a while.
+	for deadline := time.Now().Add(firstWait + 10*time.Second); ; time.Sleep(20 * time.Millisecond) {
 		left, _ := os.ReadDir(filepath.Join(b.root(), "runs"))
 		running := b.processes()
 		if len(left) == 0 && len(running) == 0 {
 			return
 		}
 		if time.Now().After(deadline) {
-			b.t.Fatalf("left there: %v %q", left, running)
+			files, _ := filepath.Glob(filepath.Join(b.root(), "runs", "*", "*"))
+			for _, directory := range left {
+				known, err := readRecord(home(b.root()).run(directory.Name()))
+				b.t.Logf("%s: %+v %v", directory.Name(), known, err)
+			}
+			b.t.Fatalf("left there: %q %q", files, running)
 		}
 	}
 }

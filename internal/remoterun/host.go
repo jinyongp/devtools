@@ -433,7 +433,7 @@ func (h *host) tell(run string, stream io.ReadWriter, where standing, known reco
 			return
 		}
 		if o.Received {
-			_ = os.RemoveAll(h.home.run(run))
+			_ = h.home.remove(run)
 		}
 	}
 }
@@ -475,6 +475,14 @@ func (h *host) launch(ctx context.Context, run string) (_ net.Conn, err error) {
 		_ = command.Wait()
 		close(ended)
 	}()
+	end := func() {
+		endSession(command.Process)
+		// Windows keeps its files until it is gone.
+		select {
+		case <-ended:
+		case <-time.After(time.Second):
+		}
+	}
 	for deadline := time.Now().Add(startWait); ; {
 		if connection, err := dial(directory); err == nil {
 			return connection, nil
@@ -483,12 +491,12 @@ func (h *host) launch(ctx context.Context, run string) (_ net.Conn, err error) {
 		case <-ended:
 			return nil, errors.New(first + " ended with " + command.ProcessState.String() + lastLine(filepath.Join(directory, "log")))
 		case <-ctx.Done():
-			endSession(command.Process)
+			end()
 			return nil, ctx.Err()
 		case <-time.After(2 * time.Millisecond):
 		}
 		if time.Now().After(deadline) {
-			endSession(command.Process)
+			end()
 			return nil, fmt.Errorf("%s did not finish within %v", first, startWait)
 		}
 	}
@@ -575,8 +583,10 @@ type record struct {
 	Output int64 `json:"output"`
 }
 
+const recordName = "record.json"
+
 func readRecord(directory string) (r record, err error) {
-	body, err := os.ReadFile(filepath.Join(directory, "record.json"))
+	body, err := os.ReadFile(filepath.Join(directory, recordName))
 	if err != nil {
 		return r, err
 	}
@@ -593,7 +603,7 @@ func (r record) write(ctx context.Context, directory string) error {
 		return err
 	}
 	defer root.Close()
-	return root.WriteFile(ctx, "record.json", body, true)
+	return root.WriteFile(ctx, recordName, body, true)
 }
 
 // keepUnused is how long the copy of a folder stays after its last use.

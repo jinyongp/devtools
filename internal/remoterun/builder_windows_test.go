@@ -1,6 +1,7 @@
 package remoterun
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -58,8 +59,9 @@ func playSession(arguments []string) int {
 	return command.ProcessState.ExitCode()
 }
 
-// running returns the processes whose program is in the home of a host.
-func (b *builder) running() map[uint32]string {
+// running returns the processes whose program is in the home of a host, with
+// their parents.
+func (b *builder) running() map[uint32]uint32 {
 	b.t.Helper()
 	root := strings.ToLower(b.root()) + `\`
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
@@ -67,7 +69,7 @@ func (b *builder) running() map[uint32]string {
 		b.t.Fatal(err)
 	}
 	defer windows.CloseHandle(snapshot)
-	found := map[uint32]string{}
+	found := map[uint32]uint32{}
 	entry := windows.ProcessEntry32{}
 	entry.Size = uint32(unsafe.Sizeof(entry))
 	for err = windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
@@ -79,7 +81,7 @@ func (b *builder) running() map[uint32]string {
 		size := uint32(len(long))
 		if windows.QueryFullProcessImageName(handle, 0, &long[0], &size) == nil {
 			if name := windows.UTF16ToString(long[:size]); strings.HasPrefix(strings.ToLower(name), root) {
-				found[entry.ProcessID] = name
+				found[entry.ProcessID] = entry.ParentProcessID
 			}
 		}
 		_ = windows.CloseHandle(handle)
@@ -91,8 +93,8 @@ func (b *builder) running() map[uint32]string {
 func (b *builder) processes() []string {
 	b.t.Helper()
 	list := []string{}
-	for _, name := range b.running() {
-		list = append(list, name)
+	for id, parent := range b.running() {
+		list = append(list, fmt.Sprint(id, " from ", parent))
 	}
 	return list
 }
@@ -108,16 +110,34 @@ func (b *builder) cut() {
 	b.sessions = nil
 }
 
+// endHolder ends the process that holds a command, and not its connection. That
+// one started it.
+func (b *builder) endHolder() {
+	b.t.Helper()
+	list := b.running()
+	for id, parent := range list {
+		if _, holds := list[parent]; holds {
+			end(id)
+			return
+		}
+	}
+	b.t.Fatal(list)
+}
+
+func end(id uint32) {
+	if handle, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, id); err == nil {
+		_ = windows.TerminateProcess(handle, 1)
+		_ = windows.CloseHandle(handle)
+	}
+}
+
 // restart ends everything that runs on a host, as a power failure does.
 func (b *builder) restart() {
 	b.t.Helper()
 	b.cut()
 	for list := b.running(); len(list) > 0; list = b.running() {
 		for id := range list {
-			if handle, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, id); err == nil {
-				_ = windows.TerminateProcess(handle, 1)
-				_ = windows.CloseHandle(handle)
-			}
+			end(id)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}

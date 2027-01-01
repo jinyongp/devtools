@@ -16,7 +16,9 @@ import (
 type terminalSize = terminal.Size
 
 // leadSession makes sure that Ctrl-Break for the command reaches nothing else.
-func leadSession() error { return process.RequireDedicatedConsole() }
+func leadSession() error {
+	return errors.Join(process.RequireDedicatedConsole(), process.SurviveLogoff())
+}
 
 // again returns a command that runs another part of devtools on the host, and
 // what it starts first. The SSH server of Windows sets the search path of the
@@ -32,7 +34,7 @@ func (h *host) again(ctx context.Context, part string) (*exec.Cmd, string) {
 func startHolder(command *exec.Cmd) error {
 	err := process.StartBeyondJob(command)
 	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-		return errors.New("the SSH server ends every program with its connection")
+		return errors.New("the SSH server or its shell ends every program with the connection")
 	}
 	return err
 }

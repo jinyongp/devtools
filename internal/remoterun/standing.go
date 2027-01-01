@@ -31,13 +31,15 @@ type traces struct {
 	exists bool
 	// begun is set once the command starts, and finished with its exit code.
 	begun, finished bool
+	// prevented is set for a command that was not wanted any more in time.
+	prevented bool
 	// held is set while a process holds the command.
 	held bool
 }
 
 func (t traces) standing() standing {
 	switch {
-	case !t.exists:
+	case !t.exists || t.prevented:
 		return absent
 	case !t.begun:
 		return preparing
@@ -58,8 +60,11 @@ func (h home) traces(ctx context.Context, run string) (traces, record) {
 	// The lock comes first. A process that ends in between wrote the rest before.
 	t := traces{exists: true, held: !free(ctx, filepath.Join(directory, "lock"))}
 	_, err := os.Lstat(filepath.Join(directory, begunName))
-	t.begun = err == nil
+	claimed := err == nil
 	known, err := readRecord(directory)
+	// A command that starts has its record before.
+	t.prevented = claimed && errors.Is(err, os.ErrNotExist)
+	t.begun = claimed && !t.prevented
 	t.finished = err == nil && known.Ended
 	return t, known
 }
@@ -74,6 +79,16 @@ func claim(directory string) error {
 		return err
 	}
 	return file.Close()
+}
+
+// remove forgets a command. Windows keeps the lock of a process that is about to
+// end, or that just looks at it. Without the record, that is no command any more.
+func (h home) remove(run string) error {
+	err := os.RemoveAll(h.run(run))
+	if _, left := os.Lstat(filepath.Join(h.run(run), recordName)); errors.Is(left, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // reachWait is how long a process that holds a command may take to answer.
@@ -99,7 +114,7 @@ func (h *host) reach(ctx context.Context, run string) (net.Conn, standing, recor
 		switch where {
 		case preparing:
 			if claim(directory) == nil {
-				return nil, absent, known, os.RemoveAll(directory)
+				return nil, absent, known, h.home.remove(run)
 			}
 			// It starts just now, or is gone.
 		case ended, unknown:
@@ -139,7 +154,7 @@ func (h *host) forget(runs []string) {
 			_ = writeOpening(connection, opening{Kind: forgetStream})
 			_ = connection.Close()
 		default:
-			_ = os.RemoveAll(h.home.run(run))
+			_ = h.home.remove(run)
 		}
 	}
 }
@@ -151,7 +166,7 @@ func (h *host) stop(run string) (standing, error) {
 	case err != nil || where == absent:
 		return where, err
 	case connection == nil:
-		return where, os.RemoveAll(h.home.run(run))
+		return where, h.home.remove(run)
 	}
 	defer connection.Close()
 	defer context.AfterFunc(h.ctx, func() { _ = connection.Close() })()

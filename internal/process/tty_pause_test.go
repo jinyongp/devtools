@@ -3,12 +3,16 @@
 package process
 
 import (
+	"bytes"
 	"io"
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -52,20 +56,35 @@ func TestPauseForegroundJobReturnsOnlyAfterContinue(t *testing.T) {
 	child.Env = append(os.Environ(), "DEVTOOLS_TEST_PAUSE_CHILD=1")
 	child.ExtraFiles = []*os.File{childEvents}
 	child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var stacks bytes.Buffer
+	child.Stderr = &stacks
 	if err := child.Start(); err != nil {
 		t.Fatal(err)
 	}
 	_ = childEvents.Close()
+	var seen atomic.Int64
+	explained := make(chan struct{})
+	stuck := time.AfterFunc(time.Minute, func() {
+		defer close(explained)
+		explainStuck(t, child.Process, &seen)
+	})
 	defer func() {
+		if !stuck.Stop() {
+			<-explained
+		}
 		_ = child.Process.Kill()
 		_ = child.Wait()
+		if stacks.Len() != 0 {
+			t.Logf("child:\n%s", stacks.Bytes())
+		}
 	}()
 	expect := func(want byte) {
 		t.Helper()
 		got := []byte{0}
 		if _, err := io.ReadFull(events, got); err != nil || got[0] != want {
-			t.Fatalf("event = %q, %v; want %q", got, err, want)
+			t.Fatalf("event %d = %q, %v; want %q", seen.Load(), got, err, want)
 		}
+		seen.Add(1)
 	}
 	early := 0
 	for round := range pauseRounds {
@@ -106,4 +125,24 @@ func TestPauseForegroundJobReturnsOnlyAfterContinue(t *testing.T) {
 	if early != 0 {
 		t.Fatalf("returned before the job stopped in %d of %d pauses", early, pauseRounds)
 	}
+}
+
+// explainStuck tells where the threads of a child are that does not go on, and
+// whether it needs another signal. It ends the child.
+func explainStuck(t *testing.T, child *os.Process, seen *atomic.Int64) {
+	pid, before := strconv.Itoa(child.Pid), seen.Load()
+	looks := [][]string{{"ps", "-L", "-o", "pid,tid,stat,wchan,comm", "-p", pid}}
+	if runtime.GOOS == "darwin" {
+		looks = [][]string{{"ps", "-M", "-p", pid}, {"sample", pid, "1", "-mayDie"}}
+	}
+	for _, look := range looks {
+		output, err := exec.Command(look[0], look[1:]...).CombinedOutput()
+		t.Logf("%v: %v\n%s", look, err, output)
+	}
+	_ = child.Signal(syscall.SIGCONT)
+	time.Sleep(time.Second)
+	t.Errorf("stuck after %d events; %d events after another SIGCONT", before, seen.Load()-before)
+	_ = child.Signal(syscall.SIGQUIT)
+	time.Sleep(time.Second)
+	_ = child.Kill()
 }

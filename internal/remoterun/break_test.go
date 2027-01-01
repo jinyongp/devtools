@@ -479,9 +479,14 @@ func TestStoppedWhileDisconnected(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 	s = open(t, plan{Project: p.spot(), Attach: true, Home: b.home, Env: b.env}, streams{})
-	time.Sleep(200 * time.Millisecond)
-	if left, attended := p.Earlier(t.Context()); len(left) != 0 || len(attended) != 1 {
-		t.Fatal(left, attended)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		left, attended := p.Earlier(t.Context())
+		if len(left) == 0 && len(attended) == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(left, attended)
+		}
 	}
 	if err := os.WriteFile(b.file("go"), nil, 0644); err != nil {
 		t.Fatal(err)

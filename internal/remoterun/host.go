@@ -32,6 +32,7 @@ import (
 //	data  what "dvt run" in a command keeps
 //	work  the copies of folders
 //	runs  the commands that run, or whose result nobody has yet
+//	spare room for the exchanges after a command that fills the disk
 type home string
 
 // currentHome finds it from the program, which is bin/BUILD/devtools.
@@ -99,6 +100,8 @@ func serve(ctx context.Context, sender string, connection io.ReadWriter) error {
 	h.connection.Watch(silence)
 	// What is being put in place gets done even when the connection breaks.
 	work := sync.WaitGroup{}
+	h.home.useSpare()
+	defer h.home.keepSpare()
 	defer work.Wait()
 	work.Go(func() { h.home.tidy(ctx) })
 	for {
@@ -230,6 +233,7 @@ func (h *host) exchange(o opening) *exchange {
 	}
 	x := &exchange{settled: newResult[foldersync.Files](), filesDone: newResult[struct{}](), gitDone: newResult[struct{}](), begin: newResult[struct{}]()}
 	h.exchanges[o.Exchange] = x
+	h.home.useSpare()
 	id := workID(h.sender, o.Folder)
 	files := foldersync.Remote{Directory: h.home.work(id), Name: o.Folder.Name}
 	x.git = gitsync.Remote{

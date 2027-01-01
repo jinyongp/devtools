@@ -21,7 +21,8 @@ import (
 // is trusted. A second change within one tick of the clock is invisible.
 const settle = 2 * time.Second
 
-// PathError names the file that stopped an exchange.
+// PathError names the file that stopped an exchange. The path is empty when it
+// was none of the folder.
 type PathError struct {
 	// Remote is set when the file is in the remote copy.
 	Remote bool
@@ -29,7 +30,12 @@ type PathError struct {
 	Err    error
 }
 
-func (e *PathError) Error() string { return e.Path + ": " + e.Err.Error() }
+func (e *PathError) Error() string {
+	if e.Path == "" {
+		return e.Err.Error()
+	}
+	return e.Path + ": " + e.Err.Error()
+}
 func (e *PathError) Unwrap() error { return e.Err }
 
 // record is an entry with the file system state in which it was seen. A later

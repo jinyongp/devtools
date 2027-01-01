@@ -26,6 +26,7 @@ import (
 	"github.com/jinyongp/devtools/internal/project"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/remote"
+	"github.com/jinyongp/devtools/internal/storageerr"
 	"github.com/jinyongp/devtools/internal/values"
 	"github.com/jinyongp/devtools/internal/wire"
 )
@@ -515,6 +516,7 @@ func (h *holder) execute(ctx context.Context, s start) {
 		h.refuse(refusal{Failure: failureOf(unheld(err))})
 		return
 	}
+	h.home.keepSpare()
 	h.connect(e)
 	pumps := h.pump(e)
 	code, failure := process.ExecuteOwned(h.own(ctx, e), s.Arguments, directory, environment, e.in, e.out, e.errors, func() *protocol.Error {
@@ -538,6 +540,7 @@ func (h *holder) execute(ctx context.Context, s start) {
 	h.mu.Lock()
 	known.Output = h.output.end
 	h.mu.Unlock()
+	h.home.useSpare()
 	// Without the record, the result is only in this process.
 	_ = known.write(context.WithoutCancel(ctx), h.directory)
 	h.change(func() { h.ended = &outcome{Code: code, Failure: failureOf(failure)} })
@@ -547,7 +550,14 @@ func unheld(err error) *protocol.Error {
 	if err == nil {
 		return nil
 	}
-	return protocol.NewError("remote_not_ready", "devtools cannot hold a command there: "+err.Error()+".", 3, nil)
+	reason := err.Error()
+	var private *storageerr.Error
+	var system syscall.Errno
+	if errors.As(err, &private) && errors.As(err, &system) {
+		// A private failure does not tell the cause, such as a full disk.
+		reason += ": " + system.Error()
+	}
+	return protocol.NewError("remote_not_ready", "devtools cannot hold a command there: "+reason+".", 3, nil)
 }
 
 // connect lets the orders reach the streams of the command.

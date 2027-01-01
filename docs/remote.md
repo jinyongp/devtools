@@ -163,11 +163,14 @@ devtools remote stop
 
 | 위치 | 내용 |
 | --- | --- |
-| 그쪽 `~/.local/share/devtools-remote` | 보낸 devtools와 프로젝트의 사본. 권한은 본인만 |
+| 그쪽 `~/.local/share/devtools-remote` | 보낸 devtools, 프로젝트의 사본, 예비 공간 8 MiB. 권한은 본인만 |
 | 여기 `~/.local/share/devtools/remote` | 마지막으로 맞춘 상태, 겹쳐서 따로 저장한 파일. macOS에서는 devtools의 데이터 폴더 아래 `remote` |
 
 30일 동안 쓰지 않은 사본은 자동으로 지운다. 그쪽 폴더는 직접 지워도 된다. 다음 실행이 다시 보낸다.
 단, 받지 않은 결과도 함께 사라진다. 그 컴퓨터에 설치한 devtools와 그 저장소는 읽거나 바꾸지 않는다.
+
+명령이 그쪽 디스크를 가득 채우면 예비 공간으로 결과를 가져온다. 생긴 파일을 여기에서 지우고 다시 실행하면
+그쪽에서도 지워진다. Git이 무시해 가져오지 않은 파일은 `dvt run --on builder -- rm -rf dist`처럼 지운다.
 
 ## 알아둘 점
 

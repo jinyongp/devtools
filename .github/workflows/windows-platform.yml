@@ -260,7 +260,7 @@ jobs:
             # Isolate costly packages on separate runners. Within each shard,
             # avoid CPU contention that starves real-process IPC deadlines.
             # Git starts thousands of processes there, whose speed varies a lot.
-            $limit = if ('${{ matrix.lane }}' -eq 'suite-git') { '15m' } else { '8m' }
+            $limit = if ('${{ matrix.lane }}' -eq 'suite-git') { '20m' } else { '8m' }
             & go test -p 1 -json -count=1 -timeout $limit @packages | Tee-Object -FilePath windows-product-suite-results.jsonl
             if ($LASTEXITCODE -ne 0) { throw 'Complete native product suite failed' }
             & go vet @packages

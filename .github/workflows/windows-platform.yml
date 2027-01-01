@@ -22,7 +22,7 @@ on:
         description: Focused feedback; full remains the final completion gate
         type: choice
         default: full
-        options: [full, network, installer, powershell, providers, completion, lifecycle, suite, product, race, config, api, tests]
+        options: [full, network, installer, powershell, providers, completion, lifecycle, suite, product, race, config, api, remote, tests]
       tests:
         description: Arguments of go test for focus=tests, separated by spaces
         type: string
@@ -70,8 +70,47 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 jobs:
+  wsl-remote:
+    name: WSL2 to Windows over SSH
+    if: ${{ !inputs.reuse-source && (github.event_name != 'workflow_dispatch' || inputs.focus == 'full' || inputs.focus == 'remote') }}
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      DEVTOOLS_SOURCE_COMMIT: ${{ inputs.commit || github.sha }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Prepare local NTFS checkout and temporary storage
+        id: ntfs
+        run: ./scripts/prepare-windows-validation.ps1 -Commit $env:DEVTOOLS_SOURCE_COMMIT
+      - name: Run commands of the Linux CLI on Windows
+        working-directory: ${{ steps.ntfs.outputs.workspace }}
+        env:
+          DEVTOOLS_DISPOSABLE_HOST: '1'
+          VERSION: 0.0.0-test.1
+          TARGET_ARCH: amd64
+          OUTPUT_DIR: dist-remote
+        run: |
+          $env:COMMIT = $env:DEVTOOLS_SOURCE_COMMIT
+          foreach ($system in @('linux', 'windows')) {
+            $env:TARGET_OS = $system
+            & python -B scripts/package.py
+            if ($LASTEXITCODE -ne 0) { throw 'A test package could not be built' }
+          }
+          & python -B verify/wsl_remote.py --releases dist-remote
+          if ($LASTEXITCODE -ne 0) { throw 'Commands from WSL2 on Windows failed' }
+
   native:
     name: Windows ${{ matrix.arch }} / ${{ matrix.lane }}
+    if: ${{ inputs.focus != 'remote' }}
     strategy:
       fail-fast: false
       matrix:
@@ -140,6 +179,15 @@ jobs:
           $release = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
           $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
           @{ elevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator); commit = $env:DEVTOOLS_SOURCE_COMMIT; workflow_commit = $env:GITHUB_SHA; runner_image = $env:ImageVersion; image_os = $env:ImageOS; os = $os.Caption; version = $os.Version; build = $os.BuildNumber; display_version = $release.DisplayVersion; architecture = $actual; focus = '${{ inputs.focus || 'full' }}'; lane = '${{ matrix.lane }}'; powershell = $PSVersionTable.PSVersion.ToString() } | ConvertTo-Json | Set-Content -Encoding utf8 runner.json
+      - name: Add the SSH server of Windows
+        # Only the x64 image has it.
+        if: ${{ matrix.arch == 'arm64' && matrix.lane == 'chosen-tests' }}
+        timeout-minutes: 10
+        run: |
+          if (-not (Test-Path "$env:SystemRoot\System32\OpenSSH\sshd.exe")) {
+            Add-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' | Out-Null
+          }
+          Get-Item "$env:SystemRoot\System32\OpenSSH\sshd.exe"
       - name: Chosen tests
         working-directory: ${{ steps.ntfs.outputs.workspace }}
         if: ${{ matrix.lane == 'chosen-tests' }}

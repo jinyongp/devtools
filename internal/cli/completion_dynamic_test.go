@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jinyongp/devtools/internal/completion"
 	proxyapi "github.com/jinyongp/devtools/internal/proxy"
 	"github.com/jinyongp/devtools/internal/services"
 	"github.com/jinyongp/devtools/internal/tasks"
@@ -299,6 +300,22 @@ func TestCompletionProtocol(t *testing.T) {
 	}
 }
 
+// TestCompletionWaitsForTheShell writes the words later than the time that the
+// search for candidates has.
+func TestCompletionWaitsForTheShell(t *testing.T) {
+	a := testApp(t)
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	time.AfterFunc(2*completion.Budget, func() {
+		_, _ = io.WriteString(writer, "expose\x00start\x00web\x00--provider\x00lo\x00")
+		_ = writer.Close()
+	})
+	var out, diagnostic bytes.Buffer
+	if code := a.completeDynamic(t.Context(), IO{In: reader, Out: &out, Err: &diagnostic}, false); code != 0 || out.String() != "local\n" || diagnostic.Len() != 0 {
+		t.Fatalf("code=%d out=%q err=%q", code, out.String(), diagnostic.String())
+	}
+}
+
 func TestCompletionDeadline(t *testing.T) {
 	a := testApp(t)
 	reader, writer := io.Pipe()
@@ -309,7 +326,7 @@ func TestCompletionDeadline(t *testing.T) {
 	if code := a.completeDynamic(context.Background(), IO{In: reader, Out: &out, Err: &diagnostic}, false); code != 0 {
 		t.Fatal(code)
 	}
-	if time.Since(start) > time.Second {
+	if time.Since(start) > completion.Arrival+time.Second {
 		t.Fatal("completion waited on unbounded input")
 	}
 	if out.Len() != 0 || diagnostic.Len() != 0 {

@@ -7,7 +7,13 @@ import (
 	"time"
 )
 
+// Budget limits the search for candidates.
 const Budget = 200 * time.Millisecond
+
+// Arrival limits the wait for the words of the command line. A shell that has
+// just started can need some time after it started devtools. The PowerShell
+// script waits two seconds for the answer.
+const Arrival = time.Second
 
 // Observe isolates slow or unreachable candidates so healthy siblings can still
 // complete inside the shell budget. Callers must perform only passive reads.

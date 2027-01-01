@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jinyongp/devtools/internal/completion"
 	"github.com/jinyongp/devtools/internal/network"
@@ -51,22 +52,31 @@ func (a *App) completeDynamic(ctx context.Context, streams IO, describe bool) in
 			return 0
 		}
 	}
+	input := make(chan []byte, 1)
+	go func() {
+		data, err := io.ReadAll(io.LimitReader(streams.In, 65537))
+		if err != nil {
+			data = nil
+		}
+		input <- data
+	}()
+	var data []byte
+	select {
+	case <-ctx.Done():
+	case <-time.After(completion.Arrival):
+	case data = <-input:
+	}
+	if len(data) == 0 || len(data) > 65536 || data[len(data)-1] != 0 {
+		return 0
+	}
+	words := strings.Split(string(data[:len(data)-1]), "\x00")
+	if len(words) > 256 {
+		return 0
+	}
 	ctx, cancel := context.WithTimeout(ctx, completion.Budget)
 	defer cancel()
 	result := make(chan []completionCandidate, 1)
-	go func() {
-		data, err := io.ReadAll(io.LimitReader(streams.In, 65537))
-		if err != nil || len(data) == 0 || len(data) > 65536 || data[len(data)-1] != 0 {
-			result <- nil
-			return
-		}
-		words := strings.Split(string(data[:len(data)-1]), "\x00")
-		if len(words) > 256 {
-			result <- nil
-			return
-		}
-		result <- a.completionCandidates(ctx, words, describe)
-	}()
+	go func() { result <- a.completionCandidates(ctx, words, describe) }()
 	select {
 	case <-ctx.Done():
 	case candidates := <-result:

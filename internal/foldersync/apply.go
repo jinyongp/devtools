@@ -70,6 +70,12 @@ func (a *applier) unchanged(path string) (fs.FileInfo, error) {
 	if now.Kind != old.Kind || now.Kind == File && now.stamp != old.stamp {
 		return info, errChanged
 	}
+	if now.Kind == File && old.unsettled {
+		// Two changes within one tick of the clock leave the same state.
+		if digest, _, err := digestOf(a.path(path)); err != nil || digest != old.Digest {
+			return info, errChanged
+		}
+	}
 	if now.Kind == Link {
 		if target, err := os.Readlink(a.path(path)); err != nil || target != old.Target {
 			return info, errChanged

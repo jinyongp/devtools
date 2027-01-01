@@ -399,22 +399,25 @@ func (s *scanner) readContent(r *record) {
 		r.Target = target
 		return
 	}
-	file, err := os.Open(s.path(r.Path))
+	digest, size, err := digestOf(s.path(r.Path))
 	if err != nil {
 		s.vanished(r, err)
 		return
 	}
-	defer file.Close()
 	s.reads.Add(1)
-	digest := sha256.New()
-	size, err := io.Copy(digest, file)
-	if err != nil {
-		s.fail(r.Path, err)
-		return
-	}
-	r.Size = size
-	digest.Sum(r.Digest[:0])
+	r.Digest, r.Size = digest, size
 	r.unsettled = s.started.Sub(time.Unix(0, r.stamp.Time)) < settle
+}
+
+func digestOf(path string) (digest [sha256.Size]byte, size int64, err error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return digest, 0, err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	size, err = io.Copy(hash, file)
+	return [sha256.Size]byte(hash.Sum(nil)), size, err
 }
 
 func (s *scanner) vanished(r *record, err error) {

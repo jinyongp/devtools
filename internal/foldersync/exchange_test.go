@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -49,6 +50,9 @@ func sidesIn(t *testing.T, root string) *sides {
 	}
 }
 
+// putAt is the time of the last file that put made.
+var putAt atomic.Int64
+
 // put creates files from "path=content" and directories from "path/" words, and
 // deletes "-path".
 func put(t *testing.T, folder, files string) {
@@ -71,8 +75,12 @@ func put(t *testing.T, folder, files string) {
 			if err := os.WriteFile(full, []byte(content), 0644); err != nil {
 				t.Fatal(err)
 			}
-			// An old time keeps the test independent of the clock.
-			at := time.Now().Add(-time.Hour)
+			// An old time keeps the test independent of the clock, which on Windows
+			// stands still for up to 16 ms.
+			old := time.Now().Add(-time.Hour).UnixNano()
+			for last := putAt.Load(); !putAt.CompareAndSwap(last, max(last+int64(time.Millisecond), old)); last = putAt.Load() {
+			}
+			at := time.Unix(0, putAt.Load())
 			if err := os.Chtimes(full, at, at); err != nil {
 				t.Fatal(err)
 			}
@@ -891,6 +899,37 @@ func TestChangesDuringAnExchange(t *testing.T) {
 			if !strings.Contains(versions+" ", version+" ") {
 				t.Fatalf("step %d: %s is lost: %s", step, version, versions)
 			}
+		}
+	}
+}
+
+// TestTwoChangesWithinOneTick changes a file between the scan and the exchange so
+// shortly after another change that the file system reports the same state.
+func TestTwoChangesWithinOneTick(t *testing.T) {
+	folder := testfs.TempDir(t)
+	path := filepath.Join(folder, "file")
+	for _, age := range []time.Duration{0, time.Hour} {
+		if err := errors.Join(os.WriteFile(path, []byte("1"), 0644), os.Chtimes(path, time.Time{}, time.Now().Add(-age))); err != nil {
+			t.Fatal(err)
+		}
+		seen, err := newScanner(t.Context(), folder).selected(Rules{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := newApplier(folder, seen, false).unchanged("file"); err != nil {
+			t.Fatalf("the unchanged file counts as changed: %v", err)
+		}
+		if err := os.WriteFile(path, []byte("2"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen[0].stamp = StampOf(info)
+		// The file is not read again when it did not change for a while.
+		if _, err := newApplier(folder, seen, false).unchanged("file"); errors.Is(err, errChanged) != (age == 0) {
+			t.Fatalf("after %v: %v", age, err)
 		}
 	}
 }

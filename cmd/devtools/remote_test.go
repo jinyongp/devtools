@@ -103,11 +103,24 @@ func (p *place) try(input string, arguments ...string) (string, int) {
 	defer cancel()
 	command := exec.CommandContext(ctx, p.program, arguments...)
 	command.Dir, command.Env, command.Stdin = p.folder, p.env, strings.NewReader(input)
+	command.Cancel, command.WaitDelay = p.hangs, 5*time.Second
 	output, err := command.CombinedOutput()
 	if command.ProcessState == nil {
 		p.t.Fatal(err)
 	}
 	return string(output), command.ProcessState.ExitCode()
+}
+
+// hangs shows what runs for a command that does not end, and where its programs
+// wait.
+func (p *place) hangs() error {
+	output, _ := exec.Command("ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,args=").Output()
+	for line := range strings.Lines(string(output)) {
+		if strings.Contains(line, p.program) || strings.Contains(line, p.folder) {
+			p.t.Logf("%.200s", strings.TrimSpace(line))
+		}
+	}
+	return exec.Command("pkill", "-QUIT", "-f", p.program).Run()
 }
 
 func (p *place) devtools(input string, arguments ...string) {

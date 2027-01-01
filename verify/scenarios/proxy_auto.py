@@ -29,8 +29,32 @@ env.pop("DEVTOOLS_ISOLATED_ROOT", None)
 
 
 def command(*args, directory=root):
-    return subprocess.run([str(binary), "--isolated-root", str(state), *args],
-                          cwd=directory, env=env, text=True, capture_output=True, timeout=40)
+    argv = [str(binary), "--isolated-root", str(state), *args]
+    with subprocess.Popen(argv, cwd=directory, env=env, text=True, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as process:
+        try:
+            output, errors = process.communicate(timeout=40)
+        except subprocess.TimeoutExpired:
+            report_hang(process)
+            raise
+    return subprocess.CompletedProcess(argv, process.returncode, output, errors)
+
+
+def report_hang(process):
+    """Show what runs here, and where its Go programs wait, which SIGQUIT prints."""
+    listed = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,pgid=,stat=,command="], text=True, capture_output=True).stdout
+    lines = [line for line in listed.splitlines() if str(home) in line]
+    print("\n".join(lines), file=sys.stderr, flush=True)
+    for line in reversed(lines):  # A parent that ends takes its children along.
+        if str(binary) in line.split()[4]:
+            subprocess.run(["kill", "-QUIT", line.split()[0]])
+            time.sleep(.5)  # They share the output.
+    try:
+        output, errors = process.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        output, errors = process.communicate()
+    print(output, errors, file=sys.stderr, flush=True)
 
 
 def api(*args, error=None, directory=root):

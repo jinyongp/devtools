@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/jinyongp/devtools/internal/testfs"
 )
@@ -61,6 +62,19 @@ func session(shell, home, line string) int {
 	return command.ProcessState.ExitCode()
 }
 
+func eventually(t *testing.T, try func() error) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		err := try()
+		if err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestConnectToWindows(t *testing.T) {
 	program, err := os.Executable()
 	if err != nil {
@@ -105,9 +119,8 @@ func TestConnectToWindows(t *testing.T) {
 				}
 			}
 			for _, body := range []string{"", "MZ nothing"} {
-				if err := os.WriteFile(path, []byte(body), 0700); err != nil {
-					t.Fatal(err)
-				}
+				// The program of the last connection is about to end.
+				eventually(t, func() error { return os.WriteFile(path, []byte(body), 0700) })
 				if messages := connect(t, client); fmt.Sprint(messages) != "["+sending+"]" {
 					t.Fatal(messages)
 				}
@@ -124,7 +137,8 @@ func TestConnectToWindows(t *testing.T) {
 			}
 			t.Log(ready.Reason)
 			// The home directory cannot take it.
-			if err := errors.Join(os.RemoveAll(filepath.Join(home, ".local")), os.WriteFile(filepath.Join(home, ".local"), nil, 0600)); err != nil {
+			eventually(t, func() error { return os.RemoveAll(filepath.Join(home, ".local")) })
+			if err := os.WriteFile(filepath.Join(home, ".local"), nil, 0600); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := try(client); !errors.As(err, &ready) || !strings.HasPrefix(ready.Reason, "devtools could not be stored there: ") {

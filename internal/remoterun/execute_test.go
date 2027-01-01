@@ -115,8 +115,17 @@ func TestRefusedCommands(t *testing.T) {
 func TestStoppedAtAnyTime(t *testing.T) {
 	b := newBuilder(t)
 	seen := map[bool]int{}
+	// The first two are not stopped, and tell how long it takes here.
+	whole := time.Duration(0)
+	for i := range 2 {
+		began := time.Now()
+		if result, _, _, err := execute(t, b, folder(t), script("touch ran"), nil); err != nil || result.Code != 0 {
+			t.Fatalf("%d: %+v %v", i, result, err)
+		}
+		whole = time.Since(began)
+	}
 	for i := range 40 {
-		p := folder(t)
+		p, after := folder(t), whole*time.Duration(i)/30
 		run, err := p.Prepare(t.Context(), script("touch ran; exec sleep 20"))
 		if err != nil {
 			t.Fatal(err)
@@ -126,7 +135,7 @@ func TestStoppedAtAnyTime(t *testing.T) {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithCancelCause(t.Context())
-		time.AfterFunc(time.Duration(i)*2*time.Millisecond, func() { cancel(process.SignalError{Signal: syscall.SIGINT}) })
+		time.AfterFunc(after, func() { cancel(process.SignalError{Signal: syscall.SIGINT}) })
 		result, err := run.Execute(ctx, connection, nil, io.Discard, io.Discard)
 		run.Close()
 		b.forgotten()
@@ -134,11 +143,13 @@ func TestStoppedAtAnyTime(t *testing.T) {
 		var signal process.SignalError
 		// A shell can go on after a signal that came while "touch" ended.
 		if !result.Started && (len(found) > 0 || !errors.As(err, &signal)) || result.Started && (err != nil || result.Code != 130 && result.Code != 137) {
-			t.Fatalf("after %d ms: %+v, %v, %v", 2*i, result, err, found)
+			t.Fatalf("after %v: %+v, %v, %v", after, result, err, found)
 		}
 		seen[result.Started]++
 	}
-	t.Logf("%d started, %d did not", seen[true], seen[false])
+	if t.Logf("%d started, %d did not", seen[true], seen[false]); seen[true] == 0 || seen[false] == 0 {
+		t.Error("these moments are not around the start")
+	}
 }
 
 type writer func([]byte) error

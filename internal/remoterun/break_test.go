@@ -475,13 +475,24 @@ func (b *builder) collect(p Project, e Earlier) Collected {
 func TestKilledAtAnyTime(t *testing.T) {
 	b, p := newBuilder(t), folder(t)
 	seen := map[string]int{}
-	for i := range 40 {
+	// The first two are not killed, and tell how long it takes here.
+	whole := time.Duration(0)
+	for i := range 42 {
+		after := whole * time.Duration(i-2) / 36
 		c, runs := counted(b, i, fmt.Sprintf("sleep 0.1; echo %d > made; exit %d", i, i%3))
 		local := program(t, plan{Project: p.spot(), Arguments: c.Arguments, Home: b.home, Env: b.env})
 		if err := local.Start(); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(time.Duration(i) * 8 * time.Millisecond)
+		if i < 2 {
+			began := time.Now()
+			if _ = local.Wait(); local.ProcessState.ExitCode() != i%3 {
+				t.Fatal(local.ProcessState)
+			}
+			whole = time.Since(began)
+			continue
+		}
+		time.Sleep(after)
 		_, _ = local.Process.Kill(), local.Wait()
 		left, attended := p.Earlier(t.Context())
 		if len(left) > 1 || len(attended) != 0 {
@@ -495,7 +506,7 @@ func TestKilledAtAnyTime(t *testing.T) {
 				got = b.collect(p, e)
 			}
 			if what = fmt.Sprint("exists ", got.Exists); got.Exists && (got.Unknown || got.Code != i%3) || got.Exists != (runs() == 1) {
-				t.Fatalf("killed after %d ms: %+v, ran %d times", 8*i, got, runs())
+				t.Fatalf("killed after %v: %+v, ran %d times", after, got, runs())
 			}
 			// It arrives once.
 			if got := b.collect(p, e); got.Exists {
@@ -503,11 +514,13 @@ func TestKilledAtAnyTime(t *testing.T) {
 			}
 		}
 		if made, _ := os.ReadFile(filepath.Join(p.Folder, "made")); (string(made) == fmt.Sprintln(i)) != (runs() == 1) || runs() > 1 {
-			t.Fatalf("killed after %d ms: ran %d times, made %q", 8*i, runs(), made)
+			t.Fatalf("killed after %v: ran %d times, made %q", after, runs(), made)
 		}
 		seen[what]++
 	}
-	t.Log(seen)
+	if t.Log(seen); seen["exists true"] == 0 || seen["nothing is left"] == 0 {
+		t.Error("these moments are not around the command")
+	}
 	b.settled(p)
 }
 

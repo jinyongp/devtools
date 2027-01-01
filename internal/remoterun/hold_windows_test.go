@@ -18,11 +18,24 @@ import (
 func TestServerThatLetsNothingLeave(t *testing.T) {
 	b, p := newBuilder(t), folder(t)
 	b.env = append(b.env, staying+"=1")
+	const reason = "the SSH server or its shell ends every program with the connection"
 	result, output, _, err := execute(t, b, p, script("echo not reached"), nil)
-	if err == nil || !strings.Contains(err.Error(), "the SSH server or its shell ends every program with the connection") || result.Started || output != "" {
+	if err == nil || !strings.Contains(err.Error(), reason) || result.Started || output != "" {
 		t.Fatalf("%+v %v %q", result, err, output)
 	}
 	b.forgotten()
+	if answer, err := b.inspect(p); err == nil || !strings.Contains(err.Error(), reason) {
+		t.Fatalf("%+v %v", answer, err)
+	}
+}
+
+func (b *builder) inspect(p Project) (Inspection, error) {
+	b.t.Helper()
+	connection, err := b.connect(b.t.Context())
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return p.Inspect(b.t.Context(), connection, nil)
 }
 
 // TestCommandInAConsole has a terminal on the other side.
@@ -60,6 +73,9 @@ func TestShellsOfTheServer(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			b, p := overSSH(t), repository(t)
 			b.server.(*testssh.Server).Shell(t, shell)
+			if answer, err := b.inspect(p); err != nil || answer.Git == "" {
+				t.Fatalf("%+v %v", answer, err)
+			}
 			for range 2 {
 				began := time.Now()
 				c := script(`cat; git status --short; printf 'one\ntwo' > made; exit 7`)

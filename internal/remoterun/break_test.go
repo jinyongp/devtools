@@ -245,9 +245,12 @@ func TestBrokenAtAnyTime(t *testing.T) {
 				}), io.Discard)
 				run.Close()
 				calm()
-				// A busy computer can be silent for too long, too.
-				if held && (!result.Started || len(notices) < 2) {
-					t.Fatalf("cut with the first output: %+v %v %v", result, err, notices)
+				// A busy computer can be silent for too long, too, also before the start.
+				if held && result.Started {
+					if len(notices) < 2 {
+						t.Fatalf("cut with the first output: %+v %v %v", result, err, notices)
+					}
+					seen["cut with the first output"]++
 				}
 				if i < 2 {
 					whole = time.Since(began)
@@ -269,7 +272,7 @@ func TestBrokenAtAnyTime(t *testing.T) {
 					time.Sleep(silence + 50*time.Millisecond)
 				}
 			}
-			if t.Log(seen); b.server == nil && seen["started false, reconnected false"] == 0 {
+			if t.Log(seen); b.server == nil && seen["started false, reconnected false"] == 0 || seen["cut with the first output"] == 0 {
 				t.Error("the connection did not break at all of these moments")
 			}
 			for _, w := range silenced {

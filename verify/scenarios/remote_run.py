@@ -363,4 +363,7 @@ finally:
     if server:
         server.kill()
         server.wait()
+    # The sockets of the connections are outside the home directory.
+    data = hashlib.sha256(f'{os.getuid()}\0{home}/.local/share/devtools/remote'.encode()).hexdigest()
+    shutil.rmtree(f'/tmp/devtools-{data[:12]}', ignore_errors=True)
 print('remote run: installed CLI, real SSH server, lost connection, attach, stop and changes on both sides passed')

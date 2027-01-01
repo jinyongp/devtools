@@ -1,0 +1,211 @@
+//go:build !windows
+
+package remoterun
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/jinyongp/devtools/internal/process"
+	"github.com/jinyongp/devtools/internal/remote"
+	"github.com/jinyongp/devtools/internal/testfs"
+	"github.com/jinyongp/devtools/internal/testssh"
+)
+
+// The test binary plays devtools on the host, and the program in the terminal
+// here.
+func TestMain(m *testing.M) {
+	// The Git settings of this computer must not matter.
+	_, _ = os.Setenv("GIT_CONFIG_GLOBAL", os.DevNull), os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	if len(os.Args) > 1 && os.Args[1] == "__remote" {
+		if err := Main(context.Background(), os.Args[2:], "1.2.3", "c0ffee", os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "__client" {
+		os.Exit(runPlan(os.Args[2]))
+	}
+	os.Exit(m.Run())
+}
+
+const sender = "0123456789abcdef"
+
+// raceExit takes away the second that the race detector adds to the end of each
+// process.
+const raceExit = "GORACE=atexit_sleep_ms=0"
+
+// builder is a host. Without a client there is no network in between, and its
+// home has a place for devtools with this test in it.
+type builder struct {
+	t      testing.TB
+	home   string
+	env    []string
+	client *remote.Client
+}
+
+// overSSH returns a host behind the SSH server of the operating system.
+func overSSH(t testing.TB) *builder {
+	t.Helper()
+	server := testssh.Start(t, "SHELL=/bin/sh", "LANG=C", raceExit)
+	c := &remote.Client{
+		Name: "builder", Address: server.Address, SSH: server.Command, Sockets: remote.SocketDirectory(server.Directory),
+		Build: remote.Build{Version: "1.2.3", Commit: "c0ffee", Cache: testfs.TempDir(t), Sender: sender},
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(c.Sockets) })
+	return &builder{t: t, home: server.Home, client: c}
+}
+
+func newBuilder(t testing.TB) *builder {
+	t.Helper()
+	b := &builder{t: t, home: testfs.TempDir(t)}
+	b.env = []string{"HOME=" + b.home, "SHELL=/bin/sh", "USER=builder", "PATH=" + os.Getenv("PATH"), "LANG=C", raceExit}
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory := filepath.Join(b.root(), "bin", "build")
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(program, filepath.Join(directory, "devtools")); err != nil {
+		copied, err := os.ReadFile(program)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(directory, "devtools"), copied, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return b
+}
+
+func (b *builder) root() string { return filepath.Join(b.home, remote.Home) }
+
+// pipe is a connection to devtools on a builder.
+type pipe struct {
+	io.Reader
+	io.WriteCloser
+	command *exec.Cmd
+}
+
+func (p *pipe) Close() {
+	_ = p.WriteCloser.Close()
+	_ = p.command.Wait()
+}
+
+func (b *builder) connect(ctx context.Context) (Connection, error) {
+	if b.client != nil {
+		return b.client.Connect(ctx)
+	}
+	command := exec.Command(filepath.Join(b.root(), "bin/build/devtools"), "__remote", "serve", sender)
+	command.Env, command.Dir, command.Stderr = b.env, b.home, os.Stderr
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	in, err := command.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	out, err := command.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := command.Start(); err != nil {
+		return nil, err
+	}
+	// The first line tells about the system.
+	for next := []byte{0}; next[0] != '\n'; {
+		if _, err := out.Read(next); err != nil {
+			return nil, err
+		}
+	}
+	return &pipe{out, in, command}, nil
+}
+
+// plan is what the program in the terminal runs.
+type plan struct {
+	Local   bool
+	Home    string
+	Env     []string
+	Client  *remote.Client
+	Project Project
+	// Arguments run in Directory.
+	Arguments []string
+	Directory string
+	Values    []Value
+}
+
+// runPlan runs a plan as devtools does, here or on the builder.
+func runPlan(text string) int {
+	var p plan
+	if err := json.Unmarshal([]byte(text), &p); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 99
+	}
+	ctx, stop := signalContext()
+	defer stop()
+	if p.Local {
+		code, failure := process.Execute(ctx, p.Arguments, filepath.Join(p.Project.Folder, p.Directory), os.Environ(), os.Stdin, os.Stdout, os.Stderr)
+		if failure != nil {
+			fmt.Fprintln(os.Stderr, failure.Message)
+			return failure.ExitCode
+		}
+		return code
+	}
+	b := &builder{home: p.Home, env: p.Env, client: p.Client}
+	run, err := p.Project.Prepare(ctx, Command{Name: "test", Arguments: p.Arguments, Directory: p.Directory, Environment: os.Environ(), Values: p.Values})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 98
+	}
+	defer run.Close()
+	connection, err := b.connect(ctx)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 97
+	}
+	result, err := run.Execute(ctx, connection, os.Stdin, os.Stdout, os.Stderr)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 96
+	}
+	return result.Code
+}
+
+// folder is a project here.
+func folder(t testing.TB) Project {
+	t.Helper()
+	directory := testfs.TempDir(t)
+	p := Project{Folder: filepath.Join(directory, "my project"), Private: filepath.Join(directory, "private"), Kept: filepath.Join(directory, "kept"), Host: "builder", Exclude: []string{"ignored/"}}
+	if err := os.Mkdir(p.Folder, 0755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func execute(t testing.TB, b *builder, p Project, c Command, in io.Reader) (Result, string, string, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	run, err := p.Prepare(ctx, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer run.Close()
+	connection, err := b.connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, diagnostic bytes.Buffer
+	result, err := run.Execute(ctx, connection, in, &out, &diagnostic)
+	return result, out.String(), diagnostic.String(), err
+}

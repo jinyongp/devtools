@@ -11,7 +11,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -279,7 +278,7 @@ func (c *copied) copyLarge(l large, files foldersync.Files) error {
 // serve Git LFS, which needs them to bring a changed file back.
 func (c *copied) storeLarge(s *wire.Stream, list []large, files foldersync.Files) error {
 	err := c.receiveLarge(s, sentLarge(list))
-	if _, missing := exec.LookPath("git-lfs"); missing != nil {
+	if len(programs(c.search, "git-lfs")) == 0 {
 		return err
 	}
 	for _, l := range list {

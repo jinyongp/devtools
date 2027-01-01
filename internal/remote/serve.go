@@ -14,9 +14,16 @@ import (
 	"github.com/jinyongp/devtools/internal/maintenance"
 )
 
+// Program is devtools on a host.
+type Program struct {
+	Version, Commit string
+	// Serve answers what the sender asks for. It ends with the connection.
+	Serve func(ctx context.Context, sender string, connection io.ReadWriter) error
+}
+
 // Main runs devtools on the host. The script of this package starts it.
-func Main(ctx context.Context, arguments []string, version, commit string, in io.Reader, out io.Writer) error {
-	build := Build{Version: version, Commit: commit}
+func (p Program) Main(ctx context.Context, arguments []string, in io.Reader, out io.Writer) error {
+	build := Build{Version: p.Version, Commit: p.Commit}
 	switch {
 	case len(arguments) == 2 && arguments[0] == "check":
 		if arguments[1] != build.stamp() {
@@ -24,17 +31,17 @@ func Main(ctx context.Context, arguments []string, version, commit string, in io
 		}
 		return nil
 	case len(arguments) == 2 && arguments[0] == "serve" && senderID.MatchString(arguments[1]):
-		return serve(ctx, build, arguments[1], in, out)
+		return p.serve(ctx, build, arguments[1], in, out)
 	}
 	return errors.New("invalid arguments")
 }
 
-func serve(ctx context.Context, build Build, sender string, in io.Reader, out io.Writer) error {
+func (p Program) serve(ctx context.Context, build Build, sender string, in io.Reader, out io.Writer) error {
 	executable, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	release, err := hold(ctx, filepath.Dir(executable), sender)
+	release, err := Hold(ctx, filepath.Dir(executable), sender)
 	if err != nil {
 		return err
 	}
@@ -47,12 +54,14 @@ func serve(ctx context.Context, build Build, sender string, in io.Reader, out io
 		return err
 	}
 	tidy(ctx, filepath.Dir(executable), sender)
-	_, err = io.Copy(io.Discard, in)
-	return err
+	return p.Serve(ctx, sender, struct {
+		io.Reader
+		io.Writer
+	}{in, out})
 }
 
-// hold keeps a build on the host while it runs and notes who sent it.
-func hold(ctx context.Context, directory, sender string) (func(), error) {
+// Hold keeps a build on the host while it runs and notes who sent it.
+func Hold(ctx context.Context, directory, sender string) (func(), error) {
 	release, err := maintenance.LockShared(ctx, filepath.Join(directory, "lock"))
 	if err != nil {
 		return nil, err

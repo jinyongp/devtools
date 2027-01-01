@@ -240,7 +240,7 @@ func (c *Client) start(ctx context.Context, identity string, wait time.Duration,
 	defer func() {
 		stop()
 		if err != nil {
-			s.Close()
+			s.end()
 			if ctx.Err() != nil {
 				err = ctx.Err()
 			}
@@ -383,8 +383,15 @@ func (s *Session) begin() error {
 func (s *Session) Read(b []byte) (int, error)  { return s.out.Read(b) }
 func (s *Session) Write(b []byte) (int, error) { return s.in.Write(b) }
 
-// Close ends the session. The connection stays open for the next one.
+// Close ends the session. The connection stays open for the next one. ssh ends
+// after the other side did, which would take another round trip to wait for.
 func (s *Session) Close() {
+	_ = s.in.Close()
+	go s.end()
+}
+
+// end closes the session and waits for both sides.
+func (s *Session) end() {
 	_ = s.in.Close()
 	select {
 	case <-s.ended:

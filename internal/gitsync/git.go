@@ -19,6 +19,8 @@ import (
 type git struct {
 	path string
 	env  []string
+	// search is the search path for the programs that Git starts.
+	search string
 }
 
 // Missing tells why there is no usable Git on a side.
@@ -29,17 +31,34 @@ func (m Missing) Error() string { return string(m) }
 // oldest is the first version with everything that is used here.
 var oldest = [2]int{2, 25}
 
-func findGit(ctx context.Context) (*git, error) {
-	path, err := exec.LookPath("git")
-	if err != nil {
+// findGit looks for Git in the search path of this process, and then in the one
+// that other returns.
+func findGit(ctx context.Context, other func() string) (*git, error) {
+	g, err := gitIn(ctx, os.Getenv("PATH"))
+	if missing := Missing(""); other == nil || !errors.As(err, &missing) {
+		return g, err
+	}
+	if path := other(); path != "" {
+		return gitIn(ctx, path)
+	}
+	return nil, err
+}
+
+func gitIn(ctx context.Context, search string) (*git, error) {
+	path := ""
+	for _, found := range programs(search, "git") {
+		// Without the developer tools, this program of macOS only opens a window
+		// that offers to install them.
+		if runtime.GOOS == "darwin" && found == "/usr/bin/git" && exec.CommandContext(ctx, "/usr/bin/xcode-select", "-p").Run() != nil {
+			continue
+		}
+		path = found
+		break
+	}
+	if path == "" {
 		return nil, Missing("Git is not installed")
 	}
-	// Without the developer tools, this program of macOS only opens a window that
-	// offers to install them.
-	if runtime.GOOS == "darwin" && path == "/usr/bin/git" && exec.CommandContext(ctx, "/usr/bin/xcode-select", "-p").Run() != nil {
-		return nil, Missing("Git is not installed")
-	}
-	g := &git{path: path, env: gitEnvironment(os.Environ())}
+	g := &git{path: path, search: search, env: gitEnvironment(append(os.Environ(), "PATH="+search))}
 	output, err := run(ctx, g.command(ctx, "", "version"), nil)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -52,6 +71,17 @@ func findGit(ctx context.Context) (*git, error) {
 		return nil, Missing(fmt.Sprintf("Git %s is too old, %d.%d or newer is needed", version, oldest[0], oldest[1]))
 	}
 	return g, nil
+}
+
+// programs returns the files with a name in a search path.
+func programs(search, name string) []string {
+	found := []string{}
+	for _, directory := range filepath.SplitList(search) {
+		if path, err := exec.LookPath(filepath.Join(directory, name)); err == nil && filepath.IsAbs(path) {
+			found = append(found, path)
+		}
+	}
+	return found
 }
 
 func versionOf(text string) (major, minor int) {

@@ -19,7 +19,7 @@ import (
 	"github.com/jinyongp/devtools/internal/privilege"
 	"github.com/jinyongp/devtools/internal/process"
 	"github.com/jinyongp/devtools/internal/proxy"
-	"github.com/jinyongp/devtools/internal/remote"
+	"github.com/jinyongp/devtools/internal/remoterun"
 	"github.com/jinyongp/devtools/internal/services"
 	"github.com/jinyongp/devtools/internal/truststore"
 	"github.com/jinyongp/devtools/internal/vault"
@@ -30,6 +30,7 @@ var version = "dev"
 var commit = "unknown"
 
 func main() {
+	remoterun.Enter()
 	if len(os.Args) == 2 && os.Args[1] == "__resume-installation" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		defer stop()
@@ -41,7 +42,7 @@ func main() {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		defer stop()
 		version, commit := buildVersion()
-		if err := remote.Main(ctx, os.Args[2:], version, commit, os.Stdin, os.Stdout); err != nil {
+		if err := remoterun.Main(ctx, os.Args[2:], version, commit, os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

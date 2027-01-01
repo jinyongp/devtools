@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -38,7 +39,11 @@ func TestMain(m *testing.M) {
 			fmt.Fprintln(os.Stderr, "unknown version")
 			os.Exit(1)
 		}
-		if err := Main(ctx, os.Args[2:], found[1], "c0ffee", os.Stdin, os.Stdout); err != nil {
+		program := Program{Version: found[1], Commit: "c0ffee", Serve: func(_ context.Context, _ string, connection io.ReadWriter) error {
+			_, err := io.Copy(io.Discard, connection)
+			return err
+		}}
+		if err := program.Main(ctx, os.Args[2:], os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

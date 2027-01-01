@@ -79,7 +79,14 @@ func ValidUUID(value string) bool {
 	return true
 }
 
+// GuidanceRoot, when set, tells the isolation root for commands that the user
+// types. They are typed on another computer when devtools runs for one.
+var GuidanceRoot func(root string) string
+
 func (a Action) Remedy(c InvocationContext) Remedy {
+	if GuidanceRoot != nil {
+		c.IsolatedRoot = GuidanceRoot(c.IsolatedRoot)
+	}
 	r := Remedy{Argv: append([]string{}, a.Argv...), RequiredInputs: append([]string{}, a.RequiredInputs...), Message: a.Message, Effect: a.Effect, Relation: a.Relation}
 	if intent := a.Intent; intent != nil {
 		r.Argv = append([]string{"devtools"}, strings.Fields(intent.Command)...)
@@ -134,14 +141,28 @@ type ActionResolver func([]string) *Error
 // nested in typed doctor reports and successful workflow results. Unmarked,
 // discovery, destination, and external actions never inherit the caller store.
 func BindGuidance(value any, c InvocationContext, resolvers ...ActionResolver) any {
-	if value == nil {
-		return nil
-	}
-	remedyType := reflect.TypeOf(Remedy{})
 	var resolver ActionResolver
 	if len(resolvers) > 0 {
 		resolver = resolvers[0]
 	}
+	return eachRemedy(value, c, func(r Remedy, scope InvocationContext) Remedy { return prepareAction(r, scope, resolver) })
+}
+
+// ScopeGuidance binds actions to the caller store only. It is for an error that
+// another devtools process renders, which cannot know what each action means.
+func ScopeGuidance(value any, c InvocationContext) any {
+	return eachRemedy(value, c, func(r Remedy, scope InvocationContext) Remedy {
+		bound := Action{Argv: r.Argv, RequiredInputs: r.RequiredInputs, Relation: r.Relation}.Remedy(scope)
+		r.Argv, r.RequiredInputs = bound.Argv, bound.RequiredInputs
+		return r
+	})
+}
+
+func eachRemedy(value any, c InvocationContext, change func(Remedy, InvocationContext) Remedy) any {
+	if value == nil {
+		return nil
+	}
+	remedyType := reflect.TypeOf(Remedy{})
 	var bind func(reflect.Value, InvocationContext) reflect.Value
 	bind = func(v reflect.Value, scope InvocationContext) reflect.Value {
 		if !v.IsValid() {
@@ -149,7 +170,7 @@ func BindGuidance(value any, c InvocationContext, resolvers ...ActionResolver) a
 		}
 		if v.Type() == remedyType {
 			r := v.Interface().(Remedy)
-			return reflect.ValueOf(prepareAction(r, scope, resolver))
+			return reflect.ValueOf(change(r, scope))
 		}
 		switch v.Kind() {
 		case reflect.Interface:
@@ -172,7 +193,7 @@ func BindGuidance(value any, c InvocationContext, resolvers ...ActionResolver) a
 					for key, value := range m {
 						out[key] = value
 					}
-					prepared := prepareAction(r, scope, resolver)
+					prepared := change(r, scope)
 					for key, value := range diagnosticObject(prepared) {
 						out[key] = value
 					}

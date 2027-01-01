@@ -143,7 +143,7 @@ func (s *sides) sync() Result {
 	return result
 }
 
-var installed = sync.OnceValues(func() (*git, error) { return findGit(context.Background()) })
+var installed = sync.OnceValues(func() (*git, error) { return findGit(context.Background(), nil) })
 
 // describe shows everything that Git tells about a repository.
 func (p *project) describe() string {

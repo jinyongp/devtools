@@ -15,6 +15,8 @@ import (
 // belongs to one sending folder.
 type Remote struct {
 	Directory string
+	// Name is the last part of the path of the copy.
+	Name string
 	// Tracked lists the files that Git manages in the repositories of the copy. It
 	// is nil when there is no Git.
 	Tracked func(repositories []Repository) ([]string, error)
@@ -29,7 +31,7 @@ type Remote struct {
 }
 
 // Folder is where commands run.
-func (r Remote) Folder() string { return filepath.Join(r.Directory, "files") }
+func (r Remote) Folder() string { return filepath.Join(r.Directory, "files", r.Name) }
 
 // Existing returns the given paths that exist now.
 func (r Remote) Existing(paths []string) []string {
@@ -116,7 +118,7 @@ func (e *remoteExchange) prepare() (state, error) {
 	if !exists(folder) {
 		// Without the files the remembered state would look like deleted files.
 		e.kept = stored{}
-		if err := os.Mkdir(folder, 0700); err != nil {
+		if err := os.MkdirAll(folder, 0700); err != nil {
 			return state{}, err
 		}
 	}

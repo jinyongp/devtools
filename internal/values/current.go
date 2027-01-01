@@ -51,11 +51,21 @@ func CurrentStore(directory, profile string) ModernStore {
 	}}
 }
 
+// Elsewhere reads the values of an execution from another computer when root is
+// not where they are, and reports whether it did. nil means that devtools does
+// not run for another computer.
+var Elsewhere func(ctx context.Context, root, profile, env string, inject bool, selection string) (*Snapshot, bool, *protocol.Error)
+
 // CaptureCurrent selects the storage/session flow before preparing one actual
 // execution. It never initializes protection or prompts from an agent command.
 func CaptureCurrent(ctx context.Context, root, profile, env string, inject bool, now time.Time, selection ...string) (*Snapshot, *protocol.Error) {
 	if !project.ValidProfile(profile) {
 		return nil, protocol.NewError("invalid_argument", "Invalid profile identifier.", 2, nil)
+	}
+	if Elsewhere != nil {
+		if snapshot, elsewhere, failure := Elsewhere(ctx, root, profile, env, inject, append(selection, "")[0]); elsewhere {
+			return snapshot, failure
+		}
 	}
 	directory := filepath.Join(root, "vault")
 	if _, err := (vault.KeyFileStore{Directory: directory}).Read(); err != nil {

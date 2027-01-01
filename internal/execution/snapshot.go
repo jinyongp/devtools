@@ -355,6 +355,18 @@ func Materialize(ctx context.Context, snapshot *AuthenticatedSnapshot, dependenc
 }
 func PrepareInput(ctx context.Context, command Command, dependencies Dependencies, parent []string, options PlanOptions) (prepared Prepared, failure *protocol.Error) {
 	command.Invocation.IsolatedRoot = dependencies.IsolatedRoot
+	if values.Elsewhere != nil && dependencies.SelectedSnapshot != nil && command.NeedsValues() {
+		// Another computer may be out of reach for longer than a preparation
+		// takes.
+		selection := options.Selection
+		if selection == "" {
+			selection = command.Selection
+		}
+		snapshot, e := dependencies.SelectedSnapshot(ctx, command.Project.Profile, command.Env, command.Inject, selection)
+		dependencies.SelectedSnapshot = func(context.Context, string, string, bool, string) (*values.Snapshot, *protocol.Error) {
+			return snapshot, e
+		}
+	}
 	plan, e := ResolvePlan(command, parent, options)
 	if e != nil {
 		return Prepared{}, e

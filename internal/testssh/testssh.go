@@ -101,7 +101,6 @@ func freePort(t testing.TB) string {
 func (s *Server) run(daemon, port string) bool {
 	s.command = exec.Command(daemon, "-D", "-e", "-f", filepath.Join(s.Directory, "sshd_config"), "-p", port)
 	s.command.Stderr = &s.log
-	// Sessions are in the group of the server, so Stop ends them too.
 	s.command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	s.command.WaitDelay = time.Second
 	if s.command.Start() != nil {
@@ -118,10 +117,14 @@ func (s *Server) run(daemon, port string) bool {
 	return false
 }
 
-// Stop ends the server.
+// Stop ends the server and its connections. That also ends the ssh processes
+// which keep a connection for later commands.
 func (s *Server) Stop() {
 	if s.command == nil || s.command.Process == nil {
 		return
+	}
+	for _, id := range s.Sessions() {
+		_ = syscall.Kill(id, syscall.SIGKILL)
 	}
 	_ = s.command.Process.Kill()
 	_ = s.command.Wait()

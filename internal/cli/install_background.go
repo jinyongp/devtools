@@ -13,6 +13,7 @@ import (
 	"github.com/jinyongp/devtools/internal/installstorage"
 	"github.com/jinyongp/devtools/internal/maintenance"
 	"github.com/jinyongp/devtools/internal/process"
+	"github.com/jinyongp/devtools/internal/remoterun"
 	"github.com/jinyongp/devtools/internal/tasks"
 	"github.com/jinyongp/devtools/internal/versionrange"
 )
@@ -34,7 +35,7 @@ func (a *App) canResumeInstall(receipt installationReceipt) bool {
 // same per-root gate and the existing domain receipts.
 func (a *App) scheduleInstallation(ctx context.Context) {
 	version, _, _ := strings.Cut(a.build, "/")
-	if !versionrange.Observed(version) || ctx.Err() != nil {
+	if !versionrange.Observed(version) || ctx.Err() != nil || remoterun.Inside() {
 		return
 	}
 	dirs, err := a.currentPaths()

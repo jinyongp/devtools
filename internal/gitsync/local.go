@@ -111,7 +111,7 @@ type item struct {
 
 // Begin starts an exchange. ctx ends with the exchange.
 func (l Local) Begin(ctx context.Context) *Exchange {
-	return &Exchange{Local: l, ctx: ctx, store: store{filepath.Join(l.Private, "git")}, find: sync.OnceValues(func() (*git, error) { return findGit(ctx) })}
+	return &Exchange{Local: l, ctx: ctx, store: store{filepath.Join(l.Private, "git")}, find: sync.OnceValues(func() (*git, error) { return findGit(ctx, nil) })}
 }
 
 // Open reads the repository at a root in the folder. It is the Open function of

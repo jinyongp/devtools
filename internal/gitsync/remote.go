@@ -26,6 +26,9 @@ type Remote struct {
 	// Idle reports that no command runs in the copy, so that a lock there was
 	// left behind.
 	Idle func() bool
+	// Path returns another search path for Git when this process finds none. Only
+	// a login can set the one that the user has.
+	Path func() string
 	// Settled returns the files once they are in place.
 	Settled func(ctx context.Context) (foldersync.Files, error)
 }
@@ -97,7 +100,7 @@ type Service struct {
 
 // Begin starts an exchange. ctx ends with it.
 func (r Remote) Begin(ctx context.Context) *Service {
-	return &Service{Remote: r, ctx: ctx, find: sync.OnceValues(func() (*git, error) { return findGit(ctx) }), copies: map[string]*copied{}}
+	return &Service{Remote: r, ctx: ctx, find: sync.OnceValues(func() (*git, error) { return findGit(ctx, r.Path) }), copies: map[string]*copied{}}
 }
 
 // Serve answers the exchange.

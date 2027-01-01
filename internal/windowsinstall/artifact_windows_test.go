@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jinyongp/devtools/internal/releasefile"
 )
 
 func TestWindowsInstallerChildIgnoresPresentationPreference(t *testing.T) {
@@ -63,7 +65,7 @@ func TestWindowsInstallArtifactRejectsUnsafeArchivesAndChecksums(t *testing.T) {
 			if err = writer.Close(); err != nil {
 				t.Fatal(err)
 			}
-			sum := checksum(archive.Bytes())
+			sum := releasefile.Checksum(archive.Bytes())
 			sumName := name
 			if kind == "checksum" {
 				sum = strings.Repeat("0", 64)
@@ -122,7 +124,7 @@ func TestWindowsInstallRealPackageIdentityAndWrongCPU(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := readBounded(member, maxImage)
+	body, err := releasefile.ReadBounded(member, releasefile.MaxImage)
 	member.Close()
 	if err != nil {
 		t.Fatal(err)

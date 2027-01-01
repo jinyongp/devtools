@@ -17,6 +17,7 @@ import (
 	"github.com/jinyongp/devtools/internal/installstorage"
 	"github.com/jinyongp/devtools/internal/platformfs"
 	"github.com/jinyongp/devtools/internal/process"
+	"github.com/jinyongp/devtools/internal/releasefile"
 	"golang.org/x/sys/windows"
 )
 
@@ -127,11 +128,11 @@ func (e *engine) inspect(name string) (proof, bool, error) {
 	if err != nil {
 		return proof{}, false, err
 	}
-	body, err := readBounded(file, maxImage)
+	body, err := releasefile.ReadBounded(file, releasefile.MaxImage)
 	if err != nil {
 		return proof{}, false, err
 	}
-	result.SHA256 = checksum(body)
+	result.SHA256 = releasefile.Checksum(body)
 	return result, true, nil
 }
 func sameFile(a, b proof) bool {
@@ -362,7 +363,7 @@ func (e *engine) stage(ctx context.Context, j *journal, target string, body []by
 	if err != nil {
 		return err
 	}
-	p.SHA256 = checksum(body)
+	p.SHA256 = releasefile.Checksum(body)
 	j.Stages[target] = p
 	if err = e.writeJSON(ctx, journalName, j); err != nil {
 		return err

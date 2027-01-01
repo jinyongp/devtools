@@ -14,6 +14,7 @@ import (
 	"github.com/jinyongp/devtools/internal/location"
 	"github.com/jinyongp/devtools/internal/platformfs"
 	"github.com/jinyongp/devtools/internal/progress"
+	"github.com/jinyongp/devtools/internal/releasefile"
 	"golang.org/x/sys/windows"
 )
 
@@ -38,7 +39,7 @@ func Bootstrap(ctx context.Context, options Options) (*Result, error) {
 			return nil, "", err
 		}
 		defer file.Close()
-		body, err := readBounded(file, maxImage)
+		body, err := releasefile.ReadBounded(file, releasefile.MaxImage)
 		return body, options.Version, err
 	})
 }
@@ -199,7 +200,7 @@ func apply(ctx context.Context, options Options, invoked string, load func(conte
 // DecodeBootstrap never accepts unknown fields or a second JSON value.
 func DecodeBootstrap(reader io.Reader) (Options, error) {
 	var options Options
-	body, err := readBounded(reader, 4096)
+	body, err := releasefile.ReadBounded(reader, 4096)
 	if err != nil {
 		return options, err
 	}

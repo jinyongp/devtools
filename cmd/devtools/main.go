@@ -19,6 +19,7 @@ import (
 	"github.com/jinyongp/devtools/internal/privilege"
 	"github.com/jinyongp/devtools/internal/process"
 	"github.com/jinyongp/devtools/internal/proxy"
+	"github.com/jinyongp/devtools/internal/remote"
 	"github.com/jinyongp/devtools/internal/services"
 	"github.com/jinyongp/devtools/internal/truststore"
 	"github.com/jinyongp/devtools/internal/vault"
@@ -34,6 +35,16 @@ func main() {
 		defer stop()
 		version, commit := buildVersion()
 		cli.RunInstallationWorker(ctx, version, commit)
+		return
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "__remote" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		defer stop()
+		version, commit := buildVersion()
+		if err := remote.Main(ctx, os.Args[2:], version, commit, os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		return
 	}
 	if len(os.Args) == 4 && os.Args[1] == "__values-restart" {

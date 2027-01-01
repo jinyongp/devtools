@@ -290,7 +290,7 @@ func (r *repository) append(text string) error {
 	if err != nil {
 		return err
 	}
-	return replaceFile(path, append(settings, text...))
+	return r.replace(path, append(settings, text...))
 }
 
 // fill makes the repository in a directory without a name yet.
@@ -318,7 +318,7 @@ func (x *Exchange) fill(r *repository, s *wire.Stream, m made) error {
 	}
 	for _, name := range sentFiles {
 		if data := ask.Setup.file(name); data != nil {
-			if err := replaceFile(filepath.Join(r.directory, filepath.FromSlash(name)), data); err != nil {
+			if err := r.replace(filepath.Join(r.directory, filepath.FromSlash(name)), data); err != nil {
 				return err
 			}
 		}

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 
 	"github.com/jinyongp/devtools/internal/platformfs"
@@ -47,7 +46,8 @@ func loadStored(path string) stored {
 }
 
 func (s stored) save(path string, flush bool) error {
-	file, err := os.CreateTemp(filepath.Dir(path), ".state-*")
+	// An interrupted exchange can have left one.
+	file, err := os.OpenFile(path+".new", os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}

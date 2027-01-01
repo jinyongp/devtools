@@ -2,9 +2,11 @@ package gitsync
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -303,12 +305,48 @@ func TestLocks(t *testing.T) {
 	})
 }
 
+// TestLeftBehindAfterTheLastChange covers a process that ended when everything was
+// in place. The next exchange has nothing to change.
+func TestLeftBehindAfterTheLastChange(t *testing.T) {
+	t.Parallel()
+	s := sent(t)
+	// The lock of another exchange stays.
+	other := filepath.Join(s.folder, ".git", "shallow.lock")
+	for path, owner := range map[string]string{s.folder: filepath.Join(s.private, "lock"), s.there.folder: filepath.Join(s.copy, "git-lock")} {
+		r := &repository{owner: owner, common: filepath.Join(path, ".git")}
+		for _, name := range []string{"index.lock", "refs/stash.lock", "shallow.lock", filepath.Base(r.temporary())} {
+			if err := os.WriteFile(filepath.Join(r.common, name), []byte(lockMark+owner), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := os.WriteFile(other, []byte(lockMark+filepath.Join(s.private, "kcol")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.sync()
+	for _, side := range []*project{s.project, s.there} {
+		side.lines("write x=next", "stash push --quiet")
+	}
+	left := []string{}
+	for _, folder := range []string{s.folder, s.there.folder} {
+		_ = filepath.WalkDir(filepath.Join(folder, ".git"), func(path string, item fs.DirEntry, err error) error {
+			if err == nil && (strings.HasSuffix(path, ".lock") || strings.HasPrefix(item.Name(), ".devtools-")) {
+				left = append(left, path)
+			}
+			return err
+		})
+	}
+	if !slices.Equal(left, []string{other}) {
+		t.Fatalf("%q was left behind", left)
+	}
+}
+
 // TestLockNamesItsOwner looks at the lock while an exchange takes it. One that is
 // killed at any moment must not leave a lock that seems to belong to Git.
 func TestLockNamesItsOwner(t *testing.T) {
 	t.Parallel()
-	r := &repository{owner: "owner"}
-	path := filepath.Join(t.TempDir(), "index")
+	r := &repository{owner: "owner", common: t.TempDir()}
+	path := filepath.Join(r.common, "index")
 	done := make(chan error)
 	go func() {
 		var err error

@@ -147,6 +147,7 @@ func (x *Exchange) Open(root string) (foldersync.Repository, []string, error) {
 			i.index = name
 		}
 	}
+	i.tidy()
 	var setupErr error
 	wait := sync.WaitGroup{}
 	wait.Go(func() { i.setup, patterns, setupErr = i.repository.setup(x.ctx) })
@@ -512,7 +513,7 @@ func (i *item) shorten(ctx context.Context, there []byte) error {
 		return err
 	}
 	now = append(now, strings.Join(added, "\n")+"\n"...)
-	if err := replaceFile(path, now); err != nil {
+	if err := i.replace(path, now); err != nil {
 		return err
 	}
 	i.setup.set(shallowName, now)

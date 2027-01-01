@@ -78,7 +78,7 @@ func TestKilledExchange(t *testing.T) {
 			compare(t, "the new repository", s.in("library").describe(), s.there.in("library").describe())
 			s.in("library").sound()
 			err := filepath.WalkDir(filepath.Dir(s.folder), func(path string, item fs.DirEntry, err error) error {
-				if err == nil && strings.HasSuffix(path, ".lock") {
+				if err == nil && (strings.HasSuffix(path, ".lock") || strings.HasPrefix(item.Name(), ".devtools-")) {
 					t.Errorf("%s was left behind", path)
 				}
 				return err

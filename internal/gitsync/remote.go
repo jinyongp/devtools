@@ -247,6 +247,7 @@ func (s *Service) open(ask request) (*copied, error) {
 		c.repository = s.repository(s.git, known)
 		if _, err := os.Lstat(filepath.Join(c.directory, "HEAD")); err == nil {
 			c.known = known
+			c.tidy()
 			return c, c.refresh(s.ctx)
 		}
 	}
@@ -342,7 +343,7 @@ func (s *Service) create(c *copied, ask request) error {
 	}
 	c.known = &remembered{Root: ask.Root, Directory: ask.Directory, Format: c.format, Initial: string(initial)}
 	// The first commit can have missing parents.
-	return replaceFile(filepath.Join(directory, shallowName), ask.Setup.file(shallowName))
+	return c.replace(filepath.Join(directory, shallowName), ask.Setup.file(shallowName))
 }
 
 // finish puts the offers in place. It reports whether the other side goes on.

@@ -113,13 +113,13 @@ func (s store) save(value *remembered, staged *index, format string) error {
 		for i := range plain.entries {
 			plain.entries[i].stat = fileStat{}
 		}
-		if err := replaceFile(s.index(value), plain.encode(format)); err != nil {
+		if err := replaceBy(path+".new", s.index(value), plain.encode(format)); err != nil {
 			return err
 		}
 	} else if old.Setup == value.Setup && old.State.name() == value.State.name() && old.Directory == value.Directory && slices.Equal(old.Hidden, value.Hidden) && old.Initial == value.Initial {
 		return nil
 	}
-	file, err := newFile(path)
+	file, err := newFile(path + ".new")
 	if err != nil {
 		return err
 	}

@@ -106,7 +106,10 @@ func (l Local) Prepare(ctx context.Context, request Request) (*Exchange, error) 
 		return nil, err
 	}
 	x := &Exchange{Local: l, request: request, unlock: unlock, file: filepath.Join(l.Private, "state")}
-	if err := x.read(ctx); err != nil {
+	if err = clean(l.Private); err == nil {
+		err = x.read(ctx)
+	}
+	if err != nil {
 		x.Close()
 		return nil, err
 	}

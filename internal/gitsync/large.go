@@ -233,21 +233,29 @@ func (r *repository) addLarge(name string, fill func(file *os.File) error) error
 	if _, err := os.Stat(path); err == nil {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0777); err != nil {
+	// Git LFS keeps incomplete files here and removes old ones with such a name.
+	temporary := filepath.Join(filepath.Dir(r.largeDirectory()), "tmp", name+"-"+r.tag())
+	if err := firstError(os.MkdirAll(filepath.Dir(path), 0777), os.MkdirAll(filepath.Dir(temporary), 0777)); err != nil {
 		return err
 	}
-	file, err := newFile(path)
+	file, err := newFile(temporary)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(file.Name())
+	defer os.Remove(temporary)
 	if err := firstError(fill(file), file.Close()); err != nil {
 		if errors.Is(err, errOther) {
 			return nil
 		}
 		return err
 	}
-	return platformfs.Rename(file.Name(), path)
+	if err := platformfs.Rename(temporary, path); err != nil {
+		// Git LFS removes incomplete files of content that came in meanwhile.
+		if _, missing := os.Stat(path); missing != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // copyLarge takes the content from a file that the exchange put in place.

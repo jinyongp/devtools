@@ -82,6 +82,19 @@ func TestKilledExchange(t *testing.T) {
 			if result := s.sync(killedRequest); result.Sent+result.Received != 0 {
 				t.Fatalf("not finished: %+v", result)
 			}
+			for directory, want := range map[string]string{s.local.Private: "lock lock.turnstile state", s.remote.Directory: "files lock lock.turnstile state"} {
+				entries, err := os.ReadDir(directory)
+				if err != nil {
+					t.Fatal(err)
+				}
+				names := []string{}
+				for _, entry := range entries {
+					names = append(names, entry.Name())
+				}
+				if got := strings.Join(names, " "); got != want {
+					t.Errorf("%s has %s", directory, got)
+				}
+			}
 		})
 	}
 }

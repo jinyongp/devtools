@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/gob"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net/url"
 	"os"
@@ -288,7 +290,7 @@ func (s setup) write(r *repository, initial, worktree string) error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		path := filepath.Join(r.common, filepath.FromSlash(name))
-		if err := replaceFile(path, files[name]); err != nil {
+		if err := r.replace(path, files[name]); err != nil {
 			return err
 		}
 	}
@@ -296,8 +298,12 @@ func (s setup) write(r *repository, initial, worktree string) error {
 }
 
 // replaceFile writes a file unless it already has the content. Without content
-// it must not exist.
+// it must not exist. The temporary file is next to it.
 func replaceFile(path string, data []byte) error {
+	return replaceBy(filepath.Join(filepath.Dir(path), foldersync.TemporaryName()), path, data)
+}
+
+func replaceBy(temporary, path string, data []byte) error {
 	old, err := readFile(path)
 	if err != nil || old != nil && data != nil && bytes.Equal(old, data) || old == nil && data == nil {
 		return err
@@ -308,21 +314,48 @@ func replaceFile(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0777); err != nil {
 		return err
 	}
-	file, err := newFile(path)
+	file, err := newFile(temporary)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(file.Name())
+	defer os.Remove(temporary)
 	_, err = file.Write(data)
 	if err = firstError(err, file.Close()); err != nil {
 		return err
 	}
-	return platformfs.Rename(file.Name(), path)
+	return platformfs.Rename(temporary, path)
 }
 
-// newFile creates a file beside another one, with the usual permissions.
+// newFile creates a file with the usual permissions. An earlier process can have
+// left one that is not complete.
 func newFile(path string) (*os.File, error) {
-	return os.OpenFile(filepath.Join(filepath.Dir(path), foldersync.TemporaryName()), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0666)
+	if err := platformfs.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	return os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0666)
+}
+
+// temporary is the name for a file of the repository that is not complete. Only
+// the holder of the owner's lock uses it, for one file at a time, so that nothing
+// stays behind after the next change. It is not next to the target, as Git takes
+// unknown files for broken references and for parts of an unfinished operation.
+func (r *repository) temporary() string {
+	return filepath.Join(r.common, ".devtools-"+r.tag())
+}
+
+// tag is a name for the owner.
+func (r *repository) tag() string {
+	digest := sha256.Sum256([]byte(r.owner))
+	return hex.EncodeToString(digest[:8])
+}
+
+// replace does the same as replaceFile for a file of the repository.
+func (r *repository) replace(path string, data []byte) error {
+	if replaceBy(r.temporary(), path, data) == nil {
+		return nil
+	}
+	// A directory of the repository can be a link to another file system.
+	return replaceFile(path, data)
 }
 
 func firstError(list ...error) error {

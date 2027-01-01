@@ -19,11 +19,11 @@ type traits struct {
 
 // probe asks the file system of a private directory.
 func probe(directory string) (traits, error) {
-	base, err := os.MkdirTemp(directory, "probe-")
-	if err != nil {
+	base := filepath.Join(directory, "probe")
+	if err := os.Mkdir(base, 0700); err != nil {
 		return traits{}, err
 	}
-	defer os.RemoveAll(base)
+	defer removeAll(base)
 	create := func(name string) error { return os.WriteFile(filepath.Join(base, name), nil, 0600) }
 	// The same letter in its composed and its decomposed form.
 	if err := create("case"); err != nil {

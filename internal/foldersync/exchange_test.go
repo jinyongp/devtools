@@ -768,7 +768,7 @@ func TestInterruptedExchangeCompletes(t *testing.T) {
 		if len(first.Kept)+len(second.Kept) == 0 {
 			t.Fatalf("step %d: the real conflict was not reported", cut)
 		}
-		if left, _ := filepath.Glob(filepath.Join(s.remote.Directory, "incoming-*")); len(left) != 0 {
+		if left, _ := filepath.Glob(filepath.Join(s.remote.Directory, "incoming*")); len(left) != 0 {
 			t.Fatalf("step %d: %v was left behind", cut, left)
 		}
 	}

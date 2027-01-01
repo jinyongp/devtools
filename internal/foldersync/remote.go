@@ -122,11 +122,8 @@ func (e *remoteExchange) prepare() (state, error) {
 			return state{}, err
 		}
 	}
-	// What an interrupted exchange left behind.
-	if stale, err := filepath.Glob(filepath.Join(e.Directory, "incoming-*")); err == nil {
-		for _, path := range stale {
-			_ = os.RemoveAll(path)
-		}
+	if err := clean(e.Directory); err != nil {
+		return state{}, err
 	}
 	rules := e.ask.Rules
 	rules.Open = e.Open

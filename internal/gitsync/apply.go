@@ -32,7 +32,7 @@ const lockMark = "devtools "
 func (r *repository) lock(ctx context.Context, path string) (func(), error) {
 	// The mark tells a later exchange who left the file behind. It is complete
 	// before the lock exists, as this process can end at any moment.
-	file, err := newFile(path)
+	file, err := newFile(r.temporary())
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +46,7 @@ func (r *repository) lock(ctx context.Context, path string) (func(), error) {
 		err := platformfs.WhileInUse(func() error {
 			err := os.Link(file.Name(), path)
 			if err != nil && !errors.Is(err, fs.ErrExist) {
-				// Some file systems have no links.
+				// Some file systems have no links, and none go to another one.
 				err = r.mark(path)
 			}
 			return err
@@ -67,6 +67,23 @@ func (r *repository) lock(ctx context.Context, path string) (func(), error) {
 			return nil, err
 		}
 	}
+}
+
+// tidy removes what a killed process left behind that had the same owner. The
+// caller holds the owner's lock. Nobody else can tell whom the files belong to,
+// and Git commands wait for a lock or fail.
+func (r *repository) tidy() {
+	mark := lockMark + r.owner
+	for _, path := range []string{r.index, filepath.Join(r.common, filepath.FromSlash(stashRef)), filepath.Join(r.common, shallowName)} {
+		path += ".lock"
+		if info, err := os.Lstat(path); err != nil || info.Size() != int64(len(mark)) {
+			continue
+		}
+		if data, err := os.ReadFile(path); err == nil && string(data) == mark {
+			_ = platformfs.Remove(path)
+		}
+	}
+	_ = platformfs.Remove(r.temporary())
 }
 
 // mark creates a lock file and writes the mark to it.
@@ -330,7 +347,7 @@ func (r *repository) updateStash(ctx context.Context, old, next []stashed) error
 		fmt.Fprintf(text, "%s %s %s\t%s\n", before, entry.ID, entry.Who, entry.Message)
 		before = entry.ID
 	}
-	return firstError(replaceFile(log, []byte(text.String())), replaceFile(ref, []byte(before+"\n")))
+	return firstError(r.replace(log, []byte(text.String())), r.replace(ref, []byte(before+"\n")))
 }
 
 func (r *repository) updateStashTable(ctx context.Context, old, next []stashed) error {
@@ -398,7 +415,7 @@ func (r *repository) updateOperation(ctx context.Context, old, next map[string][
 			continue
 		}
 		// An empty file also has a meaning.
-		if err := replaceFile(filepath.Join(r.directory, filepath.FromSlash(name)), append([]byte{}, next[name]...)); err != nil {
+		if err := r.replace(filepath.Join(r.directory, filepath.FromSlash(name)), append([]byte{}, next[name]...)); err != nil {
 			return err
 		}
 	}
@@ -415,7 +432,7 @@ func (r *repository) updateOperation(ctx context.Context, old, next map[string][
 
 // writeIndex replaces the index, whose lock the caller holds.
 func (r *repository) writeIndex(x *index) error {
-	file, err := newFile(r.index)
+	file, err := newFile(r.temporary())
 	if err != nil {
 		return err
 	}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/jinyongp/devtools/internal/platformfs"
 	"github.com/jinyongp/devtools/internal/wire"
 )
 
@@ -164,15 +165,21 @@ type received struct {
 }
 
 func newInbox(directory string) *inbox {
-	b := &inbox{files: map[string]received{}}
-	b.directory, b.failed = os.MkdirTemp(directory, "incoming-")
+	b := &inbox{files: map[string]received{}, directory: filepath.Join(directory, "incoming")}
+	b.failed = os.Mkdir(b.directory, 0700)
 	return b
 }
 
-func (b *inbox) close() {
-	if b.directory != "" {
-		_ = os.RemoveAll(b.directory)
-	}
+func (b *inbox) close() { _ = removeAll(b.directory) }
+
+// clean removes what an interrupted exchange left in a private directory. The
+// names are fixed, as only one exchange runs at a time.
+func clean(directory string) error {
+	return errors.Join(removeAll(filepath.Join(directory, "incoming")), removeAll(filepath.Join(directory, "probe")))
+}
+
+func removeAll(path string) error {
+	return platformfs.WhileInUse(func() error { return os.RemoveAll(path) })
 }
 
 // receiveFile stores a file and checks its digest. It reports false when the

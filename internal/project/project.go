@@ -93,7 +93,8 @@ func ValidProfile(profile string) bool { return profilePattern.MatchString(profi
 func ValidCommand(name string) bool    { return commandPattern.MatchString(name) }
 
 // Resolve gives an explicit profile precedence over filesystem configuration.
-// Otherwise it searches upward, including but never crossing a .git boundary.
+// Otherwise it uses the nearest configuration in start or a directory above it.
+// Root can therefore be a parent; ResolveRecorded rereads a recorded directory.
 func Resolve(start, explicitProfile string) (Context, *protocol.Error) {
 	if explicitProfile != "" {
 		if !ValidProfile(explicitProfile) {
@@ -112,39 +113,46 @@ func Resolve(start, explicitProfile string) (Context, *protocol.Error) {
 	if !info.IsDir() {
 		return Context{}, protocol.NewError("invalid_argument", "Project search requires a directory.", 2, map[string]any{"path": dir})
 	}
-	for {
-		path := filepath.Join(dir, Filename)
-		file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-		if err == nil {
-			info, statErr := file.Stat()
-			if statErr != nil || !info.Mode().IsRegular() {
-				_ = file.Close()
-				return Context{}, ioError(path, statErr)
-			}
-			data, readErr := io.ReadAll(io.LimitReader(file, configcontract.Limit+1))
-			_ = file.Close()
-			if readErr != nil {
-				return Context{}, ioError(path, readErr)
-			}
-			return parse(data, path, dir)
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return Context{}, ioError(path, err)
-		}
-		_, err = os.Lstat(filepath.Join(dir, ".git"))
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return Context{}, ioError(dir, err)
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
+	path, failure := locate(dir)
+	if failure != nil {
+		return Context{}, failure
 	}
-	return Context{}, protocol.NewError("project_not_found", "No devtools.toml was found within this project boundary. Initialize a project or select a directory containing its configuration.", 3, map[string]any{"phase": "resolve", "reason": "not_found"})
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return Context{}, ioError(path, err)
+	}
+	defer file.Close()
+	info, err = file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return Context{}, ioError(path, err)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, configcontract.Limit+1))
+	if err != nil {
+		return Context{}, ioError(path, err)
+	}
+	return parse(data, path, filepath.Dir(path))
+}
+
+// ResolveRecorded reads the configuration of a directory that was recorded as a
+// project earlier. A parent's configuration never stands in for a removed one.
+func ResolveRecorded(directory string) (Context, *protocol.Error) {
+	p, failure := Resolve(directory, "")
+	if failure == nil {
+		if p.Root == directory {
+			return p, nil
+		}
+		if _, err := os.Lstat(filepath.Join(directory, Filename)); !errors.Is(err, os.ErrNotExist) {
+			return Context{}, RecordedConflict()
+		}
+	} else if failure.Code != "project_not_found" {
+		return Context{}, failure
+	}
+	return Context{}, protocol.NewError("project_not_found", "The project directory "+directory+" no longer has a devtools.toml. Restore the file, then retry.", 3, map[string]any{"path": directory, "phase": "resolve", "reason": "not_found"})
+}
+
+// RecordedConflict reports a recorded directory that is now another project.
+func RecordedConflict() *protocol.Error {
+	return protocol.NewError("instance_conflict", "Project identity changed.", 3, nil)
 }
 
 func parse(data []byte, path, root string) (Context, *protocol.Error) {
@@ -255,7 +263,7 @@ func parseTyped(data []byte, path, root string) (Context, *protocol.Error) {
 }
 
 func ioError(path string, cause error) *protocol.Error {
-	failure := protocol.NewError("io_error", "Cannot read project configuration or directory. Inspect the reported I/O condition and selected --dir.", 1, map[string]any{"path": path, "phase": "resolve", "reason": "not_regular"})
+	failure := protocol.NewError("io_error", "Cannot read project configuration or directory "+path+". Inspect the reported I/O condition and selected --dir.", 1, map[string]any{"path": path, "phase": "resolve", "reason": "not_regular"})
 	if cause == nil {
 		return failure
 	}

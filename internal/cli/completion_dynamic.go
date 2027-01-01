@@ -690,7 +690,7 @@ func (a *App) portCompletionNames(selected map[string]string, declared bool) []s
 	// Allocation needs declarations from this exact execution directory. Reading
 	// or releasing an existing assignment does not require its config to survive.
 	if declared {
-		if p, e := a.resolveStoredProject(dir, ""); e == nil && p.Profile == profile && p.Root == dir {
+		if p, e := a.resolveRecordedProject(dir, profile); e == nil {
 			for name := range p.Ports {
 				names = append(names, name)
 			}

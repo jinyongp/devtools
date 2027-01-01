@@ -136,6 +136,24 @@ func ResolveProject(root, directory, explicit string) (project.Context, *protoco
 	return p, nil
 }
 
+// ResolveRecorded reads the project recorded as directory and storage profile.
+// Another project found there now is a conflict, including a parent directory's.
+func ResolveRecorded(root, directory, storage string) (project.Context, *protocol.Error) {
+	p, failure := project.ResolveRecorded(directory)
+	if failure != nil {
+		return project.Context{}, failure
+	}
+	profile, failure := ResolveName(root, p.Profile)
+	if failure != nil {
+		return project.Context{}, failure
+	}
+	if profile.Storage != storage {
+		return project.Context{}, project.RecordedConflict()
+	}
+	p.Profile = storage
+	return p, nil
+}
+
 // CheckStorageAddress rejects a new client's write that selected an address
 // just before it became an alias. Callers hold their ordinary write lock.
 func CheckStorageAddress(ctx context.Context, root, storage string) *protocol.Error {

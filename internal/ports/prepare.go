@@ -235,12 +235,9 @@ func (st *State) bind(p project.Context, c project.Command, env string, state *v
 			selected := p
 			if instance.Profile != p.Profile || instance.Directory != p.Root {
 				var e *protocol.Error
-				selected, e = st.resolveProject(instance.Directory)
+				selected, e = st.resolveProject(*instance)
 				if e != nil {
 					return nil, nil, e
-				}
-				if selected.Root != instance.Directory || selected.Profile != instance.Profile {
-					return nil, nil, fail("instance_conflict")
 				}
 			}
 			endpoint, e := st.ProjectEndpoint(selected, *instance, binding.Proxy)

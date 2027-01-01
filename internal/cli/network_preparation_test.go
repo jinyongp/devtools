@@ -16,6 +16,7 @@ import (
 	"github.com/jinyongp/devtools/internal/cli/presentation"
 	"github.com/jinyongp/devtools/internal/execution"
 	"github.com/jinyongp/devtools/internal/lifecycle"
+	"github.com/jinyongp/devtools/internal/location"
 	"github.com/jinyongp/devtools/internal/network"
 	"github.com/jinyongp/devtools/internal/ports"
 	"github.com/jinyongp/devtools/internal/project"
@@ -326,6 +327,40 @@ func TestNamedRunAutomaticallyPreparesAndHonorsDisabledAndOverrides(t *testing.T
 	st, _ = managerPortStore(m).Read()
 	if st.Activation(ref).Mode != "active" {
 		t.Fatal("forced run did not activate route")
+	}
+}
+
+func TestRestartWithoutItsConfigurationDoesNotPrepareTheParentProject(t *testing.T) {
+	root, err := location.Canonical(privateTempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := filepath.Join(root, "worktree")
+	if e := os.Mkdir(child, 0700); e != nil {
+		t.Fatal(e)
+	}
+	config := "profile='app'\n[ports.web]\n[proxies.route]\nhost='parent.localhost'\nport='web'\n[commands.web]\nserve=['web']\nexec=" + fixtureExec(t, "true") + "\n"
+	if e := os.WriteFile(filepath.Join(root, "devtools.toml"), []byte(config), 0600); e != nil {
+		t.Fatal(e)
+	}
+	app, m := preparationTestApp(t)
+	now := time.Now().UTC()
+	original := services.Record{ID: tasks.ID(), Profile: "app", Directory: child, Command: "web", State: "running", CreatedAt: now, StartedAt: &now, ProxyMode: true}
+	q := services.Request{Action: "restart", ID: original.ID, RequestID: tasks.ID()}
+	e := app.prepareServiceRestart(context.Background(), IO{}, &q, original)
+	if e == nil || e.Code != "project_not_found" || !strings.Contains(e.Message, child+" no longer has a devtools.toml") {
+		t.Fatal(e)
+	}
+	st, e := managerPortStore(m).Read()
+	if e != nil || len(st.Instances) != 0 || len(st.Assignments) != 0 || len(st.Network.Activations) != 0 {
+		t.Fatalf("the restart prepared the parent project: %+v %v", st, e)
+	}
+	original.ProxyMode = false
+	if e := app.prepareServiceRestart(context.Background(), IO{}, &q, original); e != nil {
+		t.Fatal(e)
+	}
+	if e := q.RestartPreflight(context.Background(), original, services.RestartBeforeStop); e == nil || e.Code != "project_not_found" {
+		t.Fatal(e)
 	}
 }
 

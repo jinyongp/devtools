@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jinyongp/devtools/internal/location"
 )
 
 func write(t *testing.T, path, content string) {
@@ -28,10 +30,15 @@ func TestResolve(t *testing.T) {
 	if err != nil || got.Profile != "parent" {
 		t.Fatalf("upward lookup: %+v %v", got, err)
 	}
+	// A repository or worktree root does not end the search.
 	write(t, filepath.Join(nested, ".git"), "gitdir: elsewhere\n")
-	_, err = Resolve(filepath.Join(nested, "src"), "")
-	if err == nil || err.Code != "project_not_found" {
-		t.Fatalf("crossed worktree boundary: %v", err)
+	got, err = Resolve(filepath.Join(nested, "src"), "")
+	if err != nil || got.Profile != "parent" {
+		t.Fatalf("upward lookup through a worktree: %+v %v", got, err)
+	}
+	path, err := Find(filepath.Join(nested, "src"))
+	if err != nil || path != got.ConfigPath {
+		t.Fatalf("Find and Resolve differ: %q %q %v", path, got.ConfigPath, err)
 	}
 	write(t, filepath.Join(nested, Filename), "profile = 'nested'\n")
 	got, err = Resolve(filepath.Join(nested, "src"), "")
@@ -46,6 +53,58 @@ func TestResolve(t *testing.T) {
 	_, err = Resolve(nested, "")
 	if err == nil || err.Code != "invalid_config" {
 		t.Fatalf("invalid config fell back: %v", err)
+	}
+}
+
+func TestResolveReportsTheNearestUnreadableEntry(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, Filename), "profile = 'parent'\n")
+	nested := filepath.Join(root, "nested")
+	if err := os.MkdirAll(filepath.Join(nested, Filename), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Resolve(nested, ""); err == nil || err.Code != "io_error" {
+		t.Fatalf("directory entry: %v", err)
+	}
+	if err := os.Remove(filepath.Join(nested, Filename)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "missing.toml"), filepath.Join(nested, Filename)); err != nil {
+		t.Skip("symbolic links are unavailable:", err)
+	}
+	if got, err := Resolve(nested, ""); err == nil || err.Code != "io_error" {
+		t.Fatalf("dangling link used another configuration: %+v %v", got, err)
+	}
+}
+
+func TestResolveRecordedNeverUsesAParent(t *testing.T) {
+	root, err := location.ExistingDirectory(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := filepath.Join(root, "child")
+	if err := os.Mkdir(child, 0700); err != nil {
+		t.Fatal(err)
+	}
+	missing := func() {
+		t.Helper()
+		if got, err := ResolveRecorded(child); err == nil || err.Code != "project_not_found" || err.Details["path"] != child {
+			t.Fatalf("removed configuration: %+v %v", got, err)
+		}
+	}
+	missing()
+	write(t, filepath.Join(root, Filename), "profile = 'parent'\n")
+	missing()
+	write(t, filepath.Join(child, Filename), "profile = 'child'\n")
+	if got, err := ResolveRecorded(child); err != nil || got.Root != child || got.Profile != "child" {
+		t.Fatalf("recorded project: %+v %v", got, err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(child, link); err != nil {
+		t.Skip("symbolic links are unavailable:", err)
+	}
+	if got, err := ResolveRecorded(link); err == nil || err.Code != "instance_conflict" {
+		t.Fatalf("replaced directory: %+v %v", got, err)
 	}
 }
 

@@ -33,7 +33,7 @@ native handle/lease protocol. Inspection does not unlock or renew a vault.
 
 ## Project configuration
 
-- Profile resolution: explicit `--profile`, then nearest `devtools.toml`; lookup stops at the Git root. Remote URLs do not imply a profile.
+- Profile resolution: explicit `--profile`, then the nearest `devtools.toml` in the directory or above it. Git roots do not end the lookup; builds before 0.63.0 stopped there. Remote URLs do not imply a profile.
 - Protocol 22 `init` reuses local configuration or defaults a new profile to the physical directory name. Known collisions require terminal confirmation or explicit `--profile NAME`; names are not slugged or suffixed. Agent/CI/JSON/pipe and `--no-interactive` never read stdin. Explicit `--interactive` still requires all three real terminals and text output. `profile_source`/`profile_presence` describe the result. Explicit names intentionally share that profile without a namespace lookup.
 - Discover `schema config edit` before using typed editing on a supporting build.
 - Prefer `command add/update/remove/rename`, `config tool/preset`, or atomic `config edit` over reconstructing TOML.

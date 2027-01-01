@@ -49,7 +49,8 @@ func (s Store) navigationDeclarations(q NavigationSelection, records []Record) (
 		p, e := profilekey.ResolveProject(s.Data, directory, "")
 		// Retired/missing/invalid definitions do not erase observed running or
 		// unresolved executions. Their metadata remains in the service summary.
-		if e != nil || q.Profile != "" && p.Profile != q.Profile {
+		// A parent's commands belong to the parent, not to this directory.
+		if e != nil || p.Root != directory || q.Profile != "" && p.Profile != q.Profile {
 			continue
 		}
 		for name, c := range p.Commands {

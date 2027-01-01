@@ -226,7 +226,7 @@ func (a *App) registerProcesses() {
 
 func (a *App) prepareServiceRestart(ctx context.Context, streams IO, q *services.Request, original services.Record) *protocol.Error {
 	if original.ProxyMode {
-		p, e := a.resolveStoredProject(original.Directory, "")
+		p, e := a.resolveRecordedProject(original.Directory, original.Profile)
 		if e != nil {
 			return e
 		}
@@ -277,12 +277,9 @@ func optionalBuild(builds []string) string {
 func serveProcess(ctx context.Context, data, id string, lease *os.File, build string) error {
 	s := services.Store{Data: data, Build: build}
 	execute := func(ctx context.Context, r services.Record, runner process.Runner, output io.Writer) *protocol.Error {
-		p, err := profilekey.ResolveProject(data, r.Directory, "")
+		p, err := profilekey.ResolveRecorded(data, r.Directory, r.Profile)
 		if err != nil {
 			return err
-		}
-		if p.Root != r.Directory || p.Profile != r.Profile {
-			return protocol.NewError("instance_conflict", "Project identity changed.", 3, nil)
 		}
 		command, err := execution.ResolveHostExecution(p, r.Command, r.EnvOverride, nil)
 		if err != nil {

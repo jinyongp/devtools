@@ -98,8 +98,8 @@ func (s Store) considerValueRestart(ctx context.Context, r Record, observation v
 	if _, e := s.readValueApply(r.ID); !errors.Is(e, os.ErrNotExist) {
 		return
 	}
-	p, e := profilekey.ResolveProject(s.Data, r.Directory, "")
-	if e != nil || p.Root != r.Directory || p.Profile != r.Profile || p.Commands[r.Command].ValuesUpdate != "restart" {
+	p, e := profilekey.ResolveRecorded(s.Data, r.Directory, r.Profile)
+	if e != nil || p.Commands[r.Command].ValuesUpdate != "restart" {
 		return
 	}
 	now := time.Now().UTC()

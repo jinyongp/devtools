@@ -15,12 +15,9 @@ import (
 // PrepareFrozenInput finishes all value, configuration and tool work before
 // admission or stopping an old app.
 func PrepareFrozenInput(ctx context.Context, data string, r Record, n *network.ExecutionSnapshot, dependenciesFor func(execution.Command) (execution.Dependencies, *protocol.Error)) (execution.Prepared, *protocol.Error) {
-	p, e := profilekey.ResolveProject(data, r.Directory, "")
+	p, e := profilekey.ResolveRecorded(data, r.Directory, r.Profile)
 	if e != nil {
 		return execution.Prepared{}, e
-	}
-	if p.Profile != r.Profile || p.Root != r.Directory {
-		return execution.Prepared{}, protocol.NewError("instance_conflict", "Project identity changed.", 3, nil)
 	}
 	command, e := execution.ResolveHostExecution(p, r.Command, r.EnvOverride, nil)
 	if e != nil {

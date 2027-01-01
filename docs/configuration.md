@@ -23,7 +23,7 @@ devtools command explain dev:web
 실제 실행 파일·버전·값 등록 상태는 `doctor`로 확인한다.
 `explain`은 명령의 최종 실행 설정과 각 설정의 출처를 보여 주며 프로그램을 실행하지 않는다.
 
-`--dir PATH`는 해당 디렉터리에서 설정을 찾는다. Git 경계 밖의 파일까지 탐색하지 않는다.
+`--dir PATH`는 해당 디렉터리부터 상위로 올라가며 가장 가까운 설정을 찾는다.
 `--file PATH`로 읽는 JSON은 현재 process 디렉터리 기준이며 프로젝트 기준이 아니다.
 
 ## 도구와 preset 선언하기

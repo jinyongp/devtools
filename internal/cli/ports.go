@@ -323,12 +323,9 @@ func (a *App) portCommand(ctx context.Context, action string, r Request) (any, *
 			if root == "" {
 				return false, portFailure("instance_not_found")
 			}
-			p, e := a.resolveStoredProject(root, "")
+			p, e := a.resolveRecordedProject(root, profile)
 			if e != nil {
 				return false, e
-			}
-			if p.Root != root || p.Profile != profile {
-				return false, portFailure("instance_conflict")
 			}
 			p, e = p.ResolvePorts(os.Environ(), []string{name})
 			if e != nil {

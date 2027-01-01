@@ -62,12 +62,9 @@ func (a *App) previewExecution(ctx context.Context, command execution.Command, s
 }
 
 func (a *App) checkSelectedProjectCommand(ctx context.Context, p project.Context, name string, envOverride, bundle *string, validate bool) *protocol.Error {
-	current, err := a.resolveStoredProject(p.Root, "")
+	current, err := a.resolveRecordedProject(p.Root, p.Profile)
 	if err != nil {
 		return err
-	}
-	if current.Root != p.Root || current.Profile != p.Profile {
-		return protocol.NewError("instance_conflict", "Project identity changed.", 3, nil)
 	}
 	if err := execution.DockerModeError(current, []string{name}, current.Root, "system_write", projectUpArgv); err != nil {
 		return err

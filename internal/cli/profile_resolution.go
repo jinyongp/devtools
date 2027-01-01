@@ -26,6 +26,15 @@ func (a *App) resolveStoredProject(directory, explicit string) (project.Context,
 	return p, nil
 }
 
+// resolveRecordedProject rereads the project of a stored directory and profile.
+func (a *App) resolveRecordedProject(directory, storage string) (project.Context, *protocol.Error) {
+	profiles, failure := a.dataDirectory()
+	if failure != nil {
+		return project.Context{}, failure
+	}
+	return profilekey.ResolveRecorded(filepath.Dir(profiles), directory, storage)
+}
+
 func (a *App) resolveProfileOption(command string, r Request) *protocol.Error {
 	name := r.Options["profile"]
 	// Task handlers validate query input before resolving their own store.

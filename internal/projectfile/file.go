@@ -71,37 +71,42 @@ func ioFailure(stage string, cause error) *protocol.Error {
 }
 
 func Read(path string) (*Snapshot, *protocol.Error) {
+	failed := func(stage string, cause error) *protocol.Error {
+		e := ioFailure(stage, cause)
+		e.Message = "Cannot read the project file " + path + "."
+		return e
+	}
 	// Opening a FIFO must not block before the regular-file check below.
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, ioFailure("read.open", err)
+		return nil, failed("read.open", err)
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, ioFailure("read.stat", err)
+		return nil, failed("read.stat", err)
 	}
 	if !info.Mode().IsRegular() {
 		return nil, Error("config_unsafe_target", "not_regular", nil)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, configcontract.Limit+1))
 	if err != nil {
-		return nil, ioFailure("read.content", err)
+		return nil, failed("read.content", err)
 	}
 	if len(data) > configcontract.Limit {
 		return nil, protocol.NewError("invalid_config", "Project configuration exceeds 2 MiB.", 3, map[string]any{"reason": "limit_exceeded"})
 	}
 	identity, security, err := metadata(f, info)
 	if err != nil {
-		return nil, ioFailure("read.metadata", err)
+		return nil, failed("read.metadata", err)
 	}
 	canonical, err := location.Canonical(path)
 	if err != nil {
-		return nil, ioFailure("read.canonicalize", err)
+		return nil, failed("read.canonicalize", err)
 	}
 	parent, err := os.Stat(filepath.Dir(path))
 	if err != nil {
-		return nil, ioFailure("read.parent_stat", err)
+		return nil, failed("read.parent_stat", err)
 	}
 	h := sha256.New()
 	for _, field := range [][]byte{[]byte("devtools-config-revision-v1"), []byte(canonical), []byte(identity), []byte(security), data} {

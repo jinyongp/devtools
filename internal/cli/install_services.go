@@ -158,11 +158,10 @@ func (a *App) restoreInstalledService(ctx context.Context, streams IO, store ser
 		if e != nil {
 			return "", e
 		}
-		p, e := a.resolveStoredProject(original.Directory, "")
-		if e != nil {
+		if _, e := a.resolveRecordedProject(original.Directory, original.Profile); e != nil {
 			return "", e
 		}
-		if p.Profile != original.Profile || p.Root != original.Directory || original.Mode == "foreground" {
+		if original.Mode == "foreground" {
 			return "", protocol.NewError("instance_conflict", "The execution no longer matches its managed project identity.", 3, nil)
 		}
 		if original.ProxyMode && !networkReady {

@@ -107,17 +107,21 @@ func (st *State) GlobalEndpoint(route network.GlobalRoute) (RouteEndpoint, *prot
 	}
 	return endpoint, nil
 }
-func (st *State) resolveProject(directory string) (project.Context, *protocol.Error) {
-	if st.profileRoot == "" {
-		return project.Resolve(directory, "")
+func (st *State) resolveProject(instance Instance) (project.Context, *protocol.Error) {
+	if st.profileRoot != "" {
+		return profilekey.ResolveRecorded(st.profileRoot, instance.Directory, instance.Profile)
 	}
-	return profilekey.ResolveProject(st.profileRoot, directory, "")
+	p, e := project.ResolveRecorded(instance.Directory)
+	if e == nil && p.Profile != instance.Profile {
+		return project.Context{}, project.RecordedConflict()
+	}
+	return p, e
 }
 
 func (st *State) EndpointConflict(selected RouteEndpoint) bool {
 	for _, instance := range st.Instances {
-		p, e := st.resolveProject(instance.Directory)
-		if e != nil || p.Root != instance.Directory || p.Profile != instance.Profile {
+		p, e := st.resolveProject(instance)
+		if e != nil {
 			continue
 		}
 		for name := range p.Proxies {

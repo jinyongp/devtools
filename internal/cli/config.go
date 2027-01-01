@@ -15,7 +15,7 @@ import (
 )
 
 func configOptions() []Option {
-	return []Option{{Name: "dir", Default: ".", MinLength: 1, Description: "Search for devtools.toml within this project boundary."}}
+	return []Option{{Name: "dir", Default: ".", MinLength: 1, Description: "Use the nearest devtools.toml in this directory or above it."}}
 }
 func configWriteOptions(scoped bool, body bool) []Option {
 	opts := append(configOptions(), Option{Name: "revision", Pattern: `^[0-9a-f]{64}$`, Description: "Opaque revision returned by config inspect; detects changes before publication."}, Option{Name: "preview-digest", Pattern: `^[0-9a-f]{64}$`, Description: "Require the exact candidate digest from the reviewed preview; changed input requires a new preview."}, Option{Name: "dry-run", Boolean: true, Description: "Validate and preview the same candidate without publishing it."})

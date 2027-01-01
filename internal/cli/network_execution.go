@@ -576,12 +576,9 @@ func (a *App) preflightNetworkSnapshot(ctx context.Context, p project.Context, n
 	return a.preflightSelectedNetworkSnapshot(ctx, p, name, env, snapshot, beforeStop, nil)
 }
 func (a *App) preflightSelectedNetworkSnapshot(ctx context.Context, p project.Context, name string, env *string, snapshot *network.ExecutionSnapshot, beforeStop bool, bundle *string) *protocol.Error {
-	current, e := a.resolveStoredProject(p.Root, "")
+	current, e := a.resolveRecordedProject(p.Root, p.Profile)
 	if e != nil {
 		return e
-	}
-	if current.Root != p.Root || current.Profile != p.Profile {
-		return portFailure("instance_conflict")
 	}
 	command, e := execution.ResolveHostExecution(current, name, env, nil)
 	if e != nil {

@@ -50,7 +50,7 @@ func ServeValueRestart(ctx context.Context, data, body string) error {
 		store.PrepareInput = app.prepareManagedInput
 		store.IsolatedRoot = original.IsolatedRoot
 		if original.ProxyMode {
-			p, e := app.resolveStoredProject(original.Directory, "")
+			p, e := app.resolveRecordedProject(original.Directory, original.Profile)
 			if e != nil {
 				return finish("", e.Code)
 			}

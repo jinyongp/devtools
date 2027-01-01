@@ -48,12 +48,9 @@ func (s Store) InspectRecordValues(ctx context.Context, r Record) values.InputOb
 }
 
 func (s Store) currentRecordValues(ctx context.Context, r Record) (*values.InputVersion, *protocol.Error) {
-	p, e := profilekey.ResolveProject(s.Data, r.Directory, "")
+	p, e := profilekey.ResolveRecorded(s.Data, r.Directory, r.Profile)
 	if e != nil {
 		return nil, e
-	}
-	if p.Profile != r.Profile || p.Root != r.Directory {
-		return nil, protocol.NewError("instance_conflict", "Project identity changed.", 3, nil)
 	}
 	command, e := execution.ResolveConfigured(p, r.Command, r.EnvOverride, nil)
 	if e != nil {

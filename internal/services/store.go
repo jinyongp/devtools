@@ -958,8 +958,8 @@ func (s Store) Apply(ctx context.Context, q Request) (Result, *protocol.Error) {
 					break
 				}
 			}
-			p, e := profilekey.ResolveProject(s.Data, r.Directory, "")
-			if e != nil || p.Profile != r.Profile || p.Root != r.Directory || p.Commands[r.Command].ValuesUpdate != "restart" {
+			p, e := profilekey.ResolveRecorded(s.Data, r.Directory, r.Profile)
+			if e != nil || p.Commands[r.Command].ValuesUpdate != "restart" {
 				err = failure("values_update_disabled")
 				break
 			}

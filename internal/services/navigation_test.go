@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jinyongp/devtools/internal/location"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/tasks"
 )
@@ -49,6 +50,39 @@ func TestServiceCurrentSeparatesAttemptsFromExecutionsAndRetiredCommands(t *test
 	closed := rows[:312]
 	if got := summarizeServices(closed, nil, nil, NavigationSelection{}); len(got) != 0 {
 		t.Fatal(got)
+	}
+}
+
+func TestDeclarationsOfARetiredDirectoryDoNotComeFromItsParent(t *testing.T) {
+	s := Store{Data: privateTempDir(t)}
+	parent, err := location.ExistingDirectory(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := filepath.Join(parent, "worktree")
+	if err := os.Mkdir(child, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	config := func(directory, command string) {
+		t.Helper()
+		body := "profile = 'app'\n[commands." + command + "]\nexec = ['true']\n"
+		if err := os.WriteFile(filepath.Join(directory, "devtools.toml"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config(parent, "outer")
+	config(child, "inner")
+	record := Record{ID: tasks.ID(), Profile: "app", Directory: child, Instance: "child", Command: "inner"}
+	items, e := s.navigationDeclarations(NavigationSelection{Instance: "child"}, []Record{record})
+	if e != nil || len(items) != 1 || items[0].Command != "inner" || items[0].Directory != child {
+		t.Fatal(items, e)
+	}
+	if err := os.Remove(filepath.Join(child, "devtools.toml")); err != nil {
+		t.Fatal(err)
+	}
+	if items, e = s.navigationDeclarations(NavigationSelection{Instance: "child"}, []Record{record}); e != nil || len(items) != 0 {
+		t.Fatalf("the parent's commands were listed for its worktree: %+v %v", items, e)
 	}
 }
 

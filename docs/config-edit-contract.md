@@ -209,7 +209,7 @@ MigrationResult는 EditResult에 equivalent와 apply_digest를 추가한다.
 
 ### 대상과 잠금
 
-탐색은 기존 .git/worktree 경계를 따른다. 자동으로 상위 경계 밖 파일이나 다른 새 파일을 만들지 않는다.
+탐색은 선택한 디렉터리부터 파일시스템 루트까지 올라가며 가장 가까운 파일을 사용한다. 새 파일을 자동으로 만들지 않는다.
 생성은 기존 init이 담당하며, 이번 편집 API는 존재하는 파일만 대상으로 한다.
 
 읽기는 기존 symlink 탐색 호환성을 유지한다. 쓰기는 최종 config entry가 regular file이고
@@ -282,7 +282,7 @@ candidate_digest가 현재 파일과 같으면 저장된 결과를 확인할 수
 | --- | ---: | --- |
 | invalid_argument | 2 | 옵션·JSON·필드·이름·중복 작업 오류; 입력 수정 |
 | io_error | 1 | JSON 입력 또는 config I/O·권한 실패; 안전한 OS reason 보존 |
-| project_not_found | 3 | 선택 경계 안에 파일 없음; --dir 또는 init 확인 |
+| project_not_found | 3 | 선택한 디렉터리와 그 상위에 파일 없음; --dir 또는 init 확인 |
 | invalid_config | 3 | 기존/후보의 문법·참조·정적 충돌; report 또는 causes 제공 |
 | config_resource_exists | 3 | add 또는 rename 목적지 존재; 대상 재조회 |
 | config_resource_not_found | 3 | update/remove/rename 대상 없음; 이름 확인 |

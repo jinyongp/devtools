@@ -28,6 +28,10 @@ on:
         description: Run the macOS Intel completion timing investigation
         type: boolean
         default: false
+      macos_tests:
+        description: Only run go test -race on macOS with these arguments, such as ./internal/terminal
+        type: string
+        default: ''
   pull_request:
     paths:
       - .github/workflows/unix-platform.yml
@@ -50,7 +54,7 @@ permissions:
 
 jobs:
   source:
-    if: ${{ !inputs.completion_only }}
+    if: ${{ !inputs.completion_only && !inputs.macos_tests }}
     name: ${{ matrix.os }} / ${{ matrix.lane || matrix.checks }}
     strategy:
       fail-fast: false
@@ -236,9 +240,26 @@ jobs:
           fi
           python3 -B scripts/check-profile-live-rename.py --legacy "$fixture/legacy" --legacy-commit "$baseline" --candidate "$fixture/candidate" --candidate-commit "$candidate" "${upgrade[@]}"
 
+  # The full macOS job takes more than half an hour.
+  macos-tests:
+    name: macOS / chosen tests
+    if: inputs.macos_tests
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Chosen race tests
+        env:
+          ARGUMENTS: ${{ inputs.macos_tests }}
+        # The arguments are separate words.
+        run: go test -race -count=1 $ARGUMENTS
+
   completion-diagnostics:
     name: macOS Intel / completion diagnostics
-    if: inputs.completion_only
+    if: inputs.completion_only && !inputs.macos_tests
     runs-on: macos-15-intel
     timeout-minutes: 10
     steps:
@@ -261,7 +282,7 @@ jobs:
     name: Protected automation measurements
     # Descriptive comparisons have no regression threshold. Keep them in
     # Release and explicit measurements, outside the default PR feedback path.
-    if: inputs.measure_automation && !inputs.completion_only
+    if: inputs.measure_automation && !inputs.completion_only && !inputs.macos_tests
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -293,7 +314,7 @@ jobs:
           retention-days: 30
 
   proxy-compat:
-    if: ${{ !inputs.completion_only }}
+    if: ${{ !inputs.completion_only && !inputs.macos_tests }}
     name: Proxy compatibility
     permissions:
       contents: read
@@ -305,7 +326,7 @@ jobs:
 
   validation:
     name: Unix validation
-    if: always() && !inputs.completion_only
+    if: always() && !inputs.completion_only && !inputs.macos_tests
     needs: [source, automation-performance, proxy-compat]
     runs-on: ubuntu-24.04
     timeout-minutes: 5

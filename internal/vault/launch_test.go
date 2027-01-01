@@ -16,6 +16,11 @@ import (
 func launchFixture(t *testing.T) (*SessionClient, LaunchTicket) {
 	t.Helper()
 	dir, p, _ := sessionFixture(t)
+	return launchFixtureAt(t, dir, p)
+}
+
+func launchFixtureAt(t *testing.T, dir string, p PassphraseProtector) (*SessionClient, LaunchTicket) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	c, err := (SessionManager{Directory: dir}).Client(ctx)
@@ -151,6 +156,44 @@ func TestLaunchAdmissionCannotBeReplayedOrRefreshed(t *testing.T) {
 	stale.SessionID, _ = NewID()
 	if _, err = c.BeginLaunch(context.Background(), id, stale); !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
+	}
+}
+
+// A command that waited for another computer gets more time, unless the vault
+// was locked in between.
+func TestRenewKeepsTheLockInForce(t *testing.T) {
+	dir, p, _ := sessionFixture(t)
+	c, ticket := launchFixtureAt(t, dir, p)
+	ctx := context.Background()
+	ticket.ExpiresAt = time.Now().Add(-time.Second)
+	renewed, err := c.Renew(ctx, ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := NewID()
+	a, err := c.BeginLaunch(ctx, id, renewed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.Finish(ctx, "spawned"); err != nil {
+		t.Fatal(err)
+	}
+	another := ticket
+	another.SessionID, _ = NewID()
+	if _, err = c.Renew(ctx, another); !errors.Is(err, ErrLocked) {
+		t.Fatal("ticket of another session renewed", err)
+	}
+	if err = c.Lock(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.Renew(ctx, ticket); !errors.Is(err, ErrLocked) {
+		t.Fatal("ticket renewed in a locked vault", err)
+	}
+	if err = c.Unlock(ctx, p.Passphrase, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.Renew(ctx, ticket); !errors.Is(err, ErrLocked) {
+		t.Fatal("ticket from before the lock renewed", err)
 	}
 }
 

@@ -494,6 +494,21 @@ func (c *SessionClient) UseWithTicket(ctx context.Context) (*Material, *LaunchTi
 	}
 	return NewMaterial(r.Key), r.Ticket, nil
 }
+
+// Renew gives a command more time to start with input that it has already, as
+// one that waits for another computer. It fails when the vault was locked since.
+func (c *SessionClient) Renew(ctx context.Context, ticket LaunchTicket) (LaunchTicket, error) {
+	key, fresh, err := c.UseWithTicket(ctx)
+	if err != nil {
+		return ticket, err
+	}
+	key.Destroy()
+	if fresh.VaultID != ticket.VaultID || fresh.SessionID != ticket.SessionID || fresh.Epoch != ticket.Epoch {
+		return ticket, ErrLocked
+	}
+	ticket.ExpiresAt = fresh.ExpiresAt
+	return ticket, nil
+}
 func (c *SessionClient) Lock(ctx context.Context) error {
 	_, err := c.request(ctx, "lock", nil, false)
 	return err

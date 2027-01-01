@@ -113,7 +113,7 @@ func (e *Elsewhere) Admit(ctx context.Context) *protocol.Error {
 	}
 	limited, cancel := context.WithTimeout(ctx, DefaultPreparationTimeout)
 	defer cancel()
-	admission, err := beginLaunch(limited, e.directory, id, metadata)
+	admission, err := e.admission(limited, id, metadata)
 	if err != nil {
 		return admissionFailure(ctx, limited.Err(), err)
 	}
@@ -121,6 +121,23 @@ func (e *Elsewhere) Admit(ctx context.Context) *protocol.Error {
 		return values.VaultError(ctx, err)
 	}
 	return nil
+}
+
+// admission gives the values more time first. The login and the files before
+// can take longer than a start on this computer may.
+func (e *Elsewhere) admission(ctx context.Context, id string, metadata values.SnapshotMetadata) (*vault.LaunchAdmission, error) {
+	if metadata.Launch != nil {
+		client, err := vault.OpenSessionClient(e.directory)
+		if err != nil {
+			return nil, err
+		}
+		ticket, err := client.Renew(ctx, *metadata.Launch)
+		if err != nil {
+			return nil, err
+		}
+		metadata.Launch = &ticket
+	}
+	return beginLaunch(ctx, e.directory, id, metadata)
 }
 
 func (e *Elsewhere) Destroy() {

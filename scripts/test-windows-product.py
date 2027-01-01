@@ -178,6 +178,30 @@ timeout = "3s"
         assert api("task", "show", task)["item"]["id"] == task
         steps.append("values_secret_and_task_journal")
 
+        # A project that names another computer still runs here, and the refusal
+        # of that computer tells where its commands can run.
+        elsewhere = root / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "devtools.toml").write_text('''profile = "native-product"
+[remote]
+run_on = ["builder", "local"]
+[remote.hosts.builder]
+host_env = "NATIVE_BUILDER"
+[commands.hello]
+exec = ["cmd", "/c", "echo here"]
+''', encoding="utf-8")
+        for arguments, refused in ((["run", "hello"], False), (["run", "--on", "builder", "hello"], True),
+                                   (["run", "--on", "local", "hello"], False), (["remote", "check"], True)):
+            result = subprocess.run([str(binary), *arguments], cwd=elsewhere, env=dict(source_env, NATIVE_BUILDER="127.0.0.1"),
+                                    capture_output=True, text=True, encoding="utf-8", timeout=40)
+            if refused:
+                error = json.loads(result.stderr)["error"]
+                assert result.returncode == 3 and error["code"] == "remote_command_unsupported" and error["details"]["reason"] == "unsupported_platform"
+                assert error["details"]["effects"] == "none" and "WSL" in json.dumps(error["details"]["remedies"])
+            else:
+                assert result.returncode == 0 and result.stdout.split() == ["here"], arguments
+        steps.append("commands_for_another_computer")
+
         # Guarded mutations share the legacy writer's revision and replay the
         # original outcome after another installed CLI invocation changes it.
         edit = api("values", "revision")["revision"]

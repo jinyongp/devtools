@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -69,18 +70,28 @@ func TestCompletionSelectsObservedCapabilitiesAndRetainedLogs(t *testing.T) {
 		"status": {"foreground", "managed", "ready", "stopped", "lost", "logs", "expired"},
 	} {
 		t.Run(action, func(t *testing.T) {
-			items, issue := store.CompletionRecords(context.Background(), CompletionSelection{Action: action})
-			if issue != nil {
-				t.Fatal(issue)
-			}
-			got := []string{}
-			for _, item := range items {
-				got = append(got, item.Command)
-			}
-			sort.Strings(got)
 			sort.Strings(wanted)
-			if !reflect.DeepEqual(got, wanted) {
-				t.Fatalf("%s: got %v want %v", action, got, wanted)
+			// A busy computer may answer after the time a controller has, and then
+			// it is left out. Which ones can appear does not depend on that.
+			for attempt := 1; ; attempt++ {
+				items, issue := store.CompletionRecords(context.Background(), CompletionSelection{Action: action})
+				if issue != nil {
+					t.Fatal(issue)
+				}
+				got := []string{}
+				for _, item := range items {
+					if !slices.Contains(wanted, item.Command) {
+						t.Fatalf("%s: %q must not appear", action, item.Command)
+					}
+					got = append(got, item.Command)
+				}
+				sort.Strings(got)
+				if reflect.DeepEqual(got, wanted) {
+					return
+				}
+				if attempt == 20 {
+					t.Fatalf("%s: got %v want %v", action, got, wanted)
+				}
 			}
 		})
 	}

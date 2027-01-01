@@ -128,7 +128,7 @@ func TestConsole(t *testing.T) {
 			time.Sleep(200 * time.Millisecond)
 			cancel()
 		}, code: 130},
-		{name: "much", mode: "much", answers: true, want: []string{"line 19999\r\n"}},
+		{name: "much", mode: "much", answers: true, want: []string{"line 19999"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -198,6 +198,15 @@ func TestConsole(t *testing.T) {
 			}
 			for _, output := range outputs {
 				t.Logf("pipe: %q", output)
+			}
+			if c.mode != "much" {
+				return
+			}
+			text := s.String()
+			for i := range 20000 {
+				if !strings.Contains(text, fmt.Sprintf("line %d\r\n", i)) && i != 19999 {
+					t.Fatalf("line %d is missing: %.300q", i, text[max(0, len(text)-300):])
+				}
 			}
 		})
 	}

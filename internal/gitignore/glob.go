@@ -29,9 +29,6 @@ const (
 // ranges, but neither escaped characters nor single letters in brackets.
 func compile(pattern string, paths, foldCase bool) ([]token, bool) {
 	tokens := []token{}
-	// Git strips the literal start of a pattern before it looks at the stars, so
-	// two stars after literal text count as whole directories there.
-	literal := strings.IndexAny(pattern, `*?[\`)
 	for i := 0; i < len(pattern); {
 		switch c := pattern[i]; c {
 		case '\\':
@@ -56,7 +53,7 @@ func compile(pattern string, paths, foldCase bool) ([]token, bool) {
 			for i < len(pattern) && pattern[i] == '*' {
 				i++
 			}
-			whole := paths && i-start > 1 && (start == literal || pattern[start-1] == '/')
+			whole := paths && i-start > 1 && (start == 0 || pattern[start-1] == '/')
 			switch {
 			case whole && i == len(pattern), whole && strings.HasPrefix(pattern[i:], `\/`):
 				tokens = append(tokens, token{kind: tokenDeep})

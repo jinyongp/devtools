@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -40,6 +41,14 @@ func TestMatchDecidesLikeGit(t *testing.T) {
 	paths, directories := fixturePaths(t, root)
 	input := strings.Join(paths, "\x00") + "\x00"
 
+	// Git 2.49 and older take two stars after literal text for directories, other
+	// than their documentation says.
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("a**/foo\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	older := len(run("a/abc/foo", "check-ignore", "--no-index", "--stdin")) > 0
+	starsAfterText := regexp.MustCompile(`[^/!\n]\*\*`)
+
 	seed := uint64(time.Now().UnixNano())
 	random := rand.New(rand.NewPCG(seed, 1))
 	deadline := time.Now().Add(1500 * time.Millisecond)
@@ -55,6 +64,9 @@ func TestMatchDecidesLikeGit(t *testing.T) {
 				lines = append(lines, randomPattern(random))
 			}
 			file = strings.Join(lines, []string{"\n", "\r\n"}[random.IntN(2)]) + []string{"", "\n"}[random.IntN(2)]
+		}
+		if older && starsAfterText.MatchString(file) {
+			continue
 		}
 		if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte(file), 0600); err != nil {
 			t.Fatal(err)

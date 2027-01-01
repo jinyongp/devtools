@@ -228,6 +228,8 @@ timeout = "2s"
         fixture.cli("vault", "init", "--backend", "passphrase", "--passphrase-file", passphrase)
     fixture.cli("instance", "name", "bench")
     fixture.cli("port", "allocate", "web")
+    # Starting web also starts the proxy, which then serves the measured port.
+    fixture.cli("proxy", "configure", "--http-address", f"127.0.0.1:{info['proxy_port']}", "--disable-https")
     fixture.cli("backup", "keygen", "--identity-file", root / "identity", "--recipient-file", root / "recipient")
     fixture.cli("backup", "configure", "--directory", root / "backups", "--recipient-file", root / "recipient")
     fixture.cli("backup", "create", "--output", root / "baseline.age")

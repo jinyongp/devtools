@@ -18,9 +18,12 @@ func SizeOf(file *os.File) (Size, error) {
 	return Size{Rows: size.Row, Columns: size.Col, Width: size.Xpixel, Height: size.Ypixel}, nil
 }
 
-// Resize changes the size of a terminal. Programs in it are told.
+// Resize changes the size of a terminal. Programs in it are told. macOS refuses
+// it to a process in the background of the terminal unless SIGTTOU is blocked.
 func Resize(file *os.File, size Size) error {
-	return unix.IoctlSetWinsize(int(file.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: size.Rows, Col: size.Columns, Xpixel: size.Width, Ypixel: size.Height})
+	return WithSIGTTOUBlocked(func() error {
+		return unix.IoctlSetWinsize(int(file.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: size.Rows, Col: size.Columns, Xpixel: size.Width, Ypixel: size.Height})
+	})
 }
 
 // NewTerminal creates a terminal for programs. What they write is read from the

@@ -65,8 +65,6 @@ func TestPausedLargeHistoryLetsOtherRequestsFinish(t *testing.T) {
 		exit int
 	}{{"resumed", nil, 0}, {"canceled", context.Canceled, 130}, {"expired", context.DeadlineExceeded, 3}} {
 		t.Run(tc.name, func(t *testing.T) {
-			others, done := context.WithTimeout(context.Background(), 20*time.Second)
-			defer done()
 			ctx, stop := context.WithCancel(context.Background())
 			defer stop()
 			paused := &stoppableContext{Context: ctx}
@@ -79,6 +77,9 @@ func TestPausedLargeHistoryLetsOtherRequestsFinish(t *testing.T) {
 				if reads++; reads != 4 {
 					return
 				}
+				// Only the other requests have a limit. The history takes its time.
+				others, done := context.WithTimeout(t.Context(), 20*time.Second)
+				defer done()
 				if _, e := s.Execute(others, Request{Action: "task.add", Body: Object{"title": "independent"}, Options: map[string]string{"request-id": ID()}}); e != nil {
 					t.Error("same profile write waited", e)
 				}
@@ -107,11 +108,11 @@ func TestPausedLargeHistoryLetsOtherRequestsFinish(t *testing.T) {
 			} else if e != nil || num(out, "revision") != revision || len(out["items"].([]any)) != 5 {
 				t.Fatalf("history left its observed revision: %#v", e)
 			}
-			current, e := s.ReadCurrent(others)
+			current, e := s.ReadCurrent(t.Context())
 			if e != nil || current.Revision != revision+i+1 {
 				t.Fatal("independent write was lost", e)
 			}
-			state, e := writer.Read(others)
+			state, e := writer.Read(t.Context())
 			if e != nil {
 				t.Fatal(e)
 			}

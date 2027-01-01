@@ -452,6 +452,19 @@ func diagnosticArray(value any) []any {
 	}
 	return a
 }
+
+// CauseMessage describes a cause that reports only its reason, as the checks of
+// a configuration field do. It is empty for other reasons.
+func CauseMessage(reason string) string {
+	return map[string]string{
+		"unknown_field":    "Unknown configuration field.",
+		"missing_argument": "A required field is missing.",
+		"invalid_type":     "Invalid value type.",
+		"invalid_value":    "Invalid value.",
+		"syntax_error":     "Invalid TOML syntax.",
+	}[reason]
+}
+
 func publicCause(value map[string]any, operation string) []any {
 	code, _ := value["code"].(string)
 	details := diagnosticObject(value["details"])
@@ -479,7 +492,10 @@ func publicCause(value map[string]any, operation string) []any {
 	}
 	message, _ := value["message"].(string)
 	if message == "" {
-		message = "The dependency condition could not be described."
+		reason, _ := details["reason"].(string)
+		if message = CauseMessage(reason); message == "" {
+			message = "The dependency condition could not be described."
+		}
 	}
 	projected := Public(&Error{Code: code, Message: message, Details: details, ExitCode: 3}, operation)
 	status, _ := value["status"].(string)

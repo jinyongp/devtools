@@ -241,6 +241,28 @@ func TestConfigCLIJourney(t *testing.T) {
 		t.Fatal(diagnostic)
 	}
 }
+
+func TestConfigErrorsNameWhatIsWrong(t *testing.T) {
+	app := testApp(t)
+	t.Chdir(privateTempDir(t))
+	for body, want := range map[string]string{
+		"profile = \"sample\"\n[ingress]\nextra = \"x\"\n":                                     "Unknown configuration field.",
+		"profile = \"sample\"\n[commands.a]\ninject = true\n":                                  "A required field is missing.",
+		"profile = \"sample\"\n[ports.a]\nport = true\n":                                       "Invalid value type.",
+		"profile = \"sample\"\n[commands.a]\nexec = [\"ls\"]\nvalues_update = \"sometimes\"\n": "Invalid value.",
+	} {
+		if e := os.WriteFile("devtools.toml", []byte(body), 0600); e != nil {
+			t.Fatal(e)
+		}
+		for _, command := range [][]string{{"config", "check"}, {"command", "list"}} {
+			code, out, diagnostic := invoke(t, app, "", append([]string{"--format", "text"}, command...)...)
+			if code != 3 || out != "" || !strings.Contains(diagnostic, want) {
+				t.Fatalf("%v with %q: exit=%d out=%s err=%s", command, body, code, out, diagnostic)
+			}
+		}
+	}
+}
+
 func TestConfigInputErrorsAreSafeAndActionable(t *testing.T) {
 	app := testApp(t)
 	root := privateTempDir(t)

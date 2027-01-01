@@ -34,7 +34,7 @@ func causalErrorView(e map[string]any) (cliui.Document, bool) {
 			continue
 		}
 		if text(cause["message"]) == "" {
-			message := map[string]string{"unknown_field": "Unknown configuration field.", "invalid_type": "Invalid value type.", "syntax_error": "Invalid TOML syntax."}[text(cause["reason"])]
+			message := protocol.CauseMessage(text(cause["reason"]))
 			if message == "" {
 				message = strings.ReplaceAll(text(cause["code"]), "_", " ")
 			}

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jinyongp/devtools/internal/cliui"
+	"github.com/jinyongp/devtools/internal/protocol"
 )
 
 // Text diagnostics answer what happened and what to do. The JSON contract owns
@@ -284,7 +285,7 @@ func (d *diagnosticOutput) add(rows []any, showPassed bool) {
 		message, _ := row["message"].(string)
 		if message == "" {
 			reason, _ := row["reason"].(string)
-			message = map[string]string{"unknown_field": "Unknown configuration field.", "invalid_type": "Invalid value type.", "syntax_error": "Invalid TOML syntax."}[reason]
+			message = protocol.CauseMessage(reason)
 		}
 		if message == "" {
 			// Public causes may expose only a code/reason; show a readable label.

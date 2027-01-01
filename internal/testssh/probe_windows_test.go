@@ -8,6 +8,7 @@ package testssh
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -49,6 +50,42 @@ func probe(name string, arguments []string) {
 		fmt.Println("elevated:", windows.GetCurrentProcessToken().IsElevated())
 	case "probe-echo":
 		_, _ = io.Copy(os.Stdout, os.Stdin)
+	case "probe-take":
+		digest := sha256.New()
+		n, err := io.Copy(digest, os.Stdin)
+		fmt.Printf("%d %x %v\n", n, digest.Sum(nil), err)
+	case "probe-give":
+		size, _ := strconv.Atoi(arguments[0])
+		_, _ = os.Stdout.Write(content(size))
+	case "probe-hold":
+		command := exec.Command(os.Args[0], "probe-serve", arguments[0])
+		command.SysProcAttr = &windows.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_BREAKAWAY_FROM_JOB | windows.CREATE_NEW_CONSOLE}
+		fmt.Println("hold:", command.Start())
+	case "probe-serve":
+		listener, err := net.Listen("unix", arguments[0])
+		if err != nil {
+			_ = os.WriteFile(arguments[0]+".error", []byte(err.Error()), 0600)
+			return
+		}
+		time.AfterFunc(time.Minute, func() { os.Exit(0) })
+		for {
+			connection, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = fmt.Fprintln(connection, "process", os.Getpid())
+			_, _ = connection.Write(content(1 << 20))
+			_ = connection.Close()
+		}
+	case "probe-ask":
+		began := time.Now()
+		connection, err := net.Dial("unix", arguments[0])
+		if err != nil {
+			fmt.Println("ask:", err)
+			return
+		}
+		answer, err := io.ReadAll(connection)
+		fmt.Printf("ask: %.14q and %d bytes, %v after %v\n", answer, len(answer), err, time.Since(began).Round(time.Millisecond))
 	case "probe-exit":
 		code, _ := strconv.Atoi(arguments[0])
 		os.Exit(code)
@@ -67,6 +104,15 @@ func probe(name string, arguments []string) {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
+}
+
+// content is the same for a size. Its bytes have no meaning to a terminal.
+func content(size int) []byte {
+	all := make([]byte, size)
+	for i := range all {
+		all[i] = byte(i * 7 >> (i % 5))
+	}
+	return all
 }
 
 func TestProbe(t *testing.T) {
@@ -127,8 +173,9 @@ func TestProbe(t *testing.T) {
 	if err := os.WriteFile(file("known_hosts"), fmt.Appendf(nil, "[127.0.0.1]:%s %s", port, public), 0600); err != nil {
 		t.Fatal(err)
 	}
+	client := filepath.Join(tools, "ssh.exe")
 	ssh := func(input io.Reader, line string) (*exec.Cmd, *bytes.Buffer) {
-		command := exec.Command(filepath.Join(tools, "ssh.exe"), "-F", "none", "-p", port, "-i", file("user"), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "UserKnownHostsFile="+file("known_hosts"), "-o", "GlobalKnownHostsFile=none", "127.0.0.1", line)
+		command := exec.Command(client, "-F", "none", "-p", port, "-i", file("user"), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "UserKnownHostsFile="+file("known_hosts"), "-o", "GlobalKnownHostsFile=none", "127.0.0.1", line)
 		output := &bytes.Buffer{}
 		command.Stdin, command.Stdout, command.Stderr, command.WaitDelay = input, output, output, time.Second
 		return command, output
@@ -136,10 +183,10 @@ func TestProbe(t *testing.T) {
 	run := func(name string, input io.Reader, line string) []byte {
 		began := time.Now()
 		command, output := ssh(input, line)
-		stop := time.AfterFunc(time.Minute, func() { _ = command.Process.Kill() })
+		stop := time.AfterFunc(10*time.Second, func() { _ = command.Process.Kill() })
 		err := command.Run()
 		stop.Stop()
-		t.Logf("%s: %v after %v\n%.1500q", name, err, time.Since(began).Round(time.Millisecond), output.String())
+		t.Logf("%s: %v after %v, %d bytes\n%.200q", name, err, time.Since(began).Round(time.Millisecond), output.Len(), output.String())
 		return output.Bytes()
 	}
 	program, err := os.Executable()
@@ -151,24 +198,38 @@ func TestProbe(t *testing.T) {
 	run("exit code", nil, program+" probe-exit 7")
 	run("a POSIX script", nil, `exec sh -c 'echo "$1"' sh mark`)
 	run("cmd syntax", nil, "echo %OS% %PROCESSOR_ARCHITECTURE% $env:OS")
-	all := make([]byte, 3<<20)
-	for i := range all {
-		all[i] = byte(i * 7 >> (i % 5))
-	}
-	if got := run("bytes", bytes.NewReader(all), program+" probe-echo"); !bytes.Equal(got, all) {
-		t.Errorf("%d bytes came back of %d", len(got), len(all))
-	}
+	all := content(3 << 20)
 	// PowerShell reads the raw input and writes a file.
-	target := file("received")
-	script := fmt.Sprintf(`$i=[Console]::OpenStandardInput();$o=[IO.File]::Create('%s');$i.CopyTo($o);$o.Close();(Get-FileHash -Algorithm SHA256 '%s').Hash`, target, target)
-	words := utf16.Encode([]rune(script))
-	encoded := make([]byte, 0, 2*len(words))
-	for _, word := range words {
-		encoded = append(encoded, byte(word), byte(word>>8))
+	receive := func(target string) string {
+		return powershell(fmt.Sprintf(`$i=[Console]::OpenStandardInput();$o=[IO.File]::Create('%s');$i.CopyTo($o);$o.Close();(Get-Item '%s').Length`, target, target))
 	}
-	run("powershell receives", bytes.NewReader(all), "powershell -NoProfile -NonInteractive -EncodedCommand "+base64.StdEncoding.EncodeToString(encoded))
-	if got, err := os.ReadFile(target); err != nil || !bytes.Equal(got, all) {
-		t.Errorf("%d bytes are in the file, %v", len(got), err)
+	for _, place := range []string{client, `C:\Program Files\Git\usr\bin\ssh.exe`} {
+		client = place
+		t.Log("client", client)
+		run("powershell starts", nil, powershell("1"))
+		for _, size := range []int{1000, 100_000, 3 << 20} {
+			part := content(size)
+			t.Logf("%d bytes, %x", size, sha256.Sum256(part))
+			run("take", bytes.NewReader(part), program+" probe-take")
+			if got := run("give", nil, program+" probe-give "+strconv.Itoa(size)); !bytes.Equal(got, part) {
+				t.Errorf("give: %d bytes came of %d", len(got), size)
+			}
+			if got := run("echo", bytes.NewReader(part), program+" probe-echo"); !bytes.Equal(got, part) {
+				t.Errorf("echo: %d bytes came back of %d", len(got), size)
+			}
+		}
+		target := file("received" + strconv.Itoa(len(client)))
+		run("powershell receives", bytes.NewReader(all), receive(target))
+		if got, err := os.ReadFile(target); err != nil || !bytes.Equal(got, all) {
+			t.Errorf("%d bytes are in the file, %v", len(got), err)
+		}
+		socket := file("s" + strconv.Itoa(len(client)))
+		run("hold", nil, program+" probe-hold "+socket)
+		time.Sleep(time.Second)
+		run("ask", nil, program+" probe-ask "+socket)
+		if text, err := os.ReadFile(socket + ".error"); err == nil {
+			t.Errorf("the socket: %s", text)
+		}
 	}
 	// What outlives the connection.
 	input, hold := io.Pipe()
@@ -189,4 +250,14 @@ func TestProbe(t *testing.T) {
 	if outside == "" || outside == read("beat.outside") {
 		t.Error("the process outside of the job ended with the connection")
 	}
+}
+
+// powershell is a command line that runs a script, whatever the shell is.
+func powershell(script string) string {
+	words := utf16.Encode([]rune(script))
+	encoded := make([]byte, 0, 2*len(words))
+	for _, word := range words {
+		encoded = append(encoded, byte(word), byte(word>>8))
+	}
+	return "powershell -NoProfile -NonInteractive -EncodedCommand " + base64.StdEncoding.EncodeToString(encoded)
 }

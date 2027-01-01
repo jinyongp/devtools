@@ -33,7 +33,7 @@ func privatePath(path string) (string, error) {
 		return "", fsError("validate_path", path, "invalid_path", ErrUnsafe)
 	}
 	for _, part := range strings.FieldsFunc(path[2:], func(r rune) bool { return r == '\\' || r == '/' }) {
-		if reservedComponent(part) || strings.ContainsRune(part, ':') || strings.TrimRight(part, " .") != part {
+		if IsDevice(part) || strings.ContainsRune(part, ':') || strings.TrimRight(part, " .") != part {
 			return "", fsError("validate_path", path, "invalid_path", ErrUnsafe)
 		}
 	}
@@ -45,26 +45,6 @@ func privatePath(path string) (string, error) {
 		return "", fsError("validate_path", path, "invalid_path", ErrUnsafe)
 	}
 	return absolute, nil
-}
-func reservedComponent(part string) bool {
-	base, _, _ := strings.Cut(part, ".")
-	base = strings.ToUpper(strings.TrimRight(base, " "))
-	switch base {
-	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
-		return true
-	}
-	for _, prefix := range []string{"COM", "LPT"} {
-		if strings.HasPrefix(base, prefix) {
-			digit := strings.TrimPrefix(base, prefix)
-			if len(digit) == 1 && digit[0] >= '1' && digit[0] <= '9' {
-				return true
-			}
-			if digit == "¹" || digit == "²" || digit == "³" {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func pathPtr(path string) (*uint16, error) { return windows.UTF16PtrFromString(`\\?\` + path) }

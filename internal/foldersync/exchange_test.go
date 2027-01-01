@@ -310,13 +310,15 @@ func TestExchangeCopiesTheFolderAsItIs(t *testing.T) {
 	if err := os.Chmod(filepath.Join(here, "run.sh"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	links := runtime.GOOS != "windows"
-	if links {
-		for name, target := range map[string]string{"link": "sub/b", "sub/up": "../a", "outside": "/nowhere"} {
-			if err := os.Symlink(target, filepath.Join(here, name)); err != nil {
-				t.Fatal(err)
-			}
+	// The links come before what they lead to.
+	for _, name := range []string{"again", "link", "outside", "parent", "sub/up"} {
+		target := map[string]string{"again": "parent", "link": "sub/b", "outside": "/nowhere", "parent": "sub", "sub/up": "../a"}[name]
+		if err := os.Symlink(target, filepath.Join(here, name)); err != nil {
+			t.Fatal(err)
 		}
+	}
+	permissions := runtime.GOOS != "windows"
+	if permissions {
 		if err := os.Chmod(filepath.Join(here, "sub"), 0555); err != nil {
 			t.Fatal(err)
 		}
@@ -331,6 +333,9 @@ func TestExchangeCopiesTheFolderAsItIs(t *testing.T) {
 	}
 	want := strings.Replace(list(t, here), ".git/ .git/config=secret ", "", 1)
 	s.expect("first exchange", there, want)
+	if data, err := os.ReadFile(filepath.Join(there, "again", "b")); err != nil || string(data) != "2" {
+		t.Fatalf("through two links: %q %v", data, err)
+	}
 	for _, name := range []string{"run.sh", "sub", "sub/b"} {
 		a, errA := os.Stat(filepath.Join(here, name))
 		b, errB := os.Stat(filepath.Join(there, name))
@@ -346,7 +351,7 @@ func TestExchangeCopiesTheFolderAsItIs(t *testing.T) {
 		t.Fatalf("an unchanged folder moved files: %+v", result)
 	}
 	// Files in a read-only directory can change too.
-	if links {
+	if permissions {
 		if err := os.Chmod(filepath.Join(here, "sub"), 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -698,9 +703,6 @@ func TestExchangeSendsTrackedFilesThatAPatternMatches(t *testing.T) {
 }
 
 func TestExchangeNeverWritesOutsideTheFolder(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("links need a privilege on Windows")
-	}
 	s := newSides(t, "d/x=1 a=1")
 	outside := testfs.TempDir(t)
 	put(t, outside, "x=outside")
@@ -1205,6 +1207,9 @@ func TestUnsupportedNamesStopTheExchange(t *testing.T) {
 	}
 	if got := (traits{FoldCase: true}).unsupported(names); !slices.Equal(got, []string{"README", "readme"}) {
 		t.Fatal(got)
+	}
+	if got := (traits{WindowsNames: true}).unsupported(tree("a:b=1 aux=1 aux.c=1 con.=1 d?/ d?/ok=1 e/COM1=1 ok=1"), Entries{{Path: "a\tb", Kind: File}, {Path: "link", Kind: Link, Target: `a\b`}, {Path: "other", Kind: Link, Target: "a/b"}}); !slices.Equal(got, []string{"a:b", "aux", "con.", "d?", "e/COM1", "a\tb", "link"}) {
+		t.Fatalf("%q", got)
 	}
 	if got := (traits{FoldForm: true, TextOnly: true}).unsupported(names); !slices.Equal(got, []string{"d/cafe\u0301", "d/caf\u00e9", "z\xff"}) {
 		t.Fatalf("%q", got)

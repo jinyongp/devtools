@@ -77,6 +77,13 @@ func (e *NamesError) Error() string {
 	return "the remote file system cannot hold " + strings.Join(e.Paths, ", ")
 }
 
+// LinksError lists links that the remote user cannot create.
+type LinksError struct{ Paths []string }
+
+func (e *LinksError) Error() string {
+	return "the remote user cannot create the links " + strings.Join(e.Paths, ", ")
+}
+
 // Exchange is ready to run. The caller must close it.
 type Exchange struct {
 	Local
@@ -232,6 +239,9 @@ func (r *run) run() (Result, error) {
 	if r.adds(p.toRemote) {
 		if names := r.answer.Traits.unsupported(p.final, r.inputs.entries()); len(names) > 0 {
 			return Result{}, &NamesError{Paths: names}
+		}
+		if links := r.answer.Traits.links(p.final, r.inputs.entries()); len(links) > 0 {
+			return Result{}, &LinksError{Paths: links}
 		}
 	}
 	outputs := r.planOutputs(p.final)

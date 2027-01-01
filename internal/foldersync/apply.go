@@ -77,7 +77,7 @@ func (a *applier) unchanged(path string) (fs.FileInfo, error) {
 		}
 	}
 	if now.Kind == Link {
-		if target, err := os.Readlink(a.path(path)); err != nil || target != old.Target {
+		if target, err := readLink(a.path(path)); err != nil || target != old.Target {
 			return info, errChanged
 		}
 	}

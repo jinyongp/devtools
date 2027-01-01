@@ -37,6 +37,7 @@ func (r *remoteRun) failure(err error, result remoterun.Result) *protocol.Error 
 	var download *remote.DownloadError
 	var input *foldersync.InputMissingError
 	var names *foldersync.NamesError
+	var links *foldersync.LinksError
 	switch {
 	case errors.As(err, &requirements):
 		failure := doctor.FailureFor(requirements.Checks, r.command.Diagnostic("foreground"))
@@ -88,8 +89,13 @@ func (r *remoteRun) failure(err error, result remoterun.Result) *protocol.Error 
 	case errors.As(err, &input):
 		return fail("remote_input_missing", "no_input", fmt.Sprintf("%s needs %s, which does not exist.", label, r.folder.shown(input.Path)))
 	case errors.As(err, &names):
-		failure := fail("remote_source_unsupported", "names", fmt.Sprintf("%s cannot hold these names next to each other: %s.", host, strings.Join(names.Paths, ", ")), manual("Rename them, or leave them out with exclude below [remote].", "config_write", nil))
+		failure := fail("remote_source_unsupported", "names", fmt.Sprintf("%s cannot hold all of these names: %s.", host, strings.Join(names.Paths, ", ")), manual("Rename them, or leave them out with exclude below [remote].", "config_write", nil))
 		failure.Details["facts"].(map[string]any)["remote_names"] = names.Paths
+		return failure
+	case errors.As(err, &links):
+		failure := fail("remote_source_unsupported", "links", fmt.Sprintf("You cannot create links on %s, such as %s.", host, links.Paths[0]),
+			manual("Turn on Developer Mode in the Windows settings there, or leave the links out with exclude below [remote].", "system_write", nil))
+		failure.Details["facts"].(map[string]any)["remote_names"] = links.Paths
 		return failure
 	}
 	if result.Started {

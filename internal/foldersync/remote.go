@@ -5,7 +5,9 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 
 	"github.com/jinyongp/devtools/internal/maintenance"
@@ -357,7 +359,11 @@ func (e *remoteExchange) change(a *applier, change push, box *inbox) (busy []str
 			return nil, &PathError{Path: path, Err: err}
 		}
 	}
-	for _, c := range append(slices.Clone(change.Write), change.Inputs...) {
+	writes := append(slices.Clone(change.Write), change.Inputs...)
+	if runtime.GOOS == "windows" {
+		targetsFirst(writes)
+	}
+	for _, c := range writes {
 		if c.Entry.Kind == 0 {
 			busy = append(busy, c.Entry.Path)
 			continue
@@ -370,4 +376,22 @@ func (e *remoteExchange) change(a *applier, change push, box *inbox) (busy []str
 		}
 	}
 	return busy, nil
+}
+
+// targetsFirst moves links behind what they lead to, which tells Windows whether
+// a new link is one to a directory.
+func targetsFirst(list []changeEntry) {
+	links := map[string]Entry{}
+	for _, c := range list {
+		if c.Entry.Kind == Link {
+			links[c.Entry.Path] = c.Entry
+		}
+	}
+	steps := func(e Entry) (n int) {
+		for more := e.Kind == Link; more && n <= len(links); n++ {
+			e, more = links[path.Join(path.Dir(e.Path), e.Target)]
+		}
+		return n
+	}
+	slices.SortStableFunc(list, func(a, b changeEntry) int { return steps(a.Entry) - steps(b.Entry) })
 }

@@ -121,7 +121,7 @@ redaction 한도는 limit_kind와 실패 지점의 observed/limit를 제공한�
 | `remote_command_unsupported` | `serve`, `bind`, `compose`를 쓰는 명령, Windows나 Docker 모드의 devtools | none |
 | `remote_exclude_missing` | Git 저장소가 아닌데 `exclude`가 없음 | none |
 | `remote_input_missing` | `inputs`에 적은 것이 없음 | none |
-| `remote_source_unsupported` | 그쪽에 만들 수 없는 파일 이름. `facts.remote_names` | none |
+| `remote_source_unsupported` | 그쪽에 만들 수 없는 파일 이름이나 링크. `facts.remote_names` | none |
 | `remote_transfer_failed` | 파일을 주고받다 실패. `reason`은 `send`나 `receive` | send는 none, receive는 partial |
 | `remote_result_unknown` | 시작한 뒤 결과를 확인하지 못함 | unknown |
 | `remote_changes_kept` | 명령은 끝났지만 여기서도 바뀌어 적용하지 않은 것이 있음. `facts.remote_kept` | partial |

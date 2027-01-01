@@ -397,7 +397,7 @@ func (s *scanner) reuse(r *record) bool {
 
 func (s *scanner) readContent(r *record) {
 	if r.Kind == Link {
-		target, err := os.Readlink(s.path(r.Path))
+		target, err := readLink(s.path(r.Path))
 		if err != nil {
 			s.vanished(r, err)
 			return

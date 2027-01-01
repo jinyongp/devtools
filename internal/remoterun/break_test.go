@@ -170,11 +170,21 @@ func TestBrokenAtAnyTime(t *testing.T) {
 				if i < 2 {
 					cuts = nil
 				}
-				timers := []*time.Timer{}
+				timers, breaking := []*time.Timer{}, sync.WaitGroup{}
+				// One that is under way must not end a connection of the next run.
+				calm := func() {
+					for _, timer := range timers {
+						if timer.Stop() {
+							breaking.Done()
+						}
+					}
+					breaking.Wait()
+				}
 				connect := func(ctx context.Context) (Connection, error) {
 					if b.server != nil && len(cuts) != 0 {
 						// That can be before the login, too.
-						timers = append(timers, time.AfterFunc(cuts[0], b.server.Break))
+						breaking.Add(1)
+						timers = append(timers, time.AfterFunc(cuts[0], func() { b.server.Break(); breaking.Done() }))
 						cuts = cuts[1:]
 						return b.connect(ctx)
 					}
@@ -199,6 +209,7 @@ func TestBrokenAtAnyTime(t *testing.T) {
 				connection, err := connect(t.Context())
 				if unreachable := (*remote.UnreachableError)(nil); errors.As(err, &unreachable) {
 					run.Close()
+					calm()
 					seen["not connected"]++
 					continue
 				} else if err != nil {
@@ -207,9 +218,7 @@ func TestBrokenAtAnyTime(t *testing.T) {
 				out := bytes.Buffer{}
 				result, err := run.Execute(t.Context(), connection, nil, &out, io.Discard)
 				run.Close()
-				for _, timer := range timers {
-					timer.Stop()
-				}
+				calm()
 				if i < 2 {
 					whole = time.Since(began)
 				}

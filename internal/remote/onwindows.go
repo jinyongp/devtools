@@ -29,7 +29,12 @@ func (c *Client) startWindows(ctx context.Context, identity string, wait time.Du
 	folder := Home + "/bin/" + identity + "-Windows"
 	directory := strings.ReplaceAll(folder, "/", `\`)
 	if !resend {
-		if session, err := c.beginWindows(ctx, directory, wait); !unfollowed(err) {
+		session, err := c.beginWindows(ctx, directory, wait)
+		// Windows asks about some damaged programs in a window, and cmd.exe waits
+		// until somebody closes it. The next question finds out whether the host
+		// answers at all.
+		stuck := errors.Is(err, errNoAnswer) && wait == loginWait
+		if !unfollowed(err) && !stuck {
 			return session, err
 		}
 	}

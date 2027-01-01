@@ -218,7 +218,7 @@ func (p Project) roots(c Command) []string {
 		if !found {
 			continue
 		}
-		for directory := shown; filepath.IsAbs(directory) && directory != "/"; directory = filepath.Dir(directory) {
+		for directory := shown; filepath.IsAbs(directory) && filepath.Dir(directory) != directory; directory = filepath.Dir(directory) {
 			here, err := os.Stat(directory)
 			folder, problem := os.Stat(p.Folder)
 			if err == nil && problem == nil && os.SameFile(here, folder) {

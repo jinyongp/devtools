@@ -18,7 +18,9 @@ var script = strings.Join([]string{
 	`set -f`,
 	`m=$1 i=$2 v=$3 p=$4 n=$5`,
 	`o=$(uname -s) a=$(uname -m) w=`,
-	// Git for Windows has a POSIX shell, too.
+	// Git for Windows has a POSIX shell, too. Its programs are for x64, also on a
+	// computer with an ARM64 processor.
+	`case $o in *-ARM64) a=arm64 ;; esac`,
 	`case $o in *_NT-*) o=Windows w=.exe ;; esac`,
 	`echo`,
 	`echo "$m $o $a"`,

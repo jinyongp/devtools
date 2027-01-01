@@ -257,6 +257,11 @@ func TestConnectToAnotherSystem(t *testing.T) {
 	if _, err := try(client); !errors.As(err, &none) || none.OS != goos || none.Arch != "arm64" {
 		t.Fatal(err)
 	}
+	// Git for Windows tells the processor of its own programs.
+	uname("MINGW64_NT-10.0-26200-ARM64", "x86_64")
+	if _, err := try(client); !errors.As(err, &none) || none.OS != "windows" || none.Arch != "arm64" {
+		t.Fatal(err)
+	}
 	uname("FreeBSD", "amd64")
 	var ready *NotReadyError
 	if _, err := try(client); !errors.As(err, &ready) || ready.Reason != "devtools does not run on FreeBSD amd64" {

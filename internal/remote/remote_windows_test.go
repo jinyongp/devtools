@@ -111,16 +111,21 @@ func TestConnectToWindows(t *testing.T) {
 			if len(files) != 4 || !slices.ContainsFunc(files, func(file string) bool { return filepath.Base(file) == "devtools.exe" }) {
 				t.Fatal(files)
 			}
-			// Its file is damaged, as by a full disk.
+			// Its file is damaged, as by a power failure. cmd.exe does not answer then
+			// when the beginning is right, which takes a minute here.
 			path := ""
 			for _, file := range files {
 				if filepath.Base(file) == "devtools.exe" {
 					path = filepath.Join(home, filepath.FromSlash(Home), file)
 				}
 			}
-			for _, body := range []string{"", "MZ nothing"} {
+			whole, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, body := range [][]byte{make([]byte, 1<<20), whole[:len(whole)/2]} {
 				// The program of the last connection is about to end.
-				eventually(t, func() error { return os.WriteFile(path, []byte(body), 0700) })
+				eventually(t, func() error { return os.WriteFile(path, body, 0700) })
 				if messages := connect(t, client); fmt.Sprint(messages) != "["+sending+"]" {
 					t.Fatal(messages)
 				}

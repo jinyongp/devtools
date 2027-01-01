@@ -2,15 +2,17 @@ package remoterun
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unsafe"
 
+	"github.com/jinyongp/devtools/internal/process"
 	"github.com/jinyongp/devtools/internal/testssh"
 	"golang.org/x/sys/windows"
 )
@@ -57,45 +59,52 @@ func TestProbeShells(t *testing.T) {
 	}
 }
 
-// TestProbeDamaged starts damaged programs with the shells of Windows.
-func TestProbeDamaged(t *testing.T) {
-	executable, _ := os.Executable()
-	whole, err := os.ReadFile(executable)
-	if err != nil {
-		t.Fatal(err)
+func playCtrlC(arguments []string) {
+	if arguments[0] == "hears" {
+		fmt.Println(process.HearCtrlC())
 	}
-	for name, body := range map[string][]byte{"empty": nil, "text": []byte("MZ nothing"), "zeros": make([]byte, 1<<20), "half": whole[:len(whole)/2], "start": whole[:4096], "other text": []byte("nothing at all")} {
-		t.Run(name, func(t *testing.T) {
-			directory := t.TempDir()
-			if err := os.WriteFile(filepath.Join(directory, "tool.exe"), body, 0700); err != nil {
-				t.Fatal(err)
-			}
-			for range 3 {
-				command := exec.Command("cmd.exe")
-				command.SysProcAttr = &windows.SysProcAttr{CmdLine: `cmd.exe /c ".\tool.exe __remote serve"`}
-				command.Dir = directory
-				said := bytes.Buffer{}
-				command.Stdout, command.Stderr, command.WaitDelay = &said, &said, time.Second
-				in, _ := command.StdinPipe()
-				began := time.Now()
-				if err := command.Start(); err != nil {
-					t.Fatal(err)
-				}
-				timer := time.AfterFunc(8*time.Second, func() {
-					list, _ := exec.Command("tasklist", "/v", "/fo", "csv", "/nh").Output()
-					for line := range strings.Lines(string(list)) {
-						if !strings.Contains(line, `"N/A"`+"\r\n") {
-							t.Log("window:", strings.TrimSpace(line))
-						}
-					}
-					_ = command.Process.Kill()
+	delay, _ := time.ParseDuration(arguments[1])
+	console, err := process.NewConsole(90, 20, arguments[3] == "answers")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	began, press := time.Now(), sync.Once{}
+	go func() {
+		all, buffer := "", make([]byte, 4096)
+		for {
+			n, err := console.Read(buffer)
+			if all += string(buffer[:n]); strings.Contains(all, arguments[2]) {
+				press.Do(func() {
+					time.AfterFunc(delay, func() { began = time.Now(); _, _ = console.Write([]byte("\x03")) })
 				})
-				err := command.Wait()
-				timer.Stop()
-				_ = in.Close()
-				t.Logf("%v after %v: %s", err, time.Since(began), said.String())
 			}
-		})
+			if err != nil {
+				return
+			}
+		}
+	}()
+	ctx, cancel := context.WithTimeout(process.WithConsole(context.Background(), console), 30*time.Second)
+	defer cancel()
+	code, failure := process.ExecuteOwned(ctx, arguments[4:], ".", os.Environ(), nil, nil, nil, nil)
+	fmt.Printf("code %#x %v, %v after the key\n", code, failure, time.Since(began))
+}
+
+// TestProbeCtrlC presses Ctrl-C at some moments.
+func TestProbeCtrlC(t *testing.T) {
+	executable, _ := os.Executable()
+	chain := []string{"ready", "answers", "cmd", "/c", "echo ready& ping -n 12 127.0.0.1 > nul"}
+	quiet := []string{"ready", "asks", "cmd", "/c", "echo ready& ping -n 12 127.0.0.1 > nul"}
+	alone := []string{"TTL", "answers", "ping", "-n", "12", "127.0.0.1"}
+	for _, c := range []struct {
+		hears, delay string
+		rest         []string
+	}{
+		{"ignores", "1s", chain}, {"hears", "1s", chain}, {"hears", "0s", chain}, {"hears", "5ms", chain}, {"hears", "30ms", chain}, {"hears", "100ms", chain}, {"hears", "300ms", chain},
+		{"hears", "0s", quiet}, {"ignores", "0s", alone}, {"hears", "0s", alone}, {"hears", "0s", chain}, {"hears", "0s", chain},
+	} {
+		output, err := session(executable, append([]string{"__session", "__ctrl", c.hears, c.delay}, c.rest...)...).CombinedOutput()
+		t.Logf("%s %s %q: %v %s", c.hears, c.delay, c.rest, err, output)
 	}
 }
 

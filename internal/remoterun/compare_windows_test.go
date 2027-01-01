@@ -78,7 +78,8 @@ func TestWindowsLikeHere(t *testing.T) {
 		"processes that stay":   {arguments: tells("stay")},
 		"cmd":                   {arguments: []string{"cmd", "/c", "type inside & echo problem 1>&2 & cd & exit 5"}},
 		"PowerShell":            {arguments: []string{"powershell", "-NoProfile", "-Command", "Get-Content inside; [Console]::Error.WriteLine('problem'); exit 6"}},
-		"script of cmd":         {arguments: []string{`.\tool.cmd`, "a b", "c", "%PATH%"}},
+		"script of cmd":         {arguments: []string{`.\tool.cmd`, "a b", "c&d", "한글"}},
+		"refused argument":      {arguments: []string{`.\tool.cmd`, "%PATH%"}},
 		"program of the folder": {arguments: []string{`.\tool.exe`, "__session", "__show", "x"}},
 	}
 	unstable := regexp.MustCompile(`[A-Za-z]:\\[^"\r\n]*\\(my project|files)`)

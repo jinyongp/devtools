@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jinyongp/devtools/internal/process"
+	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/remote"
 	"github.com/jinyongp/devtools/internal/testfs"
 )
@@ -207,6 +209,9 @@ func runPlan(text string) int {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		if refused := (*protocol.Error)(nil); errors.As(err, &refused) {
+			return refused.ExitCode
+		}
 		return 96
 	}
 	return result.Code

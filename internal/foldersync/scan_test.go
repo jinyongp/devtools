@@ -14,17 +14,17 @@ import (
 	"github.com/jinyongp/devtools/internal/testfs"
 )
 
-// TestSelectionMatchesGit compares the selected files of random folders with
-// those that Git lists, including repositories inside a repository.
-func TestSelectionMatchesGit(t *testing.T) {
+// testGit runs Git without the settings of this user and returns the names it
+// prints.
+func testGit(t *testing.T, options ...string) func(folder string, args ...string) []string {
+	t.Helper()
 	executable, err := exec.LookPath("git")
 	if err != nil {
-		t.Fatal("git is required to compare the selected files")
+		t.Fatal("git is required to compare with")
 	}
-	global := filepath.Join(testfs.TempDir(t), "ignore")
-	git := func(folder string, args ...string) []string {
+	return func(folder string, args ...string) []string {
 		t.Helper()
-		command := exec.Command(executable, append([]string{"-C", folder, "-c", "core.excludesFile=" + global, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false", "-c", "core.autocrlf=false"}, args...)...)
+		command := exec.Command(executable, slices.Concat([]string{"-C", folder, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false", "-c", "core.autocrlf=false"}, options, args)...)
 		command.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_TERMINAL_PROMPT=0")
 		output, err := command.Output()
 		if err != nil {
@@ -32,6 +32,13 @@ func TestSelectionMatchesGit(t *testing.T) {
 		}
 		return strings.FieldsFunc(string(output), func(r rune) bool { return r == 0 })
 	}
+}
+
+// TestSelectionMatchesGit compares the selected files of random folders with
+// those that Git lists, including repositories inside a repository.
+func TestSelectionMatchesGit(t *testing.T) {
+	global := filepath.Join(testfs.TempDir(t), "ignore")
+	git := testGit(t, "-c", "core.excludesFile="+global)
 	seed := uint64(time.Now().UnixNano())
 	random := rand.New(rand.NewPCG(seed, 3))
 	names := []string{"a", "b", "c", "a.log", "b.log", "build", "x y", "한글"}

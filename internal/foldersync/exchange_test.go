@@ -251,6 +251,9 @@ func (s *sides) exchange(request Request) (Result, int, error) {
 	s.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	if request.Rules.Exclude == nil {
+		request.Rules.Exclude = []string{}
+	}
 	prepared, err := s.local.Prepare(ctx, request)
 	if err != nil {
 		return Result{}, 0, err
@@ -347,6 +350,144 @@ func TestExchangeCopiesTheFolderAsItIs(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(there, "sub/b")); err != nil || string(data) != "22" {
 		t.Fatal(string(data), err)
+	}
+}
+
+// TestExchangeCopiesEveryKindOfProject compares the content, permissions, links,
+// empty directories and times of projects with and without Git.
+func TestExchangeCopiesEveryKindOfProject(t *testing.T) {
+	git := testGit(t)
+	files := ".gitignore=ignored ignored=1 a=1 run.sh=x empty/ app/devtools.toml=1 app/secret=1 app/secret.txt=1 secret=1"
+	commit := func(folder string) {
+		git(folder, "init", "--quiet")
+		git(folder, "add", "--all")
+		git(folder, "commit", "--quiet", "--message", "start")
+	}
+	const own = ".gitignore=ignored a=1 app/ app/devtools.toml=1 app/secret=1 app/secret.txt=1 empty/ run.sh=x secret=1"
+	for _, test := range []struct {
+		name, want string
+		rules      Rules
+		build      func(folder string) string
+	}{
+		{"no Git", "a=1 app/ app/devtools.toml=1 app/secret=1 app/secret.txt=1 empty/ ignored=1 run.sh=x secret=1", Rules{Exclude: []string{".gitignore"}}, func(folder string) string { return folder }},
+		{"repository", own, Rules{}, func(folder string) string {
+			commit(folder)
+			return folder
+		}},
+		{"project below the repository", strings.Replace(own, " app/secret=1", "", 1), Rules{Exclude: []string{"/secret"}, ExcludeRoot: "app"}, func(folder string) string {
+			commit(folder)
+			return folder
+		}},
+		{"worktree", "+ .gitignore=ignored a=1 app/ app/devtools.toml=1 app/secret=1 app/secret.txt=1 run.sh=x secret=1", Rules{}, func(folder string) string {
+			commit(folder)
+			other := filepath.Join(filepath.Dir(folder), "worktree")
+			git(folder, "worktree", "add", "--quiet", "-b", "other", other)
+			put(t, other, "+=1 ignored=1")
+			return other
+		}},
+		{"repositories below a repository", ".gitignore=ignored .gitmodules= a=1 app/ app/devtools.toml=1 app/secret=1 app/secret.txt=1 empty/ inner/ inner/.gitignore=a inner/b=1 run.sh=x secret=1 sub/ sub/c=1", Rules{}, func(folder string) string {
+			source := filepath.Join(filepath.Dir(folder), "source")
+			put(t, source, "c=1")
+			commit(source)
+			put(t, folder, "inner/.gitignore=a inner/a=1 inner/b=1")
+			commit(filepath.Join(folder, "inner"))
+			git(folder, "init", "--quiet")
+			git(folder, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", source, "sub")
+			// The text of the file holds a path of this test.
+			put(t, folder, ".gitmodules= sub/ignored=1")
+			git(filepath.Join(folder, "sub"), "config", "core.excludesFile", "")
+			put(t, filepath.Join(folder, "sub"), "-ignored")
+			return folder
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := newSides(t, files)
+			s.local.Folder = test.build(s.local.Folder)
+			here := s.local.Folder
+			if err := os.Chmod(filepath.Join(here, "run.sh"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if runtime.GOOS != "windows" {
+				if err := os.Symlink("a", filepath.Join(here, "link")); err != nil {
+					t.Fatal(err)
+				}
+				test.want = strings.Replace(test.want, " run.sh=x", " link>a run.sh=x", 1)
+			}
+			before := describeFolder(t, here)
+			want := strings.Replace(test.want, "+ ", "+=1 ", 1)
+			if result := s.sync(Request{Rules: test.rules}); len(result.Kept)+len(result.Left)+result.Received != 0 {
+				t.Fatalf("%+v", result)
+			}
+			s.expect("there", s.remote.Folder(), want)
+			if after := describeFolder(t, here); after != before {
+				t.Fatalf("the folder here changed:\n%s\n%s", before, after)
+			}
+			for line := range strings.Lines(describeFolder(t, s.remote.Folder())) {
+				if !strings.Contains(before, line) {
+					t.Fatalf("%q differs here:\n%s", line, before)
+				}
+			}
+			put(t, here, "-a -app")
+			s.sync(Request{Rules: test.rules})
+			if exists(filepath.Join(s.remote.Folder(), "a")) || exists(filepath.Join(s.remote.Folder(), "app")) {
+				t.Fatal("deleted files are still there")
+			}
+		})
+	}
+}
+
+// describeFolder lists everything outside .git with permissions and times.
+func describeFolder(t *testing.T, folder string) string {
+	t.Helper()
+	result := strings.Builder{}
+	err := filepath.WalkDir(folder, func(path string, item fs.DirEntry, err error) error {
+		if err != nil || path == folder {
+			return err
+		}
+		if item.Name() == ".git" {
+			if item.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		info, err := item.Info()
+		if err != nil {
+			return err
+		}
+		name, _ := filepath.Rel(folder, path)
+		fmt.Fprintf(&result, "%s %s", filepath.ToSlash(name), info.Mode())
+		if info.Mode().IsRegular() {
+			fmt.Fprintf(&result, " %d %d", info.Size(), info.ModTime().UnixNano())
+		}
+		result.WriteByte('\n')
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result.String()
+}
+
+func TestPrepareStopsBeforeAConnection(t *testing.T) {
+	s := newSides(t, "a=1")
+	prepare := func(rules Rules) error {
+		prepared, err := s.local.Prepare(t.Context(), Request{Rules: rules})
+		if err == nil {
+			prepared.Close()
+		}
+		return err
+	}
+	if err := prepare(Rules{}); !errors.Is(err, ErrExcludeMissing) {
+		t.Fatal(err)
+	}
+	for _, rules := range []Rules{{Exclude: []string{}}, {Repositories: []Repository{{}}}} {
+		if err := prepare(rules); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(t, s.local.Folder, ".git=file")
+	if err := prepare(Rules{}); err != nil {
+		t.Fatal(err)
 	}
 }
 

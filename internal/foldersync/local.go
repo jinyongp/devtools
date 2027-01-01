@@ -108,6 +108,9 @@ func (l Local) Prepare(ctx context.Context, request Request) (*Exchange, error) 
 func (x *Exchange) Close() { x.unlock() }
 
 func (x *Exchange) read(ctx context.Context) error {
+	if err := x.request.Rules.check(x.Folder); err != nil {
+		return err
+	}
 	x.kept = loadStored(x.file)
 	known := []records{x.kept.Base, x.kept.Extra}
 	var err error

@@ -1,8 +1,10 @@
 package foldersync
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/jinyongp/devtools/internal/gitignore"
@@ -12,7 +14,8 @@ import (
 // find what a command changed.
 type Rules struct {
 	// Exclude holds the patterns of remote.exclude. They apply below
-	// ExcludeRoot to every file, whether Git tracks it or not.
+	// ExcludeRoot to every file, whether Git tracks it or not. It is nil when
+	// the project does not say what to leave out.
 	Exclude     []string
 	ExcludeRoot string
 	// Repositories are the Git repositories in the folder. A .git entry that is
@@ -29,6 +32,18 @@ type Repository struct {
 	// core.excludesFile and then info/exclude.
 	Patterns   []byte
 	IgnoreCase bool
+}
+
+// ErrExcludeMissing reports a folder without Git whose project does not say
+// what to leave out. Sending all of it could include credentials.
+var ErrExcludeMissing = errors.New("the files to leave out are unknown")
+
+// check finds out whether the rules can decide about the folder.
+func (r Rules) check(folder string) error {
+	if r.Exclude != nil || exists(filepath.Join(folder, ".git")) || slices.ContainsFunc(r.Repositories, func(item Repository) bool { return item.Root == "" }) {
+		return nil
+	}
+	return ErrExcludeMissing
 }
 
 // selector evaluates the rules while the folder is read from the top down.

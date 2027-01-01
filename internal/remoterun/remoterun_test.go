@@ -1,5 +1,3 @@
-//go:build !windows
-
 package remoterun
 
 import (
@@ -11,14 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jinyongp/devtools/internal/process"
 	"github.com/jinyongp/devtools/internal/remote"
 	"github.com/jinyongp/devtools/internal/testfs"
-	"github.com/jinyongp/devtools/internal/testssh"
 )
 
 // The test binary plays devtools on the host, and the program in the terminal
@@ -39,6 +36,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "__client" {
 		os.Exit(runPlan(os.Args[2]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "__session" {
+		os.Exit(playSession(os.Args[2:]))
+	}
 	os.Exit(m.Run())
 }
 
@@ -55,25 +55,18 @@ type builder struct {
 	home   string
 	env    []string
 	client *remote.Client
-	server *testssh.Server
-}
+	// server is the SSH server of the host.
+	server interface{ Break() }
 
-// overSSH returns a host behind the SSH server of the operating system.
-func overSSH(t testing.TB) *builder {
-	t.Helper()
-	server := testssh.Start(t, "SHELL=/bin/sh", "LANG=C", raceExit)
-	c := &remote.Client{
-		Name: "builder", Address: server.Address, SSH: server.Command, Sockets: remote.SocketDirectory(server.Directory),
-		Build: remote.Build{Version: "1.2.3", Commit: "c0ffee", Cache: testfs.TempDir(t), Sender: sender},
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(c.Sockets) })
-	return &builder{t: t, home: server.Home, client: c, server: server}
+	mu sync.Mutex
+	// sessions are the connections without an SSH server.
+	sessions []*os.Process
 }
 
 func newBuilder(t testing.TB) *builder {
 	t.Helper()
 	b := &builder{t: t, home: testfs.TempDir(t)}
-	b.env = []string{"HOME=" + b.home, "SHELL=/bin/sh", "USER=builder", "PATH=" + os.Getenv("PATH"), "LANG=C", raceExit}
+	b.env = append(login(b.home), "LANG=C", raceExit)
 	program, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -82,12 +75,12 @@ func newBuilder(t testing.TB) *builder {
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Link(program, filepath.Join(directory, "devtools")); err != nil {
+	if err := os.Link(program, b.program()); err != nil {
 		copied, err := os.ReadFile(program)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(directory, "devtools"), copied, 0700); err != nil {
+		if err := os.WriteFile(b.program(), copied, 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -95,6 +88,8 @@ func newBuilder(t testing.TB) *builder {
 }
 
 func (b *builder) root() string { return filepath.Join(b.home, remote.Home) }
+
+func (b *builder) program() string { return filepath.Join(b.root(), "bin", "build", programName) }
 
 // pipe is a connection to devtools on a builder.
 type pipe struct {
@@ -115,9 +110,8 @@ func (b *builder) connect(ctx context.Context) (Connection, error) {
 	if b.client != nil {
 		return b.client.Connect(ctx)
 	}
-	command := exec.Command(filepath.Join(b.root(), "bin/build/devtools"), "__remote", "serve", sender)
+	command := session(b.program(), "__remote", "serve", sender)
 	command.Env, command.Dir, command.Stderr = b.env, b.home, os.Stderr
-	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	in, err := command.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -129,6 +123,9 @@ func (b *builder) connect(ctx context.Context) (Connection, error) {
 	if err := command.Start(); err != nil {
 		return nil, err
 	}
+	b.mu.Lock()
+	b.sessions = append(b.sessions, command.Process)
+	b.mu.Unlock()
 	// The first line tells about the system.
 	for next := []byte{0}; next[0] != '\n'; {
 		if _, err := out.Read(next); err != nil {
@@ -215,6 +212,20 @@ func runPlan(text string) int {
 	return result.Code
 }
 
+// program runs a plan in a process of its own.
+func program(t *testing.T, p plan) *exec.Cmd {
+	t.Helper()
+	text, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return exec.Command(executable, "__client", string(text))
+}
+
 // folder is a project here.
 func folder(t testing.TB) Project {
 	t.Helper()
@@ -222,6 +233,20 @@ func folder(t testing.TB) Project {
 	p := Project{Folder: filepath.Join(directory, "my project"), Private: filepath.Join(directory, "private"), Kept: filepath.Join(directory, "kept"), Host: "builder", Exclude: []string{"ignored/"}}
 	if err := os.Mkdir(p.Folder, 0755); err != nil {
 		t.Fatal(err)
+	}
+	return p
+}
+
+func repository(t testing.TB) Project {
+	t.Helper()
+	p := folder(t)
+	if err := os.WriteFile(filepath.Join(p.Folder, "file"), []byte("one\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, arguments := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-qm", "one"}} {
+		if output, err := exec.Command("git", append([]string{"-C", p.Folder}, arguments...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", arguments, err, output)
+		}
 	}
 	return p
 }

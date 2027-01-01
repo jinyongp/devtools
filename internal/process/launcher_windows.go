@@ -21,6 +21,7 @@ const nativeStopGrace = 3 * time.Second
 type nativeChild struct {
 	process          windows.Handle
 	job              windows.Handle
+	console          *Console
 	pid              uint32
 	streams          *nativeStreams
 	done             chan struct{}
@@ -70,7 +71,7 @@ func nativeEnvironment(env []string) ([]uint16, error) {
 	env = Environment(env, nil)
 	return utf16.Encode([]rune(strings.Join(env, "\x00") + "\x00\x00")), nil
 }
-func createNativeProcess(command *exec.Cmd, job windows.Handle, streams *nativeStreams, flags uint32) (windows.ProcessInformation, error) {
+func createNativeProcess(command *exec.Cmd, job windows.Handle, console *Console, streams *nativeStreams, flags uint32) (windows.ProcessInformation, error) {
 	var result windows.ProcessInformation
 	if job == 0 {
 		return result, os.ErrInvalid
@@ -106,13 +107,18 @@ func createNativeProcess(command *exec.Cmd, job windows.Handle, streams *nativeS
 		return result, err
 	}
 	current := windows.CurrentProcess()
+	// The handles of a console stay 0. Windows then uses those of the console.
+	var standard [3]windows.Handle
 	handles := make([]windows.Handle, 0, 3)
 	defer func() {
 		for _, handle := range handles {
 			_ = windows.CloseHandle(handle)
 		}
 	}()
-	for _, file := range streams.files {
+	for i, file := range streams.files {
+		if file == nil && console != nil {
+			continue
+		}
 		source := windows.Handle(file.Fd())
 		if source == 0 || int64(source) < 0 {
 			return result, os.ErrInvalid
@@ -125,14 +131,22 @@ func createNativeProcess(command *exec.Cmd, job windows.Handle, streams *nativeS
 			return result, err
 		}
 		handles = append(handles, copy)
+		standard[i] = copy
 	}
-	attributes, err := windows.NewProcThreadAttributeList(2)
+	attributes, err := windows.NewProcThreadAttributeList(3)
 	if err != nil {
 		return result, err
 	}
 	defer attributes.Delete()
-	if err = attributes.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&handles[0]), uintptr(len(handles))*unsafe.Sizeof(handles[0])); err != nil {
-		return result, err
+	if len(handles) > 0 {
+		if err = attributes.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&handles[0]), uintptr(len(handles))*unsafe.Sizeof(handles[0])); err != nil {
+			return result, err
+		}
+	}
+	if console != nil {
+		if err = console.attach(attributes); err != nil {
+			return result, err
+		}
 	}
 	if err = attributes.Update(procThreadAttributeJobList, unsafe.Pointer(&job), unsafe.Sizeof(job)); err != nil {
 		return result, err
@@ -140,13 +154,13 @@ func createNativeProcess(command *exec.Cmd, job windows.Handle, streams *nativeS
 	start := windows.StartupInfoEx{}
 	start.Cb = uint32(unsafe.Sizeof(start))
 	start.Flags = windows.STARTF_USESTDHANDLES
-	start.StdInput, start.StdOutput, start.StdErr = handles[0], handles[1], handles[2]
+	start.StdInput, start.StdOutput, start.StdErr = standard[0], standard[1], standard[2]
 	start.ProcThreadAttributeList = attributes.List()
 	if command.SysProcAttr != nil && command.SysProcAttr.HideWindow {
 		start.Flags |= windows.STARTF_USESHOWWINDOW
 		start.ShowWindow = windows.SW_HIDE
 	}
-	err = windows.CreateProcess(application, cmdline, nil, nil, true, flags|windows.CREATE_UNICODE_ENVIRONMENT|windows.EXTENDED_STARTUPINFO_PRESENT, &environment[0], directory, &start.StartupInfo, &result)
+	err = windows.CreateProcess(application, cmdline, nil, nil, len(handles) > 0, flags|windows.CREATE_UNICODE_ENVIRONMENT|windows.EXTENDED_STARTUPINFO_PRESENT, &environment[0], directory, &start.StartupInfo, &result)
 	runtime.KeepAlive(handles)
 	runtime.KeepAlive(environment)
 	runtime.KeepAlive(job)
@@ -156,7 +170,13 @@ func startNativeOwned(ctx context.Context, command *exec.Cmd) (child *nativeChil
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
-	streams, err := prepareNativeStreams(command.Stdin, command.Stdout, command.Stderr)
+	// Ctrl-C reaches every program in a console of its own. In a shared one, only
+	// Ctrl-Break can be for a group.
+	console, prepare, flags := executionConsole(ctx), prepareNativeStreams, uint32(windows.CREATE_NEW_PROCESS_GROUP)
+	if console != nil {
+		prepare, flags = consoleStreams, 0
+	}
+	streams, err := prepare(command.Stdin, command.Stdout, command.Stderr)
 	if err != nil {
 		return nil, err
 	}
@@ -177,12 +197,12 @@ func startNativeOwned(ctx context.Context, command *exec.Cmd) (child *nativeChil
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
-	info, err := createNativeProcess(command, job, streams, windows.CREATE_NEW_PROCESS_GROUP)
+	info, err := createNativeProcess(command, job, console, streams, flags)
 	if err != nil {
 		return nil, err
 	}
 	_ = windows.CloseHandle(info.Thread)
-	child = &nativeChild{process: info.Process, job: job, pid: info.ProcessId, streams: streams, done: make(chan struct{})}
+	child = &nativeChild{process: info.Process, job: job, console: console, pid: info.ProcessId, streams: streams, done: make(chan struct{})}
 	streams.start()
 	go func() {
 		defer close(child.done)
@@ -258,7 +278,11 @@ func (c *nativeChild) waitJobEmpty() error {
 func (c *nativeChild) stop() (int, error) {
 	// CTRL_BREAK can target this live child group only. A pipe-only host may have
 	// no attached console; grace still expires before owned-tree termination.
-	_ = windows.GenerateConsoleCtrlEvent(windows.CTRL_BREAK_EVENT, c.pid)
+	if c.console == nil {
+		_ = windows.GenerateConsoleCtrlEvent(windows.CTRL_BREAK_EVENT, c.pid)
+	} else {
+		go c.console.Close()
+	}
 	timer := time.NewTimer(nativeStopGrace)
 	defer timer.Stop()
 	ticker := time.NewTicker(10 * time.Millisecond)

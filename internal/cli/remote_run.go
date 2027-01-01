@@ -339,7 +339,21 @@ func (r *remoteRun) follow(ctx context.Context, patterns [][]byte, start func(co
 	if kept := r.kept(); len(kept) > 0 {
 		failure = r.keptFailure(result, failure, kept)
 	}
-	return processResult{ExitCode: result.Code}, failure
+	return processResult{ExitCode: exitStatus(result.Code)}, failure
+}
+
+// exitStatus returns what this process can end with for an exit code of the
+// host. Those of Windows have 32 bits, and only 8 of them get out of here.
+func exitStatus(code int) int {
+	const interrupted = 0xc000013a
+	switch {
+	case code == interrupted:
+		// That is what Ctrl-C does there.
+		return 130
+	case code > 255 && code&0xff == 0:
+		return 1
+	}
+	return code & 0xff
 }
 
 // collect gets the result of an earlier command, which the user did not wait

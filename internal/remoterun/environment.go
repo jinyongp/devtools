@@ -3,6 +3,7 @@ package remoterun
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -19,6 +20,15 @@ type Variable struct {
 var ownVariables = []string{
 	"HOME", "USER", "LOGNAME", "SHELL", "PATH", "PWD", "OLDPWD", "MAIL", "SHLVL", "_",
 	"SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY", "SSH_AUTH_SOCK",
+}
+
+// windowsVariables are those that Windows gives to each login. Another system
+// can have some of them, too.
+var windowsVariables = []string{
+	"ALLUSERSPROFILE", "APPDATA", "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432", "COMPUTERNAME", "COMSPEC",
+	"HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "LOGONSERVER", "NUMBER_OF_PROCESSORS", "OS", "PATHEXT", "PROCESSOR_ARCHITECTURE",
+	"PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL", "PROCESSOR_REVISION", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432",
+	"PSMODULEPATH", "PUBLIC", "SESSIONNAME", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "TMP", "USERDOMAIN", "USERNAME", "USERPROFILE", "WINDIR",
 }
 
 // placeVariables tell devtools about the place where it runs.
@@ -45,6 +55,11 @@ func Variables(environment, roots []string) []Variable {
 		list = append(list, v)
 	}
 	return list
+}
+
+// sameVariable reports whether two names are one variable on this system.
+func sameVariable(a, b string) bool {
+	return a == b || runtime.GOOS == "windows" && strings.EqualFold(a, b)
 }
 
 func within(root, path string) bool {
@@ -139,7 +154,12 @@ func isName(c byte) bool {
 // received returns the variables that a command gets there, and the names of
 // those that stay out.
 func received(list []Variable, roots []string, there string) (environment, left []string) {
+	// What follows in a value has slashes, which every system accepts.
+	there = filepath.ToSlash(there)
 	for _, v := range list {
+		if runtime.GOOS == "windows" && slices.ContainsFunc(append(windowsVariables, ownVariables...), func(name string) bool { return sameVariable(name, v.Name) }) {
+			continue
+		}
 		if slices.ContainsFunc(v.Paths, func(path string) bool { _, err := os.Lstat(path); return err != nil }) {
 			left = append(left, v.Name)
 			continue

@@ -3,6 +3,8 @@
 package releasefile
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -107,4 +109,25 @@ func FetchVerified(ctx context.Context, source, name string) ([]byte, error) {
 		return nil, errors.New("artifact checksum mismatch")
 	}
 	return archive, nil
+}
+
+// Unzip returns the executable of a release for Windows.
+func Unzip(archive []byte) ([]byte, error) {
+	reader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+	if err != nil {
+		return nil, err
+	}
+	if len(reader.File) != 1 {
+		return nil, errors.New("ZIP must contain exactly one executable")
+	}
+	file := reader.File[0]
+	if file.Name != "devtools.exe" || !file.Mode().IsRegular() || file.Flags&1 != 0 || file.UncompressedSize64 == 0 || file.UncompressedSize64 > MaxImage {
+		return nil, errors.New("invalid ZIP executable entry")
+	}
+	member, err := file.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer member.Close()
+	return ReadBounded(member, MaxImage)
 }

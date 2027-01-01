@@ -1,0 +1,84 @@
+package remoterun
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jinyongp/devtools/internal/terminal"
+	"github.com/jinyongp/devtools/internal/testssh"
+)
+
+// TestServerThatLetsNothingLeave has an SSH server that ends every program with
+// its connection. A command cannot be safe there.
+func TestServerThatLetsNothingLeave(t *testing.T) {
+	b, p := newBuilder(t), folder(t)
+	b.env = append(b.env, staying+"=1")
+	result, output, _, err := execute(t, b, p, script("echo not reached"), nil)
+	if err == nil || !strings.Contains(err.Error(), "the SSH server ends every program with its connection") || result.Started || output != "" {
+		t.Fatalf("%+v %v %q", result, err, output)
+	}
+	b.forgotten()
+}
+
+// TestCommandInAConsole has a terminal on the other side.
+func TestCommandInAConsole(t *testing.T) {
+	b, p := newBuilder(t), folder(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	run, err := p.Prepare(ctx, Command{Arguments: []string{"cmd", "/c", "mode con & echo there> made & exit 5"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer run.Close()
+	run.start.Input, run.start.Output, run.start.Errors, run.start.Size = true, true, true, terminal.Size{Columns: 90, Rows: 20}
+	connection, err := b.connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := bytes.Buffer{}
+	result, err := run.Execute(ctx, connection, nil, &out, &out)
+	t.Logf("%q", out.String())
+	if err != nil || result.Code != 5 || result.Received.Files.Received != 1 || !strings.Contains(out.String(), "90") || !strings.Contains(out.String(), "20") {
+		t.Fatalf("%+v %v", result, err)
+	}
+	b.forgotten()
+}
+
+// TestShellsOfTheServer runs commands over the SSH server of Windows with every
+// shell that a user can choose for it.
+func TestShellsOfTheServer(t *testing.T) {
+	system := os.Getenv("SystemRoot") + `\System32\`
+	for name, shell := range map[string]string{
+		"cmd": system + "cmd.exe", "powershell": system + `WindowsPowerShell\v1.0\powershell.exe`,
+		"pwsh": `C:\Program Files\PowerShell\7\pwsh.exe`, "git": `C:\Program Files\Git\bin\bash.exe`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, p := overSSH(t), repository(t)
+			b.server.(*testssh.Server).Shell(t, shell)
+			for range 2 {
+				began := time.Now()
+				c := script(`cat; git status --short; printf 'one\ntwo' > made; exit 7`)
+				result, output, diagnostic, err := execute(t, b, p, c, strings.NewReader("a\r\nb\x00\xff\x1a"))
+				if err != nil || result.Code != 7 || output != "a\r\nb\x00\xff\x1a" && !strings.HasPrefix(output, "a\r\nb\x00\xff\x1a?? made") || diagnostic != "" {
+					t.Fatalf("%+v %v %q %q", result, err, output, diagnostic)
+				}
+				t.Log("after", time.Since(began))
+				if made, err := os.ReadFile(filepath.Join(p.Folder, "made")); err != nil || string(made) != "one\ntwo" {
+					t.Fatalf("%q %v", made, err)
+				}
+			}
+			// It goes on without the connection.
+			e := b.detached(p, script("echo first; sleep 2; echo last; exit 3"))
+			b.server.Break()
+			if result, output, err := b.attach(p, e); err != nil || result.Code != 3 || output != "last\n" {
+				t.Fatalf("%+v %q %v", result, output, err)
+			}
+			b.settled(p)
+		})
+	}
+}

@@ -5,6 +5,9 @@ package remoterun
 import (
 	"context"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"sync"
 	"syscall"
 
@@ -25,8 +28,49 @@ func leadSession() error {
 	return err
 }
 
+// again returns a command that runs another part of devtools on the host, and
+// what it starts first. That is a login shell, because there the user's tools get
+// on the search path.
+func (h *host) again(ctx context.Context, part string) (*exec.Cmd, string) {
+	shell := os.Getenv("SHELL")
+	if shell == "" {
+		shell = "/bin/sh"
+	}
+	command := exec.CommandContext(ctx, shell)
+	command.Args = append(loginArguments(shell), "-c", `exec "$`+programVariable+`" __remote `+part)
+	command.Env = append(os.Environ(), programVariable+"="+h.program)
+	return command, "the login shell"
+}
+
+// loginArguments make a shell read the profile of the user. The "-" before the
+// name does that, but bash only follows it in some builds without a terminal.
+// That includes sh of macOS. Not every other shell knows the option.
+func loginArguments(shell string) []string {
+	name := filepath.Base(shell)
+	arguments := []string{"-" + name}
+	if resolved, err := filepath.EvalSymlinks(shell); err == nil {
+		name = filepath.Base(resolved)
+	}
+	if name == "bash" || name == "sh" && runtime.GOOS == "darwin" {
+		arguments = append(arguments, "-l")
+	}
+	return arguments
+}
+
+func startHolder(command *exec.Cmd) error { return process.StartDetached(command) }
+
 // endSession ends a login shell and what it started.
 func endSession(shell *os.Process) { _ = syscall.Kill(-shell.Pid, syscall.SIGKILL) }
+
+func createLog(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+}
+
+// nickname puts the other name of devtools next to it. An earlier command can
+// have made it.
+func nickname(program string) {
+	_ = os.Symlink(filepath.Base(program), filepath.Join(filepath.Dir(program), "dvt"))
+}
 
 // openStreams creates the streams of the command. Those that are a terminal on
 // the other side share one, which becomes the terminal of this process.

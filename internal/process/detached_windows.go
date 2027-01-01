@@ -12,7 +12,16 @@ import (
 
 // A new hidden console separates the supervisor from the invoking terminal.
 // It remains subject to any enclosing host Job; no breakaway is requested.
-func StartDetached(command *exec.Cmd) error {
+func StartDetached(command *exec.Cmd) error { return startDetached(command, 0) }
+
+// StartBeyondJob is StartDetached for a process that the enclosing host Job must
+// not end, like the one around each connection of an SSH server. Without that
+// permission of the Job it fails with ERROR_ACCESS_DENIED.
+func StartBeyondJob(command *exec.Cmd) error {
+	return startDetached(command, windows.CREATE_BREAKAWAY_FROM_JOB)
+}
+
+func startDetached(command *exec.Cmd, flags uint32) error {
 	if len(command.ExtraFiles) != 0 {
 		return errors.New("Windows ExtraFiles require an explicit handle handoff")
 	}
@@ -23,7 +32,7 @@ func StartDetached(command *exec.Cmd) error {
 	if attr.ParentProcess != 0 || attr.NoInheritHandles || attr.CreationFlags&(windows.DETACHED_PROCESS|windows.CREATE_BREAKAWAY_FROM_JOB) != 0 {
 		return errors.New("incompatible detached supervisor attributes")
 	}
-	attr.CreationFlags |= windows.CREATE_NEW_CONSOLE
+	attr.CreationFlags |= windows.CREATE_NEW_CONSOLE | flags
 	attr.HideWindow = true
 	command.SysProcAttr = &attr
 	return command.Start()

@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -21,7 +20,6 @@ import (
 	"github.com/jinyongp/devtools/internal/maintenance"
 	"github.com/jinyongp/devtools/internal/mux"
 	"github.com/jinyongp/devtools/internal/platformfs"
-	"github.com/jinyongp/devtools/internal/process"
 	"github.com/jinyongp/devtools/internal/remote"
 	"github.com/jinyongp/devtools/internal/wire"
 )
@@ -172,10 +170,10 @@ func (o opening) check() error {
 // create makes the directory of a command. It reports false for a command that
 // is known already.
 func (h home) create(run string) (bool, error) {
-	if err := os.MkdirAll(h.runs(), 0700); err != nil {
+	if err := platformfs.EnsureExternalDirectory(h.runs()); err != nil {
 		return false, err
 	}
-	err := os.Mkdir(h.run(run), 0700)
+	err := platformfs.MkdirPrivate(h.run(run))
 	if errors.Is(err, os.ErrExist) {
 		return false, nil
 	}
@@ -443,30 +441,14 @@ func (h *host) tell(run string, stream io.ReadWriter, where standing, known reco
 // startWait is enough for the slowest profile of a login shell.
 const startWait = 60 * time.Second
 
-// The process that holds a command gets these from the login shell, so that no
-// shell has to quote them.
+// The process that holds a command gets these as variables, so that no shell has
+// to quote them.
 const (
 	programVariable = "DEVTOOLS_REMOTE_PROGRAM"
 	holdVariable    = "DEVTOOLS_REMOTE_HOLD"
 )
 
-// loginArguments make a shell read the profile of the user. The "-" before the
-// name does that, but bash only follows it in some builds without a terminal.
-// That includes sh of macOS. Not every other shell knows the option.
-func loginArguments(shell string) []string {
-	name := filepath.Base(shell)
-	arguments := []string{"-" + name}
-	if resolved, err := filepath.EvalSymlinks(shell); err == nil {
-		name = filepath.Base(resolved)
-	}
-	if name == "bash" || name == "sh" && runtime.GOOS == "darwin" {
-		arguments = append(arguments, "-l")
-	}
-	return arguments
-}
-
-// launch starts the process that holds a new command. It is a login shell
-// first, because that is where the user's tools get on the search path.
+// launch starts the process that holds a new command.
 func (h *host) launch(ctx context.Context, run string) (_ net.Conn, err error) {
 	directory := h.home.run(run)
 	defer func() {
@@ -474,21 +456,19 @@ func (h *host) launch(ctx context.Context, run string) (_ net.Conn, err error) {
 			_ = os.RemoveAll(directory)
 		}
 	}()
-	log, err := os.OpenFile(filepath.Join(directory, "log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	log, err := createLog(filepath.Join(directory, "log"))
 	if err != nil {
 		return nil, err
 	}
 	defer log.Close()
-	shell := loginShell()
-	command := exec.Command(shell)
-	command.Args = append(loginArguments(shell), "-c", `exec "$`+programVariable+`" __remote hold`)
-	command.Env = append(os.Environ(), programVariable+"="+h.program, holdVariable+"="+run+" "+h.sender)
+	command, first := h.again(context.Background(), "hold")
+	command.Env = append(command.Env, holdVariable+"="+run+" "+h.sender)
 	command.Stderr = log
 	if command.Dir, err = os.UserHomeDir(); err != nil {
 		return nil, err
 	}
-	if err := process.StartDetached(command); err != nil {
-		return nil, fmt.Errorf("the login shell does not start: %w", err)
+	if err := startHolder(command); err != nil {
+		return nil, fmt.Errorf("%s does not start: %w", first, err)
 	}
 	ended := make(chan struct{})
 	go func() {
@@ -501,7 +481,7 @@ func (h *host) launch(ctx context.Context, run string) (_ net.Conn, err error) {
 		}
 		select {
 		case <-ended:
-			return nil, errors.New("the login shell ended with " + command.ProcessState.String() + lastLine(log.Name()))
+			return nil, errors.New(first + " ended with " + command.ProcessState.String() + lastLine(filepath.Join(directory, "log")))
 		case <-ctx.Done():
 			endSession(command.Process)
 			return nil, ctx.Err()
@@ -509,7 +489,7 @@ func (h *host) launch(ctx context.Context, run string) (_ net.Conn, err error) {
 		}
 		if time.Now().After(deadline) {
 			endSession(command.Process)
-			return nil, fmt.Errorf("the login shell did not finish within %v", startWait)
+			return nil, fmt.Errorf("%s did not finish within %v", first, startWait)
 		}
 	}
 }
@@ -644,6 +624,11 @@ func (h home) tidy(ctx context.Context) {
 		if release, unused, err := maintenance.TryLockExclusive(ctx, h.used(id)); err == nil && unused {
 			_ = os.RemoveAll(h.work(id))
 			release()
+			if runtime.GOOS == "windows" {
+				// The lock itself can go now. Neither goes when somebody uses it again.
+				_ = os.Remove(h.used(id))
+				_ = os.Remove(h.work(id))
+			}
 		}
 	}
 }

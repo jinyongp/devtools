@@ -159,7 +159,7 @@ func (f *remoteFolder) client(place runPlace) *remote.Client {
 
 func (a *App) remoteClient(place runPlace, data, cache, sender string) *remote.Client {
 	return &remote.Client{
-		Name: place.name, Address: place.address, Sockets: remote.SocketDirectory(data),
+		Name: place.name, Address: place.address, Sockets: remote.SocketDirectory(data), Windows: filepath.Join(data, "windows", shortID(place.address)),
 		Build: remote.Build{Version: a.version, Commit: a.commit, Cache: filepath.Join(cache, "remote"), Sender: sender},
 	}
 }

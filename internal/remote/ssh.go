@@ -5,7 +5,6 @@ package remote
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -37,6 +36,9 @@ type Client struct {
 	SSH []string
 	// Sockets is a private directory for reused connections, "" to reuse none.
 	Sockets string
+	// Windows is a file that notes that the host runs Windows, which the next
+	// connection then knows. Without a name, nothing is noted.
+	Windows string
 	Build   Build
 }
 
@@ -68,7 +70,11 @@ type LoginError struct{ Reason string }
 func (e *LoginError) Error() string { return "the login failed: " + e.Reason }
 
 // NotReadyError reports a host on which devtools cannot run.
-type NotReadyError struct{ Reason string }
+type NotReadyError struct {
+	Reason string
+	// unfollowed is set when the shell there could not run a command line.
+	unfollowed bool
+}
 
 func (e *NotReadyError) Error() string { return e.Reason }
 
@@ -207,14 +213,14 @@ func (c *Client) Connect(ctx context.Context) (*Session, error) {
 	if reused {
 		wait = reuseWait
 	}
-	session, err := c.start(ctx, identity, wait, false)
+	session, err := c.startThere(ctx, identity, wait, false)
 	var unreachable *UnreachableError
 	if reused && (errors.Is(err, errNoAnswer) || errors.As(err, &unreachable)) {
 		c.forget(ctx)
-		session, err = c.start(ctx, identity, loginWait, false)
+		session, err = c.startThere(ctx, identity, loginWait, false)
 	}
 	if errors.Is(err, errNoHello) {
-		session, err = c.start(ctx, identity, loginWait, true)
+		session, err = c.startThere(ctx, identity, loginWait, true)
 	}
 	switch {
 	case errors.Is(err, errNoAnswer):
@@ -225,24 +231,60 @@ func (c *Client) Connect(ctx context.Context) (*Session, error) {
 	return session, err
 }
 
-// start runs the script of this package on the host and follows its answers.
-func (c *Client) start(ctx context.Context, identity string, wait time.Duration, resend bool) (_ *Session, err error) {
+// startThere starts devtools the way that the system of the host needs.
+func (c *Client) startThere(ctx context.Context, identity string, wait time.Duration, resend bool) (*Session, error) {
+	if c.Windows != "" {
+		if _, err := os.Lstat(c.Windows); err == nil {
+			if session, err := c.startWindows(ctx, identity, wait, resend); !errors.Is(err, errNotWindows) {
+				return session, err
+			}
+			// Another computer has the address now.
+			_ = os.Remove(c.Windows)
+		}
+	}
+	session, err := c.start(ctx, identity, wait, resend)
+	if !unfollowed(err) {
+		return session, err
+	}
+	session, other := c.startWindows(ctx, identity, wait, resend)
+	if errors.Is(other, errNotWindows) {
+		return nil, err
+	}
+	if c.Windows != "" && os.MkdirAll(filepath.Dir(c.Windows), 0700) == nil {
+		_ = os.WriteFile(c.Windows, nil, 0600)
+	}
+	return session, other
+}
+
+func unfollowed(err error) bool {
+	var ready *NotReadyError
+	return errors.As(err, &ready) && ready.unfollowed
+}
+
+// newMark returns what the first line from a host starts with that is not from
+// its shell.
+func newMark() string {
 	nonce := make([]byte, 8)
 	// Read never fails.
 	_, _ = rand.Read(nonce)
-	mark := "devtools-" + hex.EncodeToString(nonce)
+	return "devtools-" + hex.EncodeToString(nonce)
+}
+
+// open runs a command line on the host and returns the rest of the line with the
+// mark. The caller must call leave with its error, which ends the session then.
+func (c *Client) open(ctx context.Context, mark, line string, wait time.Duration) (s *Session, rest string, leave func(error) error, err error) {
 	program, first := c.program()
-	s := &Session{command: exec.Command(program, append(first, c.arguments(startCommand(mark, identity, c.Build, resend))...)...), errors: &tail{}, ended: make(chan struct{})}
+	s = &Session{command: exec.Command(program, append(first, c.arguments(line)...)...), errors: &tail{}, ended: make(chan struct{})}
 	if err := s.begin(); err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
-			return nil, ErrNoSSH
+			err = ErrNoSSH
 		}
-		return nil, err
+		return nil, "", nil, err
 	}
 	// Closing ends every read below.
 	late := time.AfterFunc(wait, s.kill)
 	stop := context.AfterFunc(ctx, s.kill)
-	defer func() {
+	leave = func(err error) error {
 		stop()
 		if err != nil {
 			s.end()
@@ -250,14 +292,28 @@ func (c *Client) start(ctx context.Context, identity string, wait time.Duration,
 				err = ctx.Err()
 			}
 		}
-	}()
-	line, err := s.until(mark)
+		return err
+	}
+	rest, err = s.until(mark)
 	if !late.Stop() && err != nil {
-		return nil, errNoAnswer
+		err = errNoAnswer
+	} else if err != nil {
+		err = s.refused()
 	}
 	if err != nil {
-		return nil, s.refused()
+		return nil, "", nil, leave(err)
 	}
+	return s, rest, leave, nil
+}
+
+// start runs the script of this package on the host and follows its answers.
+func (c *Client) start(ctx context.Context, identity string, wait time.Duration, resend bool) (_ *Session, err error) {
+	mark := newMark()
+	s, line, leave, err := c.open(ctx, mark, startCommand(mark, identity, c.Build, resend), wait)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = leave(err) }()
 	goos, arch, err := platform(line)
 	if err != nil {
 		return nil, err
@@ -271,14 +327,19 @@ func (c *Client) start(ctx context.Context, identity string, wait time.Duration,
 			return nil, err
 		}
 	}
-	line, err = s.line()
-	if err != nil || json.Unmarshal([]byte(line), &s.Hello) != nil || s.Hello.Build != c.Build.stamp() {
+	if !s.greeted(c.Build) {
 		if answer == "ready" {
 			return nil, errNoHello
 		}
 		return nil, s.broken()
 	}
 	return s, nil
+}
+
+// greeted reads the first line of devtools on the host.
+func (s *Session) greeted(build Build) bool {
+	line, err := s.line()
+	return err == nil && json.Unmarshal([]byte(line), &s.Hello) == nil && s.Hello.Build == build.stamp()
 }
 
 // send answers a host that does not have this build.
@@ -317,7 +378,7 @@ func (c *Client) send(ctx context.Context, s *Session, answer, goos, arch string
 
 func platform(line string) (goos, arch string, err error) {
 	system, processor, _ := strings.Cut(line, " ")
-	goos = map[string]string{"Linux": "linux", "Darwin": "darwin"}[system]
+	goos = map[string]string{"Linux": "linux", "Darwin": "darwin", "Windows": "windows"}[system]
 	arch = map[string]string{"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}[processor]
 	if goos == "" || arch == "" {
 		return "", "", &NotReadyError{Reason: fmt.Sprintf("devtools does not run on %s", strings.TrimSpace(line))}
@@ -422,8 +483,8 @@ func (s *Session) until(mark string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if rest, found := strings.CutPrefix(line, mark+" "); found {
-			return rest, nil
+		if rest, found := strings.CutPrefix(line, mark); found && (rest == "" || rest[0] == ' ') {
+			return strings.TrimSpace(rest), nil
 		}
 		read += len(line) + 1
 	}
@@ -457,7 +518,7 @@ func (s *Session) refused() error {
 		if reason == "" {
 			reason = "its login shell ended at once"
 		}
-		return &NotReadyError{Reason: "no command could be started there: " + reason}
+		return &NotReadyError{Reason: "no command could be started there: " + reason, unfollowed: true}
 	}
 	if reason == "" {
 		// ssh tells why a login failed, but not that the connection ended after it.
@@ -520,11 +581,15 @@ func (t *tail) text() string {
 
 // last returns the last line with printable characters only.
 func (t *tail) last() string {
-	lines := bytes.Split(bytes.TrimSpace([]byte(t.text())), []byte{'\n'})
+	lines := strings.Split(strings.TrimSpace(t.text()), "\n")
+	return printable(lines[len(lines)-1])
+}
+
+func printable(line string) string {
 	return strings.TrimSpace(strings.Map(func(r rune) rune {
 		if !unicode.IsPrint(r) {
 			return -1
 		}
 		return r
-	}, string(lines[len(lines)-1])))
+	}, line))
 }

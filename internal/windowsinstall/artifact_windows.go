@@ -2,7 +2,6 @@
 package windowsinstall
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"debug/buildinfo"
@@ -160,22 +159,6 @@ func release(ctx context.Context, version, source, arch string) ([]byte, string,
 	if err != nil {
 		return nil, "", err
 	}
-	reader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
-	if err != nil {
-		return nil, "", err
-	}
-	if len(reader.File) != 1 {
-		return nil, "", errors.New("ZIP must contain exactly one executable")
-	}
-	file := reader.File[0]
-	if file.Name != "devtools.exe" || !file.Mode().IsRegular() || file.Flags&1 != 0 || file.UncompressedSize64 == 0 || file.UncompressedSize64 > releasefile.MaxImage {
-		return nil, "", errors.New("invalid ZIP executable entry")
-	}
-	member, err := file.Open()
-	if err != nil {
-		return nil, "", err
-	}
-	defer member.Close()
-	body, err := releasefile.ReadBounded(member, releasefile.MaxImage)
+	body, err := releasefile.Unzip(archive)
 	return body, version, err
 }

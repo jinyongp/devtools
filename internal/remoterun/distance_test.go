@@ -7,7 +7,6 @@ import (
 	"context"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -85,20 +84,6 @@ func (f *first) Write(b []byte) (int, error) {
 		f.at = time.Now()
 	}
 	return len(b), nil
-}
-
-func repository(t testing.TB) Project {
-	t.Helper()
-	p := folder(t)
-	if err := os.WriteFile(filepath.Join(p.Folder, "file"), []byte("one\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	for _, arguments := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-qm", "one"}} {
-		if output, err := exec.Command("git", append([]string{"-C", p.Folder}, arguments...)...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", arguments, err, output)
-		}
-	}
-	return p
 }
 
 // TestRoundTrips counts how often a message and its answer have to cross the

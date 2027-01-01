@@ -1,5 +1,3 @@
-//go:build !windows
-
 package remoterun
 
 import (
@@ -195,9 +193,7 @@ func (p Project) Prepare(ctx context.Context, c Command) (*Run, error) {
 		Name: c.Name, Arguments: c.Arguments, Directory: c.Directory, Environment: Variables(c.Environment, roots), Roots: roots,
 		IsolatedRoot: c.IsolatedRoot, Values: c.Values, Outputs: c.Outputs, Requirements: requirements{Profile: c.Profile, Env: c.Env, Tools: c.Tools, Offset: c.Offset},
 	}
-	// Reading it means changing it. Files of devtools do not depend on it.
-	r.start.Umask = syscall.Umask(0)
-	syscall.Umask(r.start.Umask)
+	r.start.Umask = umask()
 	var err error
 	r.prepared, err = p.prepare(ctx, c, nil)
 	return r, err
@@ -817,6 +813,21 @@ func (l *local) room() bool {
 		l.changed.Wait()
 	}
 	return !l.finished()
+}
+
+// pass reads input that is not a file.
+func (l *local) pass(in io.Reader) {
+	buffer := make([]byte, pieceSize)
+	for l.room() {
+		n, err := 0, io.EOF
+		if in != nil {
+			n, err = in.Read(buffer)
+		}
+		l.typed(buffer[:n], err != nil)
+		if err != nil {
+			return
+		}
+	}
 }
 
 func (l *local) typed(data []byte, ended bool) {

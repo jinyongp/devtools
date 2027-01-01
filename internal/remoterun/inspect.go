@@ -50,15 +50,12 @@ func (h *host) inspect(stream io.ReadWriter) {
 	_ = errors.Join(s.Send(answer), s.Flush())
 }
 
-// look starts a login shell like a command does and looks around in it.
+// look looks around where a command would start.
 func (h *host) look() (Inspection, error) {
 	answer := Inspection{}
 	ctx, cancel := context.WithTimeout(h.ctx, startWait)
 	defer cancel()
-	shell := loginShell()
-	command := exec.CommandContext(ctx, shell)
-	command.Args = append(loginArguments(shell), "-c", `exec "$`+programVariable+`" __remote look`)
-	command.Env = append(os.Environ(), programVariable+"="+h.program)
+	command, first := h.again(ctx, "look")
 	var err error
 	if command.Dir, err = os.UserHomeDir(); err != nil {
 		return answer, err
@@ -66,7 +63,7 @@ func (h *host) look() (Inspection, error) {
 	output, err := command.Output()
 	if err != nil {
 		if h.ctx.Err() == nil && ctx.Err() != nil {
-			err = errors.New("the login shell did not finish within " + startWait.String())
+			err = errors.New(first + " did not finish within " + startWait.String())
 		}
 		return answer, err
 	}
@@ -93,13 +90,6 @@ func around(ctx context.Context, out io.Writer) error {
 	}
 	answer.Git = version
 	return json.NewEncoder(out).Encode(answer)
-}
-
-func loginShell() string {
-	if shell := os.Getenv("SHELL"); shell != "" {
-		return shell
-	}
-	return "/bin/sh"
 }
 
 // endsSessions reports whether systemd ends what a login leaves behind.

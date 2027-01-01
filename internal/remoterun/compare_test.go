@@ -4,7 +4,6 @@ package remoterun
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -37,20 +36,6 @@ type screen struct {
 type streams struct {
 	in          io.Reader
 	out, errors *bytes.Buffer
-}
-
-// program runs a plan in a process of its own.
-func program(t *testing.T, p plan) *exec.Cmd {
-	t.Helper()
-	text, err := json.Marshal(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return exec.Command(executable, "__client", string(text))
 }
 
 // open starts a plan in a new terminal. With a shell, the plan is a job of it.

@@ -1,0 +1,136 @@
+package remote
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/jinyongp/devtools/internal/testfs"
+)
+
+// The test binary is the devtools that is sent, and it stands in for ssh.
+func TestMain(m *testing.M) {
+	switch {
+	case len(os.Args) > 1 && os.Args[1] == "__remote":
+		executable, _ := os.Executable()
+		found := regexp.MustCompile(`\\([^\\]+)-c0ffee(-[0-9a-f]{16})?-Windows`).FindStringSubmatch(executable)
+		if found == nil {
+			fmt.Fprintln(os.Stderr, "unknown version")
+			os.Exit(1)
+		}
+		program := Program{Version: found[1], Commit: "c0ffee", Serve: func(_ context.Context, _ string, connection io.ReadWriter) error {
+			_, err := io.Copy(io.Discard, connection)
+			return err
+		}}
+		if err := program.Main(context.Background(), os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	case len(os.Args) > 3 && os.Args[1] == "__ssh":
+		os.Exit(session(os.Args[2], os.Args[3], os.Args[len(os.Args)-1]))
+	}
+	os.Exit(m.Run())
+}
+
+// session runs a command line like the SSH server of Windows does.
+func session(shell, home, line string) int {
+	option := "-c"
+	if strings.EqualFold(filepath.Base(shell), "cmd.exe") {
+		option = "/c"
+	} else {
+		line = strings.ReplaceAll(line, `"`, `\"`)
+	}
+	command := exec.Command(shell)
+	command.SysProcAttr = &syscall.SysProcAttr{CmdLine: `"` + shell + `" ` + option + ` "` + line + `"`}
+	command.Dir, command.Env = home, append(os.Environ(), "HOME="+home, "USERPROFILE="+home)
+	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
+	_ = command.Run()
+	if command.ProcessState == nil {
+		return 255
+	}
+	return command.ProcessState.ExitCode()
+}
+
+func TestConnectToWindows(t *testing.T) {
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	system := os.Getenv("SystemRoot") + `\System32\`
+	for name, shell := range map[string]string{
+		"cmd": system + "cmd.exe", "powershell": system + `WindowsPowerShell\v1.0\powershell.exe`,
+		"pwsh": `C:\Program Files\PowerShell\7\pwsh.exe`, "git": `C:\Program Files\Git\bin\bash.exe`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := os.Stat(shell); err != nil {
+				t.Skip("not installed")
+			}
+			home := testfs.TempDir(t)
+			client := &Client{
+				Name: "builder", Address: "host", SSH: []string{program, "__ssh", shell, home}, Windows: filepath.Join(testfs.TempDir(t), "windows", "builder"),
+				Build: Build{Version: "1.2.3", Commit: "c0ffee", Cache: testfs.TempDir(t), Sender: sender},
+			}
+			if messages := connect(t, client); fmt.Sprint(messages) != "["+sending+"]" {
+				t.Fatal(messages)
+			}
+			for range 2 {
+				if messages := connect(t, client); len(messages) != 0 {
+					t.Fatal(messages)
+				}
+			}
+			_, err := os.Lstat(client.Windows)
+			if noted := err == nil; noted != (name != "git") {
+				t.Fatal(err)
+			}
+			files := stored(t, home)
+			if len(files) != 4 || !slices.ContainsFunc(files, func(file string) bool { return filepath.Base(file) == "devtools.exe" }) {
+				t.Fatal(files)
+			}
+			// Its file is damaged, as by a full disk.
+			path := ""
+			for _, file := range files {
+				if filepath.Base(file) == "devtools.exe" {
+					path = filepath.Join(home, filepath.FromSlash(Home), file)
+				}
+			}
+			for _, body := range []string{"", "MZ nothing"} {
+				if err := os.WriteFile(path, []byte(body), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if messages := connect(t, client); fmt.Sprint(messages) != "["+sending+"]" {
+					t.Fatal(messages)
+				}
+			}
+			// What was sent does not run there.
+			client.Build.Executable = filepath.Join(testfs.TempDir(t), "devtools.exe")
+			if err := os.WriteFile(client.Build.Executable, []byte("MZ nothing"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			client.Build.Version = "1.2.4"
+			var ready *NotReadyError
+			if _, err := try(client); !errors.As(err, &ready) || !strings.HasPrefix(ready.Reason, "the devtools that was sent cannot run there: ") {
+				t.Fatalf("%v (%T)", err, err)
+			}
+			t.Log(ready.Reason)
+			// The home directory cannot take it.
+			if err := errors.Join(os.RemoveAll(filepath.Join(home, ".local")), os.WriteFile(filepath.Join(home, ".local"), nil, 0600)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := try(client); !errors.As(err, &ready) || !strings.HasPrefix(ready.Reason, "devtools could not be stored there: ") {
+				t.Fatalf("%v (%T)", err, err)
+			}
+			t.Log(ready.Reason)
+		})
+	}
+}

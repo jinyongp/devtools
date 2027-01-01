@@ -327,7 +327,7 @@ func (r *remoteRun) keptFailure(result remoterun.Result, failure *protocol.Error
 		}
 		failure = remoteFailure(r.command, r.place.name, "remote_changes_kept", "changed_on_both_sides", message, remedies...)
 		failure.Details["effects"], failure.Details["retry"] = "partial", "inspect_first"
-		if failure.ExitCode = result.Code; result.Code == 0 {
+		if failure.ExitCode = exitStatus(result.Code); result.Code == 0 {
 			failure.ExitCode = 3
 		}
 	}

@@ -17,16 +17,18 @@ const Home = ".local/share/devtools-remote"
 var script = strings.Join([]string{
 	`set -f`,
 	`m=$1 i=$2 v=$3 p=$4 n=$5`,
-	`o=$(uname -s) a=$(uname -m)`,
+	`o=$(uname -s) a=$(uname -m) w=`,
+	// Git for Windows has a POSIX shell, too.
+	`case $o in *_NT-*) o=Windows w=.exe ;; esac`,
 	`echo`,
 	`echo "$m $o $a"`,
 	`umask 077`,
-	`d=$HOME/` + Home + `/bin/$i-$o-$a f=$d/devtools`,
+	`d=$HOME/` + Home + `/bin/$i-$o-$a f=$d/devtools$w`,
 	`go() { echo ready; exec "$f" __remote serve "$p"; }`,
 	`if [ -z "$n" ] && [ -x "$f" ]; then go; fi`,
 	`no() { echo "$@"; exit 1; }`,
 	`e=$(mkdir -p "$d" 2>&1) || no error $e`,
-	`t=$(mktemp "$d/new.XXXXXX" 2>&1) || no error $t`,
+	`t=$(mktemp "$d/new.XXXXXX$w" 2>&1) || no error $t`,
 	`clean() { rm -f "$t"; }`,
 	`trap clean EXIT`,
 	`trap "exit 1" HUP INT TERM`,
@@ -58,7 +60,8 @@ func startCommand(mark, identity string, b Build, resend bool) string {
 // pack compresses an executable for the script.
 func pack(image []byte) []byte {
 	var packed bytes.Buffer
-	writer := gzip.NewWriter(&packed)
+	// The time counts more than the last few percent.
+	writer, _ := gzip.NewWriterLevel(&packed, gzip.BestSpeed)
 	// A buffer accepts every write.
 	_, _ = writer.Write(image)
 	_ = writer.Close()

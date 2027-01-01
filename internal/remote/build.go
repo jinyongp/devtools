@@ -109,7 +109,15 @@ func (b Build) image(ctx context.Context, goos, arch string) ([]byte, error) {
 	if !b.released() {
 		return nil, &NoReleaseError{OS: goos, Arch: arch}
 	}
-	archive, err := b.archive(ctx, "devtools_"+b.Version+"_"+goos+"_"+arch+".tar.gz")
+	name := "devtools_" + b.Version + "_" + goos + "_" + arch
+	if goos == "windows" {
+		archive, err := b.archive(ctx, name+".zip")
+		if err != nil {
+			return nil, err
+		}
+		return releasefile.Unzip(archive)
+	}
+	archive, err := b.archive(ctx, name+".tar.gz")
 	if err != nil {
 		return nil, err
 	}

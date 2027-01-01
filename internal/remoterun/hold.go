@@ -69,6 +69,8 @@ type holder struct {
 	// secrets are the values that the command, or a "dvt run" in it, got.
 	secrets  []string
 	finished bool
+	// forgotten is set when nothing of the command has to stay.
+	forgotten bool
 }
 
 // client is the other side while it is connected.
@@ -141,7 +143,13 @@ func hold(parent context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer release()
+	defer func() {
+		release()
+		if h.forgotten {
+			// Windows keeps the files of a lock until then.
+			_ = os.RemoveAll(h.directory)
+		}
+	}()
 	var listener net.Listener
 	if err := atSocket(h.directory, func(address string) error {
 		listener, err = net.Listen("unix", address)
@@ -194,7 +202,7 @@ func (h *holder) wait() *start {
 		h.changed.Wait()
 	}
 	if h.finished {
-		_ = os.RemoveAll(h.directory)
+		h.end()
 		return nil
 	}
 	return h.start
@@ -302,7 +310,7 @@ func (h *holder) leave(c *client) {
 
 // end forgets the command.
 func (h *holder) end() {
-	h.finished = true
+	h.finished, h.forgotten = true, true
 	_ = os.RemoveAll(h.directory)
 }
 
@@ -603,6 +611,8 @@ func (h *holder) feed(e *ends) {
 // pump copies one source of output.
 type pump struct {
 	done chan struct{}
+	// ends is set when its output ends for sure.
+	ends bool
 	// waiting is the time since when it waits for output, 0 while it has some.
 	waiting atomic.Int64
 }
@@ -610,7 +620,7 @@ type pump struct {
 func (h *holder) pump(e *ends) []*pump {
 	list := []*pump{}
 	for _, source := range e.outputs {
-		p := &pump{done: make(chan struct{})}
+		p := &pump{done: make(chan struct{}), ends: e.console != nil && source.to == toTerminal}
 		list = append(list, p)
 		go func() {
 			defer close(p.done)
@@ -635,21 +645,28 @@ const (
 	// process that it left behind still holds its streams.
 	quiet = 100 * time.Millisecond
 	// noisy is how long the output of such a process is followed.
-	noisy     = 2 * time.Second
-	pumpCheck = 10 * time.Millisecond
+	noisy = 2 * time.Second
+	// consoleEnd is for a console. It is another process, which can have to wait
+	// for its turn on a busy computer.
+	consoleEnd = 10 * time.Second
+	pumpCheck  = 10 * time.Millisecond
 )
 
 // finish waits until everything that the command wrote is here. On a busy
 // computer, some of it can still wait to be read when the command is over.
 func (h *holder) finish(p *pump, over time.Time) {
-	for followed := time.Duration(0); followed < noisy; {
+	silent, limit := quiet, noisy
+	if p.ends {
+		silent, limit = consoleEnd, consoleEnd
+	}
+	for followed := time.Duration(0); followed < limit; {
 		select {
 		case <-p.done:
 			return
 		case <-time.After(pumpCheck):
 		}
 		if since := p.waiting.Load(); since != 0 {
-			if time.Since(time.Unix(0, max(since, over.UnixNano()))) > quiet {
+			if time.Since(time.Unix(0, max(since, over.UnixNano()))) > silent {
 				return
 			}
 			followed += pumpCheck
@@ -688,12 +705,11 @@ func (h *holder) environment(s start, folder, directory string) (environment, le
 	for _, v := range s.Values {
 		over[v.Name] = v.Value
 	}
-	// The other name of devtools. An earlier command can have made it.
-	_ = os.Symlink(filepath.Base(h.program), filepath.Join(filepath.Dir(h.program), "dvt"))
+	nickname(h.program)
 	environment = process.Environment(os.Environ(), over)
 	search := ""
 	for _, item := range environment {
-		if value, found := strings.CutPrefix(item, "PATH="); found {
+		if name, value, _ := strings.Cut(item, "="); sameVariable(name, "PATH") {
 			search = value
 		}
 	}
@@ -758,18 +774,20 @@ type ends struct {
 	in, out, errors *os.File
 	// input takes what the other side sends. endInput tells the command that no
 	// more follows, nil for a terminal.
-	input    *os.File
+	input    io.Writer
 	endInput func()
 	outputs  []source
 	// terminal is set when the input is a terminal, and resize when one of the
 	// three is.
 	terminal bool
 	resize   func(size terminalSize)
+	// console is the one of a command on Windows that has one.
+	console io.Closer
 }
 
 type source struct {
 	to   uint8
-	file *os.File
+	file io.ReadCloser
 }
 
 // close ends this side of what the command had.
@@ -781,5 +799,8 @@ func (e *ends) close() {
 	}
 	if e.endInput != nil {
 		e.endInput()
+	}
+	if e.console != nil {
+		_ = e.console.Close()
 	}
 }

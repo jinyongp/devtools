@@ -1,5 +1,3 @@
-//go:build !windows
-
 package remoterun
 
 import (
@@ -8,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -69,6 +68,10 @@ func (p Project) remember(ctx context.Context, id string, c Command) (*slot, err
 		err = os.WriteFile(filepath.Join(draft, describedName), body, 0600)
 	}
 	if err == nil {
+		if runtime.GOOS == "windows" {
+			// Nothing moves there while something in it is open.
+			s.release()
+		}
 		s.directory = filepath.Join(p.waiting(), id)
 		err = os.Rename(draft, s.directory)
 	}
@@ -77,6 +80,9 @@ func (p Project) remember(ctx context.Context, id string, c Command) (*slot, err
 		s.forget()
 		return nil, err
 	}
+	if runtime.GOOS == "windows" {
+		return p.take(ctx, id)
+	}
 	return s, nil
 }
 
@@ -84,6 +90,8 @@ func (p Project) remember(ctx context.Context, id string, c Command) (*slot, err
 func (s *slot) forget() {
 	_ = os.RemoveAll(s.directory)
 	s.release()
+	// Windows keeps the files of a lock until then.
+	_ = os.RemoveAll(s.directory)
 }
 
 // arrived notes that everything of the command is here.

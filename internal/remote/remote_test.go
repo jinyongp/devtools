@@ -23,7 +23,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jinyongp/devtools/internal/progress"
 	"github.com/jinyongp/devtools/internal/testfs"
 	"github.com/jinyongp/devtools/internal/testssh"
 )
@@ -53,8 +52,6 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-const sender = "0123456789abcdef"
-
 func testClient(t *testing.T, server *testssh.Server) *Client {
 	t.Helper()
 	client := &Client{Name: "builder", Build: Build{Version: "1.2.3", Commit: "c0ffee", Cache: testfs.TempDir(t), Sender: sender}}
@@ -73,66 +70,10 @@ func testClient(t *testing.T, server *testssh.Server) *Client {
 	return client
 }
 
-// connect returns what the user would see while it runs.
-func connect(t *testing.T, client *Client) []string {
-	t.Helper()
-	messages, err := try(client)
-	if err != nil {
-		t.Fatalf("%v (%T)", err, err)
-	}
-	return messages
-}
-
-func try(client *Client) ([]string, error) {
-	var mu sync.Mutex
-	messages := []string{}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
-	ctx = progress.WithObserver(ctx, func(event progress.Event) {
-		mu.Lock()
-		defer mu.Unlock()
-		if !event.Finished {
-			messages = append(messages, event.Message)
-		}
-	})
-	session, err := client.Connect(ctx)
-	if err != nil {
-		return messages, err
-	}
-	if session.Hello.OS != runtime.GOOS || session.Hello.Arch != runtime.GOARCH {
-		err = fmt.Errorf("unexpected %+v", session.Hello)
-	}
-	session.Close()
-	return messages, err
-}
-
-// stored lists the files of devtools on the host.
-func stored(t *testing.T, home string) []string {
-	t.Helper()
-	result := []string{}
-	err := filepath.WalkDir(filepath.Join(home, Home), func(path string, entry os.DirEntry, err error) error {
-		if errors.Is(err, os.ErrNotExist) {
-			// The host removes an earlier build just now.
-			return nil
-		}
-		if err == nil && !entry.IsDir() {
-			name, _ := filepath.Rel(filepath.Join(home, Home), path)
-			result = append(result, name)
-		}
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return result
-}
-
 func hostPlatform() string {
 	output, _ := exec.Command("uname", "-sm").Output()
 	return strings.ReplaceAll(strings.TrimSpace(string(output)), " ", "-")
 }
-
-const sending = "Sending devtools to builder"
 
 func TestConnectSendsDevtoolsOnce(t *testing.T) {
 	t.Parallel()
@@ -155,7 +96,7 @@ func TestConnectSendsDevtoolsOnce(t *testing.T) {
 		t.Fatal(messages)
 	}
 	directory := "bin/1.2.3-c0ffee-" + hostPlatform()
-	want := fmt.Sprint([]string{directory + "/devtools", directory + "/lock", directory + "/lock.turnstile", directory + "/sender-" + sender})
+	want := fmt.Sprint([]string{directory + "/devtools", directory + "/sender-" + sender, directory + "/use/lock", directory + "/use/lock.turnstile"})
 	if got := fmt.Sprint(stored(t, server.Home)); got != want {
 		t.Fatalf("%s, want %s", got, want)
 	}
@@ -246,6 +187,27 @@ func TestConnectRemovesEarlierBuilds(t *testing.T) {
 			t.Fatalf("an unused build: %s", builds())
 		}
 		connect(t, &next)
+	}
+}
+
+// TestConnectForgetsWindows connects to an address that belonged to a computer
+// with Windows before.
+func TestConnectForgetsWindows(t *testing.T) {
+	t.Parallel()
+	client := testClient(t, testssh.Start(t))
+	client.Windows = filepath.Join(testfs.TempDir(t), "windows", "builder")
+	connect(t, client)
+	if _, err := os.Lstat(client.Windows); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.MkdirAll(filepath.Dir(client.Windows), 0700), os.WriteFile(client.Windows, nil, 0600)); err != nil {
+		t.Fatal(err)
+	}
+	if messages := connect(t, client); len(messages) != 0 {
+		t.Fatal(messages)
+	}
+	if _, err := os.Lstat(client.Windows); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
 	}
 }
 

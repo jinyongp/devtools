@@ -102,6 +102,14 @@ func (c *console) describe(s *start) {
 	s.Modes = modes
 }
 
+// umask returns the permissions that new files do not get. Reading it means
+// changing it, and files of devtools do not depend on it.
+func umask() int {
+	mask := syscall.Umask(0)
+	syscall.Umask(mask)
+	return mask
+}
+
 // samePlace reports whether two writers are one, as after 2>&1.
 func samePlace(a, b io.Writer) bool {
 	first, isFile := a.(*os.File)
@@ -173,7 +181,7 @@ func (c *console) attach(l *local, done <-chan struct{}) {
 	go func() {
 		defer close(c.idle)
 		if c.input == nil {
-			c.copy(l)
+			l.pass(c.in)
 			return
 		}
 		c.read(l)
@@ -331,19 +339,4 @@ func (c *console) take(descriptor int, buffer []byte) (int, error) {
 		return 0, unix.EAGAIN
 	}
 	return unix.Read(descriptor, buffer)
-}
-
-// copy passes on input that is not a file.
-func (c *console) copy(l *local) {
-	buffer := make([]byte, pieceSize)
-	for l.room() {
-		n, err := 0, io.EOF
-		if c.in != nil {
-			n, err = c.in.Read(buffer)
-		}
-		l.typed(buffer[:n], err != nil)
-		if err != nil {
-			return
-		}
-	}
 }

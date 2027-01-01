@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jinyongp/devtools/internal/process"
 	"golang.org/x/sys/windows"
 )
 
@@ -77,13 +78,13 @@ func TestWindowsLikeHere(t *testing.T) {
 		"much output":           {arguments: tells("much")},
 		"processes that stay":   {arguments: tells("stay")},
 		"cmd":                   {arguments: []string{"cmd", "/c", "type inside & echo problem 1>&2 & cd & exit 5"}},
-		"PowerShell":            {arguments: []string{"powershell", "-NoProfile", "-Command", "Get-Content inside; [Console]::Error.WriteLine('problem'); exit 6"}},
+		"PowerShell":            {arguments: []string{"powershell", "-NoProfile", "-Command", "Get-Content inside; '한글'; [Console]::Error.WriteLine('problem'); exit 6"}},
 		"script of cmd":         {arguments: []string{`.\tool.cmd`, "a b", "c&d", "한글"}},
 		"refused argument":      {arguments: []string{`.\tool.cmd`, "%PATH%"}},
 		"program of the folder": {arguments: []string{`.\tool.exe`, "__session", "__show", "x"}},
 	}
 	unstable := regexp.MustCompile(`[A-Za-z]:\\[^"\r\n]*\\(my project|files)`)
-	process := regexp.MustCompile(`<(\d+)>`)
+	started := regexp.MustCompile(`<(\d+)>`)
 	play := func(t *testing.T, b *builder, name string) string {
 		p := folder(t)
 		put := func(name, text string) {
@@ -92,7 +93,7 @@ func TestWindowsLikeHere(t *testing.T) {
 			}
 		}
 		put("inside", "inside\r\n")
-		put("tool.cmd", "@echo off\r\necho [%1] [%2] [%3]\r\nexit /b 9\r\n")
+		put("tool.cmd", "@echo off\r\necho 값\r\necho [%1] [%2] [%3]\r\nexit /b 9\r\n")
 		if strings.Contains(commands[name].arguments[0], "tool.exe") {
 			whole, err := os.ReadFile(executable)
 			if err != nil {
@@ -115,7 +116,7 @@ func TestWindowsLikeHere(t *testing.T) {
 		if took := time.Since(began); took > 30*time.Second {
 			t.Errorf("%s took %v", name, took)
 		}
-		if found := process.FindStringSubmatch(out.String()); found != nil {
+		if found := started.FindStringSubmatch(out.String()); found != nil {
 			id, _ := strconv.ParseUint(found[1], 10, 32)
 			if handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(id)); err == nil {
 				if event, _ := windows.WaitForSingleObject(handle, 0); event != windows.WAIT_OBJECT_0 {
@@ -125,9 +126,13 @@ func TestWindowsLikeHere(t *testing.T) {
 			}
 		}
 		shown := func(text string) string {
-			return process.ReplaceAllString(unstable.ReplaceAllString(text, "FOLDER"), "ID")
+			return started.ReplaceAllString(unstable.ReplaceAllString(text, "FOLDER"), "ID")
 		}
 		return fmt.Sprintf("exit %#x\n%q\n%q", uint32(command.ProcessState.ExitCode()), shown(out.String()), shown(errs.String()))
+	}
+	// The console of this test belongs to all of CI, which uses UTF-8.
+	if err := process.SpeakUTF8(); err != nil {
+		t.Fatal(err)
 	}
 	here := map[string]string{}
 	for name := range commands {

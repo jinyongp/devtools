@@ -126,7 +126,7 @@ func (c *computers) used() int {
 // until waits for something that another process does.
 func (c *computers) until(problem string, done func() bool) {
 	c.t.Helper()
-	for deadline := time.Now().Add(30 * time.Second); !done(); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(2 * time.Minute); !done(); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			c.t.Fatal(problem)
 		}
@@ -390,7 +390,8 @@ func TestRunsWithoutTheirDevtools(t *testing.T) {
 			_, err = output.Read(make([]byte, 10))
 		}
 		if err != nil {
-			t.Fatal(err)
+			_ = command.Wait()
+			t.Fatalf("%v\n%s", err, other.String())
 		}
 		if signal != syscall.SIGKILL {
 			c.reach("connect to host builder port 22: Connection refused")

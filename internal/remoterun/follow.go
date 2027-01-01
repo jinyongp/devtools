@@ -46,7 +46,7 @@ func (r *Run) Execute(ctx context.Context, connection Connection, in io.Reader, 
 	// The order to start is on its way while the files still are, and waits there.
 	if err := l.join(connection, o); err != nil {
 		waiting.forget()
-		return Result{}, err
+		return Result{}, fmt.Errorf("%w: %w", ErrNeverStarted, err)
 	}
 	withdraw := o
 	withdraw.Kind = withdrawStream

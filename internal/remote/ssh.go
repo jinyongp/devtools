@@ -526,7 +526,7 @@ func (s *Session) refused() error {
 	}
 	text := s.errors.text()
 	for _, part := range []string{
-		"ssh: connect to host ", "Could not resolve hostname", "timed out", "Connection closed by", "Connection reset by", "kex_exchange_identification", "banner exchange", "Broken pipe",
+		"ssh: connect to host ", "Could not resolve hostname", "timed out", "Connection closed by", "Connection reset by", "kex_exchange_identification", "banner exchange", "Broken pipe", "client_loop: ",
 		// The process that shares a connection can lose it right after the login.
 		"new control master", "Control master terminated", "from master failed", "master hello exchange failed", "master alive",
 	} {

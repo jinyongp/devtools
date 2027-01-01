@@ -25,10 +25,6 @@ var detailFieldMembership = map[string]map[string]string{
 	"config inspect": {
 		"": "config_path document format revision",
 	},
-	"dashboard status": {
-		"":     "item",
-		"item": "running server_id",
-	},
 	"expose status": {
 		"":     "item",
 		"item": "auth client_setup created_at generation host id listener origin_port provider reason route_ref serve_port state url",

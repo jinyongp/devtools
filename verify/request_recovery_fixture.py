@@ -1,4 +1,4 @@
-"""Installed request recovery journeys through real CLI, supervisors and HTTP."""
+"""Installed request recovery journeys through real CLI and supervisors."""
 import hashlib
 from http.client import HTTPConnection, HTTPException
 import json
@@ -9,9 +9,7 @@ import subprocess
 import sys
 import time
 import uuid
-from urllib.error import HTTPError
-from urllib.parse import parse_qs, urlsplit
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.parse import urlsplit
 
 
 def check_request_recovery(binary, root, environment, documents):
@@ -21,18 +19,17 @@ def check_request_recovery(binary, root, environment, documents):
     env = {k: v for k, v in environment.items() if k not in ('DEVTOOLS_TASK_CONTEXT', 'DEVTOOLS_ISOLATED_ROOT')}
     env['DEVTOOLS_FORMAT'] = 'json'
     owned, rows, checks, identities, cleanup = set(), [], [], [], {}
-    dashboard = False
 
     def uid(): return str(uuid.uuid4())
 
-    def api(*words, expected=0, selected=state, private=False):
+    def api(*words, expected=0, selected=state):
         p = subprocess.run([str(binary), '--format', 'json', '--isolated-root', str(selected), *map(str, words)],
                            cwd=root, env=env, text=True, encoding='utf-8', capture_output=True, timeout=30)
         assert p.returncode == expected, ('request_recovery', list(words[:2]), p.returncode, expected)
         doc = json.loads(p.stdout if expected == 0 else p.stderr)
         assert doc['ok'] == (expected == 0) and not (p.stdout and p.stderr)
         if expected: documents.append(doc)
-        if not private: rows.append({'operation': list(words[:3]), 'exit_code': p.returncode})
+        rows.append({'operation': list(words[:3]), 'exit_code': p.returncode})
         return doc['data'] if expected == 0 else doc['error']
 
     def mutation(*words): return api(*words, '--request-id', uid())
@@ -197,41 +194,8 @@ while True:time.sleep(.05)
         assert api('process', 'restart', old, '--request-id', request)['replayed']
         checks.append('proxy_terminal_replay_keeps_child_and_direct_restart_needs_no_config')
 
-        # Credentials stay in memory and never enter evidence/documents.
-        dashboard = True
-        link = api('dashboard', 'start', '--profile', 'request-recovery', private=True)['item']['url']
-        parsed = urlsplit(link)
-        origin = parsed.scheme + '://' + parsed.netloc
-        boot = parse_qs(parsed.fragment)['token'][0]
-
-        opener = build_opener(ProxyHandler({}))
-
-        def http(path, body, credential=None):
-            headers = {'Content-Type': 'application/json', 'Origin': origin}
-            if credential: headers['Authorization'] = 'Bearer ' + credential
-            req = Request(origin + path, data=json.dumps(body).encode(), headers=headers)
-            try:
-                with opener.open(req, timeout=15) as response: return response.status, json.load(response)
-            except HTTPError as error: return error.code, json.load(error)
-
-        code, session = http('/session', {'token': boot})
-        assert code == 200
-        credential = session['token']
-        directory = project('dashboard')
-        request = uid()
-        body = {'domain': 'process', 'profile': 'request-recovery', 'process': {'action': 'start', 'directory': str(directory), 'command': 'web', 'request_id': request}}
-        code, original = http('/api/actions', body, credential)
-        assert code == 200 and original['ok']
-        owned.add(original['data']['item']['id'])
-        (directory / 'devtools.toml').unlink()
-        code, replay = http('/api/actions', body, credential)
-        assert code == 200 and replay['data']['replayed'] and replay['data']['item']['id'] == original['data']['item']['id']
-        body['profile'] = 'other'
-        assert http('/api/actions', body, credential)[0] != 200
-        checks.append('live_dashboard_authenticated_replay_preserves_profile_boundary')
         return {'result': 'pass', 'binary_sha256': hashlib.sha256(Path(binary).read_bytes()).hexdigest(), 'checks': checks, 'identities': identities, 'rows': rows, 'cleanup': cleanup}
     finally:
-        if dashboard: api('dashboard', 'stop', private=True)
         for execution in owned: api('process', 'stop', execution, '--request-id', uid())
         if (state / 'data').exists(): mutation('proxy', 'stop', '--all')
         # A pinned exposure can retain the controller. Retire only this fixture's

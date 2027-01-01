@@ -87,7 +87,7 @@ def windows_go_test_lane(packages, lane):
 def check_static():
     runner = native_binary("devtools")
     runner = str(runner.resolve()) if runner.is_file() and (os.name == "nt" or os.access(runner, os.X_OK)) else "devtools"
-    for gate in ("skill-release", "dashboard", "installer", "release", "project", "perf"):
+    for gate in ("skill-release", "installer", "release", "project", "perf"):
         run([runner, "run", "check:" + gate])
     formatted = subprocess.check_output(["gofmt", "-l", "cmd", "internal", "scripts", "skills", "perf", "verify"], text=True)
     if formatted.strip():
@@ -104,9 +104,6 @@ def main(args):
         run([sys.executable, *extra])
     elif action == "build-cli":
         build("devtools", "./cmd/devtools", extra)
-    elif action == "dashboard":
-        build("dashboard", "./scripts/dashboard")
-        run([native_binary("dashboard").resolve(), *extra])
     elif action == "clean":
         if extra:
             raise ValueError("clean accepts no arguments")
@@ -115,8 +112,6 @@ def main(args):
                 path.unlink()
             elif path.exists():
                 shutil.rmtree(path)
-    elif action == "dashboard-check":
-        node_tests("dashboard-*.test.mjs", extra)
     elif action == "proxy-compat":
         run([sys.executable, "-B", "verify/proxy_compat.py", *extra])
     elif action == "project-check":

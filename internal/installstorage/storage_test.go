@@ -19,7 +19,7 @@ func TestWriteResultSupportsStrictLegacyUpdater(t *testing.T) {
 	}
 	result := Result{
 		Status: "ready", Ready: true, Report: &storageupgrade.Report{Scope: "storage", Ready: true},
-		Proxy: map[string]any{"changed": true}, Dashboard: map[string]any{"changed": false},
+		Proxy:     map[string]any{"changed": true},
 		Processes: []map[string]any{{"execution_id": "new"}}, RuntimeChanged: true,
 	}
 	t.Setenv(reportEnvironmentKey, "")
@@ -38,7 +38,7 @@ func TestWriteResultSupportsStrictLegacyUpdater(t *testing.T) {
 		t.Fatal(err)
 	}
 	var extended Result
-	if err := json.NewDecoder(&output).Decode(&extended); err != nil || !extended.Ready || !extended.RuntimeChanged || extended.Proxy == nil || extended.Dashboard == nil || len(extended.Processes) != 1 {
+	if err := json.NewDecoder(&output).Decode(&extended); err != nil || !extended.Ready || !extended.RuntimeChanged || extended.Proxy == nil || len(extended.Processes) != 1 {
 		t.Fatalf("environment report lost runtime outcomes: %+v, %v", extended, err)
 	}
 }

@@ -122,13 +122,19 @@ func (a *App) registerEntrance() {
 }
 
 // sharedAuthority is the public certificate of the shared authority when it
-// signs host, or the dashboard's host without one, and nil when the
+// signs host, or a host of the project without one, and nil when the
 // project's own authority does.
 func (a *App) sharedAuthority(ctx context.Context, host string) (*ca.Authority, *protocol.Error) {
 	p, e := a.resolveLifecycleProject(".")
 	if e != nil || !ingressSettings(p).Shared {
 		// Exporting the project's own CA never needed a readable project.
 		return nil, nil
+	}
+	if host != "" && !entrance.Localhost(host) {
+		return nil, nil
+	}
+	if len(p.DockerProxies) == 0 {
+		return nil, entranceFailure("entrance_unused", "This project uses the shared HTTPS entrance only once devtools.toml declares a Compose proxy; add one, then export its CA.")
 	}
 	compose, state, e := a.dockerEntrance(ctx)
 	if e != nil {
@@ -146,10 +152,9 @@ func (a *App) sharedAuthority(ctx context.Context, host string) (*ca.Authority, 
 		if condition != nil {
 			return nil, dockerConditionError(*condition, "")
 		}
-		host = hosts.DashboardHost
-	}
-	if !entrance.Localhost(host) {
-		return nil, nil
+		if !slices.ContainsFunc(hosts.Served(), entrance.Localhost) {
+			return nil, nil
+		}
 	}
 	certificate, err := x509.ParseCertificate(state.Authority)
 	if err != nil {

@@ -81,7 +81,6 @@ var readViews = map[string]Definition{
 	"proxy errors":            {Family: "detail", Title: "Proxy errors", Required: []Requirement{{"available", "boolean"}}},
 	"expose list":             {Family: "list", Title: "Exposures", Required: []Requirement{{"items", "array"}, {"items.*.id", "string"}, {"items.*.state", "string"}, {"items.*.url", "string"}}, Columns: []ViewColumn{{"id", "ID", ""}, {"state", "State", ""}, {"url", "URL", ""}}},
 	"expose status":           {Family: "detail", Title: "Exposure", Required: []Requirement{{"item", "object"}}},
-	"dashboard status":        {Family: "detail", Title: "Dashboard", Required: []Requirement{{"item", "object"}}},
 	"proxy ca status":         {Family: "detail", Title: "Certificate authority", Required: []Requirement{{"item", "object"}, {"trusted", "boolean"}}},
 	"backup status":           {Family: "detail", Title: "Backup status", Required: []Requirement{{"item", "object"}}},
 	"backup inspect":          {Family: "detail", Title: "Backup", Required: []Requirement{{"item", "object"}}},

@@ -70,5 +70,4 @@ restore와 purge는 같은 archive ID로 반복할 수 있으며 이미 처리�
 `changed: false`다. apply의 동일 요청 재전송은 최초 결과를 유지하고
 `replayed: true`를 반환한다. 공통 응답 규칙은 [CLI 출력 계약](cli-output.md)을 따른다.
 
-Dashboard의 **Storage & recovery**에서도 후보 선택, 복구와 영구 삭제를 제공한다.
-백업 생성·복구를 사용하려면 [백업 공개키와 디렉터리](backup.md#키와-기본-위치-준비)를 먼저 설정한다.
+백업 생성·복구를 사용하려면 [백업 공개키와 디렉터리](backup.md#공개키와-기본-위치-준비)를 먼저 설정한다.

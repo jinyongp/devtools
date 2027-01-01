@@ -3,10 +3,10 @@
 
 Boots examples/docker/web as two projects whose names differ only by `_` and
 `-`, and checks from Chromium and the engine: both are reached over HTTPS
-trusted through their exported CA, foreign CAs, hosts and origins are refused,
-an edit on the host arrives as a hot update without a reload, the dashboard
-opens from its login link, stopping one project leaves the other, and a new
-gateway port asks to replace only the service that was given an address.
+trusted through their exported CA, foreign CAs and hosts are refused, an edit
+on the host arrives as a hot update without a reload, stopping one project
+leaves the other, and a new gateway port asks to replace only the service that
+was given an address.
 Everything it creates is named after two random projects and removed.
 """
 
@@ -21,7 +21,7 @@ import ssl
 import subprocess
 import tempfile
 import time
-from urllib import error, parse, request
+from urllib import error, request
 
 import docker_mode_values as base
 from docker_mode_values import expect, sh
@@ -70,9 +70,8 @@ class Project(base.Fixture):
         self.dvt("proxy", "ca", "export", "--output", "/tmp/ca.pem")
         self.compose("cp", "devtools:/tmp/ca.pem", str(self.root / "ca.pem"))
 
-    def addresses(self):
-        ingress = self.api("project", "status")["docker"]["ingress"]
-        return ingress["proxies"][0]["url"], ingress["dashboard"]
+    def address(self):
+        return self.api("project", "status")["docker"]["ingress"]["proxies"][0]["url"]
 
     def close(self):
         super().close()
@@ -103,18 +102,15 @@ def trust(home, *projects):
     sh("docker", "run", "--rm", *mounts, "alpine:3.22", "sh", "-ec", "\n".join(commands))
 
 
-def browse(p, home, message, screenshot=None):
-    web, _ = p.addresses()
-    link = p.api("dashboard")["item"]["url"]
-    p.canaries.append(parse.parse_qs(parse.urlsplit(link).fragment)["token"][0])
-    body = {"home": str(home), "web": web, "dashboard": link, "edit": str(p.root / "src/message.js"), "message": message, "screenshot": screenshot}
+def browse(p, home, message):
+    web = p.address()
+    body = {"home": str(home), "web": web, "edit": str(p.root / "src/message.js"), "message": message}
     seen = json.loads(sh("node", ROOT / "verify/docker_mode_gateway.mjs", stdin=json.dumps(body), cwd=ROOT).stdout)
     expect(seen["address"] == web, f"the page was given {seen['address']}, served at {web}")
     expect(seen["count"] == "1" and seen["loads"] == 1, f"the edit reloaded the page: {seen}")
     origin = web.replace("https://", "wss://")
     expect(seen["sockets"] and all(s.startswith(origin + "/") for s in seen["sockets"]), f"hot updates left {origin}: {seen['sockets']}")
     expect(not seen["errors"], f"page errors {seen['errors']}")
-    expect(f"docker compose -p {p.name} exec devtools dvt dashboard" in seen["expired"], f"reused link said {seen['expired']!r}")
 
 
 def both_projects_are_trusted(a, b):
@@ -124,33 +120,30 @@ def both_projects_are_trusted(a, b):
     aliases = [p.api("project", "status")["docker"]["ingress"]["alias"] for p in (a, b)]
     expect(aliases[0] != aliases[1] and "_" not in "".join(aliases), f"aliases {aliases}")
     for p, other in ((a, b), (b, a)):
-        web, dashboard = p.addresses()
+        web = p.address()
         ca = p.root / "ca.pem"
         expect("/src/main.js" in get(web + "/", ca)[1], "the web service did not answer")
-        expect(get(dashboard + "/", ca)[0] == 200, "the dashboard did not answer")
         try:
             get(web + "/", other.root / "ca.pem")
             raise AssertionError("another project's CA was accepted")
         except error.URLError as refused:
             expect("CERTIFICATE_VERIFY_FAILED" in str(refused), f"unexpected failure {refused}")
         expect(get(web + "/", ca, host="evil.test")[0] == 404, "an unknown host was served")
-        foreign = get(dashboard + "/session", ca, data=b'{"token":"x"}', headers={"Origin": web, "Content-Type": "application/json"})
-        expect(foreign[0] == 403, f"a foreign origin got {foreign}")
 
 
 def one_stops_alone(a, b):
     b.compose("stop")
-    expect("/src/main.js" in get(a.addresses()[0] + "/", a.root / "ca.pem")[1], "stopping one project took the other down")
+    expect("/src/main.js" in get(a.address() + "/", a.root / "ca.pem")[1], "stopping one project took the other down")
 
 
 def new_port_replaces_the_bound_service(a, b):
-    old = a.addresses()[0]
+    old = a.address()
     volumes = a.volumes()
     for _ in range(3):
         a.compose("up", "-d", "--wait", "--force-recreate", "--no-deps", "devtools")
-        if a.addresses()[0] != old:
+        if a.address() != old:
             break
-    new = a.addresses()[0]
+    new = a.address()
     expect(new != old, "the engine kept publishing the same port")
     services, _ = a.status()
     expect(old in services["web"]["reason"] and new in services["web"]["reason"], f"web status {services['web']}")
@@ -168,7 +161,6 @@ def new_port_replaces_the_bound_service(a, b):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", required=True, help="Built Docker mode image to accept")
-    parser.add_argument("--screenshot", help="Save the dashboard as the browser rendered it")
     args = parser.parse_args()
     suffix = secrets.token_hex(3)
     a, b = Project("dvtg_" + suffix, args.image), Project("dvtg-" + suffix, args.image)
@@ -182,7 +174,7 @@ def main():
         for line in watch.stdout:
             if "Watch enabled" in line or "watching" in line.lower():
                 break
-        browse(a, home, "Edited on the host", args.screenshot)
+        browse(a, home, "Edited on the host")
 
     def hot_update_on_the_new_port(a, b):
         browse(a, home, "Edited after the port changed")

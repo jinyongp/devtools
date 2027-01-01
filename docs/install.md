@@ -80,8 +80,7 @@ and continues independent upgrade work separately. `devtools update --resume` ca
 resume an interrupted upgrade manually. The script installer runs the environment
 upgrade as part of an update. It replaces the
 running previous proxy daemon, restores its listeners, and reconciles incomplete
-share starts. It also replaces the running dashboard and superseded managed
-processes, using their original project, environment and bundle selection. If a
+share starts. It also replaces superseded managed processes, using their original project, environment and bundle selection. If a
 share needs authentication again or an execution needs attention, the result
 identifies it. A foreground execution remains under its terminal's control.
 Your profile data and `devtools.toml` are preserved.

@@ -41,14 +41,6 @@ func serviceSummaryView(d Definition, data map[string]any) (cliui.Document, bool
 			}
 			used["configured"] = true
 		}
-	case "dashboard status":
-		if running, known := item["running"].(bool); known {
-			state = "Stopped"
-			if running {
-				state, role = "Running", cliui.Info
-			}
-			used["running"] = true
-		}
 	case "proxy ca status":
 		if present, known := item["present"].(bool); known {
 			state = "Not created"

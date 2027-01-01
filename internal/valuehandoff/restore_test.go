@@ -34,7 +34,7 @@ func TestLogicalBackupRestoreExcludesRuntimeAndFencesPendingDelivery(t *testing.
 		return vault.NewMaterial(b), nil
 	}}
 	archive := filepath.Join(parent, "logical.age")
-	if _, e := engine.Create(ctx, s.Profile, archive, recipient); e != nil {
+	if _, e := engine.CreateWithRecipient(ctx, backup.CreateOptions{Profile: s.Profile, Output: archive, RecipientPath: recipient}); e != nil {
 		t.Fatal(e)
 	}
 	store := values.CurrentStore(filepath.Join(s.Root, "profiles"), s.Profile)

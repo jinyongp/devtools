@@ -21,7 +21,7 @@ import (
 	"github.com/jinyongp/devtools/internal/protocol"
 )
 
-func TestGatewayServesComposeProxiesAndDashboard(t *testing.T) {
+func TestGatewayServesComposeProxies(t *testing.T) {
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Upgrade") == "websocket" {
 			connection, _, err := w.(http.Hijacker).Hijack()
@@ -49,7 +49,7 @@ func TestGatewayServesComposeProxiesAndDashboard(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	view := GatewayView{DashboardHost: "devtools.localhost", Local: true, Routes: []GatewayRoute{
+	view := GatewayView{Local: true, Routes: []GatewayRoute{
 		{Name: "web", Host: "web.localhost", Service: "127.0.0.1", Port: backendPort},
 		{Name: "kept", Host: "kept.localhost", Service: "127.0.0.1", Port: backendPort, HostPolicy: "preserve"},
 		{Name: "down", Host: "down.localhost", Service: "127.0.0.1", Port: closedPort, Start: []string{"dvt", "project", "up", "down"}},
@@ -61,7 +61,7 @@ func TestGatewayServesComposeProxiesAndDashboard(t *testing.T) {
 			return GatewayView{}, e
 		}
 		return view, nil
-	}, Dashboard: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "dashboard ", r.Host) })}
+	}}
 	server := gateway.Server()
 	server.ErrorLog = log.New(io.Discard, "", 0)
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -98,11 +98,8 @@ func TestGatewayServesComposeProxiesAndDashboard(t *testing.T) {
 	if code, _, body := get("kept.localhost", "kept.localhost:"+port); code != 200 || !strings.HasPrefix(body, "kept.localhost:"+port+" ") {
 		t.Fatalf("preserved host: %d %s", code, body)
 	}
-	if code, _, body := get("devtools.localhost", "devtools.localhost:"+port); code != 200 || body != "dashboard devtools.localhost:"+port {
-		t.Fatalf("dashboard: %d %s", code, body)
-	}
 	// A certificate for one host never reaches another through its Host.
-	for _, host := range []string{"devtools.localhost:" + port, "other.localhost", "127.0.0.1"} {
+	for _, host := range []string{"kept.localhost:" + port, "other.localhost", "127.0.0.1"} {
 		if code, _, body := get("web.localhost", host); code != 404 || !strings.Contains(body, "dvt project status") {
 			t.Fatalf("Host %s: %d %s", host, code, body)
 		}

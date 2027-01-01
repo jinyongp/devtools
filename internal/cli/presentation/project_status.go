@@ -31,9 +31,6 @@ func composeBlocks(value any) []cliui.Block {
 			fields = append(fields, cliui.Field{Label: cliui.Literal(text(proxy["name"])), Value: cliui.Literal(url)})
 		}
 	}
-	if url := text(ingress["dashboard"]); url != "" {
-		fields = append(fields, cliui.Field{Label: cliui.Literal("Dashboard"), Value: cliui.Literal(url)})
-	}
 	if len(fields) > 0 {
 		blocks = append(blocks, cliui.Section(cliui.Literal("Addresses"), cliui.Fields(fields...)))
 	}

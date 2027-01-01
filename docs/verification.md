@@ -42,7 +42,7 @@ CLI, 프로세스, 저장소 변경의 완료 기준은 사용자가 하려던 �
 
 | Workflow | 실행 시점과 보호 범위 | 유지 방침 |
 | --- | --- | --- |
-| Windows platform boundaries | 모든 PR, 관련 push, Release 호출. x64·ARM64 Go/vet, 보안·복구·프로세스, 패키지·설치·browser, x64 race | 전체 필수 gate 유지. `focus`는 빠른 진단용 |
+| Windows platform boundaries | 모든 PR, 관련 push, Release 호출. x64·ARM64 Go/vet, 보안·복구·프로세스, 패키지·설치, x64 race | 전체 필수 gate 유지. `focus`는 빠른 진단용 |
 | Unix validation | 관련 PR, 수동 실행, Release 호출. Linux·macOS race/static, 네 아키텍처 handoff·다른 UID | 전체 기능 검사 유지. 과거 성능 비교는 Release·선택 수동 실행 |
 | Proxy consumer compatibility | Unix에서 재사용, 독립 수동 실행. 실제 Framework/Library, Chromium/Firefox/WebKit, LAN, Windows·WSL2 browser | Chromium을 HTTP/HTTPS 두 작업으로 분할. 공개 provider는 명시 dispatch만 |
 | Docker engine probe | 수동 실행. Linux Docker Engine(rootful·rootless)과 Intel macOS·Windows x64에 설치한 Docker Desktop에서 소켓 그룹 전달, 읽기 전용 디렉터리 바인드의 원자적 교체 반영, 루프백 게시, 소켓을 가진 컨테이너가 엔진이 알려 준 경로로 자기 체크아웃의 폴더를 다른 컨테이너에 마운트하는지, 443 게시 여부와 Devtools가 만든 컨테이너로의 Compose Watch 동기화를 확인. Linux에서는 최소 지원 Compose로도 Watch를 실행 | Docker 모드 구현 전 조사용. hosted runner의 중첩 가상화는 공식 지원이 아니므로 필수 gate로 쓰지 않는다. Apple silicon은 hosted runner에서 검증할 수 없다 |
@@ -76,8 +76,8 @@ Windows에서는 실행 파일 이름에 `.exe`를 사용한다. 아래 명령�
 
 | 목적 | 명령과 경계 |
 | --- | --- |
-| 변경 영역의 빠른 확인 | `devtools run check:dashboard`, `check:project`, `check:installer`, `check:release`, `check:skill-release`, `check:perf` 중 선택 |
-| 정적·개발 도구 전체 | `devtools run check:static`: 위 회귀 검사와 Go 형식·vet. 실제 browser·installed 전체는 포함하지 않음 |
+| 변경 영역의 빠른 확인 | `devtools run check:project`, `check:installer`, `check:release`, `check:skill-release`, `check:perf` 중 선택 |
+| 정적·개발 도구 전체 | `devtools run check:static`: 위 회귀 검사와 Go 형식·vet. installed 전체는 포함하지 않음 |
 | 일반 소스 회귀 전체 | `devtools run check:all`: static과 모든 Go 패키지. Unix는 race 포함. disposable native OS 검사를 대신하지 않음 |
 | CI Go 분할 재현 | `devtools run test:go-lane cli`·`values`·`vault`·`handoff`·`rest`. 모든 패키지를 한 번씩 포함하고 새 패키지는 rest에 배정 |
 | 설치 후 공개 흐름 | `devtools run test:installed --list`, `devtools run test:installed all` 또는 시나리오 이름. 한 번 패키징하고 매 시나리오는 격리 |
@@ -131,7 +131,6 @@ snapshot 읽기 fixture는 기존 `vault.Profile.Batch`로 데이터를 준비�
 10·100·1,000개 크기와 key 접근 1회·값·무결성·비노출 검사는 유지한다. 단일 변경의 검증과
 실패 원자성은 기존 vault batch/values writer 검사가 담당한다. 로그 압축 테스트는 실제
 512회 쓰기와 I/O·크기·내용 검사를 유지하고, 기대 tail만 전체 입력에서 한 번 계산한다.
-dashboard의 pnpm alias도 `dashboard-*.test.mjs` 패턴을 사용해 수동 파일 목록의 누락을 막는다.
 
 ## 수동 진단과 성능 측정
 
@@ -139,8 +138,8 @@ dashboard의 pnpm alias도 `dashboard-*.test.mjs` 패턴을 사용해 수동 파
 | --- | --- |
 | `verify/probes/native_windows.go` | 독립 Windows API 관찰. `focus=api`에서 수동 실행, full product gate 대체 불가 |
 | `verify/docker_mode_values.py` | 공식 이미지와 실제 Docker 엔진으로 값 전달, 권한을 모두 버린 읽기 전용 서비스의 자동 재시작과 프로젝트 폴더 마운트, 재생성 뒤 상태 보존, PostgreSQL 암호 변경, 복원한 profile의 분리를 확인. `--image IMAGE`로 실행하며 만든 리소스는 지운다. `Docker mode image` workflow에서 실행 |
-| `verify/docker_mode_gateway.py` | `examples/docker/web`을 이름이 비슷한 두 프로젝트로 띄워 실제 Chromium으로 CA를 신뢰한 HTTPS, 호스트·Origin 거절, 새로고침 없는 HMR, 대시보드 로그인, 한쪽 중지, 게이트웨이 포트 변경 뒤 해당 서비스만 교체되는지 확인. `--image IMAGE`로 실행하며 Node와 Playwright Chromium이 필요하다. 같은 workflow에서 실행 |
-| `verify/docker_mode_entrance.py` | `[ingress] shared = true`인 두 프로젝트로 443이 사용 중일 때의 안내와 전환, 인증서 하나를 신뢰한 Chromium에서 두 프로젝트의 HMR과 대시보드, 입구 강제 종료와 구버전 입구 교체, 동시 생성, 게이트웨이 재생성, `docker compose down` 뒤 네트워크 정리, 쓰지 않는 입구의 종료를 확인. `127.0.0.1:443`이 비어 있어야 하고, 입구나 그 볼륨이 이미 있으면 실행하지 않는다. `--image IMAGE`로 실행하며 같은 workflow에서 실행 |
+| `verify/docker_mode_gateway.py` | `examples/docker/web`을 이름이 비슷한 두 프로젝트로 띄워 실제 Chromium으로 CA를 신뢰한 HTTPS, 호스트·Origin 거절, 새로고침 없는 HMR, 한쪽 중지, 게이트웨이 포트 변경 뒤 해당 서비스만 교체되는지 확인. `--image IMAGE`로 실행하며 Node와 Playwright Chromium이 필요하다. 같은 workflow에서 실행 |
+| `verify/docker_mode_entrance.py` | `[ingress] shared = true`인 두 프로젝트로 443이 사용 중일 때의 안내와 전환, 인증서 하나를 신뢰한 Chromium에서 두 프로젝트의 HMR, 입구 강제 종료와 구버전 입구 교체, 동시 생성, 게이트웨이 재생성, `docker compose down` 뒤 네트워크 정리, 쓰지 않는 입구의 종료를 확인. `127.0.0.1:443`이 비어 있어야 하고, 입구나 그 볼륨이 이미 있으면 실행하지 않는다. `--image IMAGE`로 실행하며 같은 workflow에서 실행 |
 | `verify/docker_mode_examples.py` | [Docker 안내](docker.md)의 `sh` 블록을 추출해 세 예제에서 순서대로 실행하고, 호스트 바이너리가 안내하는 명령과 `down -v` 뒤 상태까지 확인. 문서에 명령을 추가하면 자동으로 실행된다. 같은 workflow에서 실행 |
 | `verify/docker_mode_recovery.py` | `web` 예제를 잘못된 소켓 그룹과 없는 앱 이미지로 시작해 출력된 안내만으로 복구한다. Watch 없이 바꾼 소스, 교체한 Compose 파일과 `devtools.toml`, 생성 기록 유실, 사용자의 `docker compose down`과 `--profile managed up` 뒤에도 자동 연결이나 삭제가 없는지 확인. 같은 workflow에서 실행 |
 | `scripts/publish-image.py` | `Docker mode image` workflow가 매번 임시 레지스트리에 게시를 연습하고, `Release` workflow가 GitHub Release를 게시한 뒤에만 릴리스 버전으로 GHCR에 게시한다. 두 아키텍처의 검사를 통과한 OCI 아카이브만 GHCR 버전 태그 하나로 연결한다. 태그가 다른 digest를 가리키면 중단하고, 로그인 없이 다시 읽어 확인한다. 첫 게시 뒤에는 GitHub에서 패키지를 공개로 바꾼 다음 30일 안에 같은 실행의 실패한 publish-image job만 다시 실행한다. 전체를 다시 실행하면 이미지 digest가 달라져 같은 태그에서 중단된다 |
@@ -200,7 +199,7 @@ Linux amd64·Go 1.27.3의 같은 호스트에서 다른 검사를 함께 실행�
 
 로컬에서는 `check:all`의 static·전체 Go race 검사를 통과한 뒤 fixture를 바꾼 두 패키지의
 전체 race와 vet를 재검증했다. 실제 `test:go-lane handoff`와 설치된 `proxy_auto`,
-dashboard 36개, workflow actionlint도 통과했다. 실제 Chromium 결과 48개는 모두 성공했고,
+workflow actionlint도 통과했다. 실제 Chromium 결과 48개는 모두 성공했고,
 최종 HTTP/HTTPS 명령의 선택 목록이 이 결과와 중복·누락 없이 각각 24개로 일치함을 확인했다.
 Unix 최종 gate의 실제 shell 본문은 dependency·측정 선택의 상태 512개 조합으로 확인했다.
 위 로컬 기록에는 새 Windows/macOS Actions 실행과 workflow 전체 완료 시간 측정을 포함하지 않았다.

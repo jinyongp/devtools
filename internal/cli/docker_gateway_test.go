@@ -4,11 +4,9 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/json"
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"runtime"
 	"slices"
@@ -42,10 +40,19 @@ func TestDockerPartialFailureIsAnError(t *testing.T) {
 	}
 }
 
-// TestDockerGateway follows a first-time user from boot to the dashboard:
+// dockerClient runs client commands the way docker compose exec does.
+func dockerClient(t *testing.T, app *App, root string) func(args ...string) (int, string) {
+	return func(args ...string) (int, string) {
+		t.Helper()
+		code, out, diagnostic := invoke(t, app, "", append([]string{"--format", "json", "--isolated-root", root}, args...)...)
+		return code, out + diagnostic
+	}
+}
+
+// TestDockerGateway follows a first-time user from boot to a proxy address:
 // the instance gets its name, a missing publication is explained with its
-// fix, the login link opens the dashboard over the exported CA, and expiry
-// names the command that works from the host.
+// fix, and the address answers over the exported CA with the command that
+// starts the stopped service.
 func TestDockerGateway(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Docker mode services run inside the Linux image")
@@ -58,47 +65,33 @@ func TestDockerGateway(t *testing.T) {
 	engine := f.engine(t)
 	t.Setenv(dockerModeEnv, "1")
 	t.Chdir(f.workspace)
-	client := f.app(t, engine)
-	call := func(args ...string) (int, string) {
-		t.Helper()
-		code, out, diagnostic := invoke(t, client, "", append([]string{"--format", "json", "--isolated-root", root}, args...)...)
-		return code, out + diagnostic
-	}
+	call := dockerClient(t, f.app(t, engine), root)
 	startDockerService(t, f.app(t, engine), root, "controller", "--project", "p1", "--project-directory", f.workspace)
 	serve := startDockerService(t, f.app(t, engine), root, "serve", "--project", "p1", "--project-directory", f.workspace)
 	waitFor(t, serve, func() (int, string) { return call("docker", "serve", "check") }, func(code int, _ string) bool { return code == 0 })
 	if out := serve.diagnostics.String(); strings.Count(out, "this project is named p1; to change it: docker compose -p p1 exec devtools dvt instance name NAME") != 1 {
 		t.Fatalf("alias announcement: %s", out)
 	}
+	logged := func(want string) {
+		t.Helper()
+		waitFor(t, serve, func() (int, string) { return 0, serve.diagnostics.String() }, func(_ int, out string) bool { return strings.Count(out, want) == 1 })
+	}
 
-	// Ready without a host port; the command that needs one says how.
-	code, out := call("dashboard")
-	if code != 3 || !strings.Contains(out, `ports: [\"127.0.0.1::`+strconv.Itoa(f.gateway)+`\"]`) || !strings.Contains(out, `"docker","compose","-p","p1","up","-d","--wait","devtools"`) {
+	// Ready without a host port; the address that needs one says how.
+	publication := "ports: [\"127.0.0.1::" + strconv.Itoa(f.gateway) + "\"]"
+	code, out := call("project", "status")
+	if code != 0 || strings.Contains(out, `"url"`) || !strings.Contains(out, strings.ReplaceAll(publication, `"`, `\"`)) || !strings.Contains(out, `"docker","compose","-p","p1","up","-d","--wait","devtools"`) {
 		t.Fatalf("unpublished gateway: %d %s", code, out)
 	}
+	logged(publication)
 	// The fixture has no port translation: the host reaches the same port.
 	f.published.Store(int64(f.gateway))
+	origin := "https://api.p1.app.localhost:" + strconv.Itoa(f.gateway)
+	if code, out := call("project", "status"); code != 0 || !strings.Contains(out, `"url":"`+origin+`"`) || !strings.Contains(out, `"next_actions":[]`) {
+		t.Fatalf("project status: %d %s", code, out)
+	}
+	logged("serving api at " + origin)
 
-	var link struct {
-		Data struct {
-			Item struct {
-				URL string `json:"url"`
-			} `json:"item"`
-		} `json:"data"`
-	}
-	code, out = call("dashboard")
-	if err := json.Unmarshal([]byte(out), &link); code != 0 || err != nil {
-		t.Fatalf("dashboard: %d %s %v", code, out, err)
-	}
-	address, err := url.Parse(link.Data.Item.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	origin := "https://devtools.p1.app.localhost:" + strconv.Itoa(f.gateway)
-	fragment, _ := url.ParseQuery(address.Fragment)
-	if address.Scheme+"://"+address.Host != origin || fragment.Get("profile") != "app" || fragment.Get("token") == "" {
-		t.Fatalf("login link address %s, profile %s", address.Host, fragment.Get("profile"))
-	}
 	path := root + "/ca.pem"
 	if code, out := call("proxy", "ca", "export", "--output", path); code != 0 {
 		t.Fatalf("CA export: %d %s", code, out)
@@ -111,73 +104,21 @@ func TestDockerGateway(t *testing.T) {
 	browser := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", "127.0.0.1:"+strconv.Itoa(f.gateway))
 	}}}
-	send := func(method, path, body string, header map[string]string) (int, string) {
-		t.Helper()
-		request, _ := http.NewRequest(method, origin+path, strings.NewReader(body))
-		for key, value := range header {
-			request.Header.Set(key, value)
-		}
-		response, err := browser.Do(request)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer response.Body.Close()
-		content, _ := io.ReadAll(response.Body)
-		return response.StatusCode, string(content)
+	// Nothing answers for the service here, so the gateway explains it.
+	response, err := browser.Get(origin + "/")
+	if err != nil {
+		t.Fatal(err)
 	}
-	// The service learns its host port shortly after it is published.
-	waitFor(t, serve, func() (int, string) { return send("GET", "/", "", nil) }, func(code int, _ string) bool { return code == 200 })
-	const again = "docker compose -p p1 exec devtools dvt dashboard"
-	if _, page := send("GET", "/", "", nil); !strings.Contains(page, `<meta name="login-command" content="`+again+`"`) {
-		t.Fatalf("dashboard page: %s", page)
-	}
-	entry := `{"token":"` + fragment.Get("token") + `"}`
-	if code, body := send("POST", "/session", entry, map[string]string{"Origin": "https://api.p1.app.localhost"}); code != 403 {
-		t.Fatalf("foreign origin: %d %s", code, body)
-	}
-	code, body := send("POST", "/session", entry, map[string]string{"Origin": origin})
-	var session struct {
-		Token string `json:"token"`
-	}
-	if json.Unmarshal([]byte(body), &session) != nil || code != 200 || session.Token == "" {
-		t.Fatalf("session: %d", code)
-	}
-	if code, body := send("POST", "/session", entry, map[string]string{"Origin": origin}); code != 401 || !strings.Contains(body, "Link expired. Run "+again) {
-		t.Fatalf("reused link: %d %s", code, body)
-	}
-	if code, body := send("GET", "/api/profiles", "", map[string]string{"Authorization": "Bearer expired"}); code != 401 || !strings.Contains(body, "Session expired. Run "+again) {
-		t.Fatalf("expired session: %d %s", code, body)
-	}
-	if code, _ := send("POST", "/admin", `{"action":"link"}`, nil); code != 404 {
-		t.Fatalf("server control through the gateway: %d", code)
-	}
-	code, body = send("GET", "/api/processes?profile=app&view=current", "", map[string]string{"Authorization": "Bearer " + session.Token})
-	if code != 200 || !strings.Contains(body, `"url":"https://api.p1.app.localhost:`+strconv.Itoa(f.gateway)+`"`) {
-		t.Fatalf("processes page: %d %s", code, body)
-	}
-	var page struct {
-		Instances []struct {
-			ID string `json:"instance_id"`
-		} `json:"instances"`
-	}
-	if json.Unmarshal([]byte(body), &page) != nil || len(page.Instances) != 1 {
-		t.Fatalf("instances: %s", body)
-	}
-	if code, body := send("GET", "/api/project?profile=app&instance="+page.Instances[0].ID, "", map[string]string{"Authorization": "Bearer " + session.Token}); code != 200 || !strings.Contains(body, `"guidance":"docker compose -p p1 exec devtools dvt project up api"`) {
-		t.Fatalf("project commands: %d %s", code, body)
-	}
-	if code, out := call("project", "status"); code != 0 || !strings.Contains(out, `"dashboard":"`+origin+`"`) {
-		t.Fatalf("project status: %d %s", code, out)
+	page, _ := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusBadGateway || !strings.Contains(string(page), "docker compose -p p1 exec devtools dvt project up api") {
+		t.Fatalf("stopped service: %d %s", response.StatusCode, page)
 	}
 
-	// The container runs no host command, whichever way it is asked, and a
-	// name is refused only when neither devtools.toml nor a record has it.
+	// The container runs no host command, and a name is refused only when
+	// neither devtools.toml nor a record has it.
 	if code, out := call("process", "start", "host"); code != 3 || !strings.Contains(out, `"host_command_in_docker_mode"`) {
 		t.Fatalf("process start of a host command: %d %s", code, out)
-	}
-	start, _ := json.Marshal(map[string]any{"domain": "process", "profile": "app", "process": map[string]any{"action": "start", "directory": f.workspace, "command": "host", "request_id": "11111111-1111-4111-8111-111111111111"}})
-	if code, body := send("POST", "/api/actions", string(start), map[string]string{"Authorization": "Bearer " + session.Token, "Origin": origin, "Content-Type": "application/json"}); code == 200 || !strings.Contains(body, `"host_command_in_docker_mode"`) {
-		t.Fatalf("dashboard start of a host command: %d %s", code, body)
 	}
 	if code, out := call("project", "down"); code != 0 {
 		t.Fatalf("project down with nothing recorded: %d %s", code, out)
@@ -192,12 +133,12 @@ func TestDockerGateway(t *testing.T) {
 	if code, out := call("instance", "name", "My_App"); code != 0 {
 		t.Fatalf("instance name: %d %s", code, out)
 	}
-	refused := func(code int, out string) bool {
-		return code == 3 && strings.Contains(out, `"host_invalid"`) && strings.Contains(out, `"dvt","instance","name","p1"`)
-	}
-	waitFor(t, serve, func() (int, string) { return call("docker", "serve", "check") }, refused)
-	if code, out := call("dashboard"); !refused(code, out) {
-		t.Fatalf("dashboard with an invalid alias: %d %s", code, out)
+	suggested := `"dvt","instance","name","p1"`
+	waitFor(t, serve, func() (int, string) { return call("docker", "serve", "check") }, func(code int, out string) bool {
+		return code == 3 && strings.Contains(out, `"host_invalid"`) && strings.Contains(out, suggested)
+	})
+	if code, out := call("project", "status"); code != 0 || !strings.Contains(out, `"host_invalid"`) || !strings.Contains(out, suggested) {
+		t.Fatalf("project status with an invalid alias: %d %s", code, out)
 	}
 	if code, out := call("instance", "name", "p1"); code != 0 {
 		t.Fatalf("suggested name: %d %s", code, out)
@@ -212,4 +153,37 @@ func TestDockerGateway(t *testing.T) {
 	waitFor(t, serve, func() (int, string) { return call("docker", "serve", "check") }, func(code int, out string) bool {
 		return code == 3 && strings.Contains(out, `"gateway_port_changed"`) && strings.Contains(out, `"--force-recreate","devtools"`)
 	})
+}
+
+// TestDockerGatewayWithoutProxies checks that a project that only starts
+// services is ready and is not asked to publish a port it does not need.
+func TestDockerGatewayWithoutProxies(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Docker mode services run inside the Linux image")
+	}
+	for _, shared := range []bool{false, true} {
+		t.Run("shared="+strconv.FormatBool(shared), func(t *testing.T) {
+			root := privateTempDir(t)
+			f := newDockerFixture(t, root)
+			f.write(t, "devtools.toml", "profile = \"app\"\n[commands.api]\ncompose = { service = \"api\" }\n[ingress]\nport = "+strconv.Itoa(f.gateway)+"\nshared = "+strconv.FormatBool(shared)+"\n")
+			cleanupDockerSockets(t, root)
+			engine := f.engine(t)
+			t.Setenv(dockerModeEnv, "1")
+			t.Chdir(f.workspace)
+			call := dockerClient(t, f.app(t, engine), root)
+			startDockerService(t, f.app(t, engine), root, "controller", "--project", "p1", "--project-directory", f.workspace)
+			serve := startDockerService(t, f.app(t, engine), root, "serve", "--project", "p1", "--project-directory", f.workspace)
+			waitFor(t, serve, func() (int, string) { return call("docker", "serve", "check") }, func(code int, _ string) bool { return code == 0 })
+			if code, out := call("project", "status"); code != 0 || strings.Contains(out, `"ingress"`) || !strings.Contains(out, `"next_actions":[]`) {
+				t.Fatalf("project status: %d %s", code, out)
+			}
+			code, out := call("proxy", "ca", "export")
+			if shared && (code != 3 || !strings.Contains(out, `"entrance_unused"`)) || !shared && code != 0 {
+				t.Fatalf("CA export: %d %s", code, out)
+			}
+			if out := serve.diagnostics.String(); strings.Contains(out, "ports:") || strings.Contains(out, "cannot") {
+				t.Fatalf("service log: %s", out)
+			}
+		})
+	}
 }

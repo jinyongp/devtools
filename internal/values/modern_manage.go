@@ -205,13 +205,9 @@ func mutateChange(state *Editor, c Change, generateReader io.Reader) (ChangeResu
 		if e != nil {
 			return out, e
 		}
-		if c.Import.LayerOnly {
-			out.Items, out.Applicable, err = state.PlanImport(input, c.Import.Variables, c.Env, c.Import.Overwrite)
-			if err == nil && !c.Import.Preview {
-				out.Items, _, err = state.Import(input, c.Import.Variables, c.Env, c.Import.Overwrite)
-			}
-		} else {
-			out.Items, out.Applicable, err = state.batchImport(input, c.Import.Variables, c.Env, c.Import.Overwrite, !c.Import.Preview)
+		out.Items, out.Applicable, err = state.PlanImport(input, c.Import.Variables, c.Env, c.Import.Overwrite)
+		if err == nil && !c.Import.Preview {
+			out.Items, _, err = state.Import(input, c.Import.Variables, c.Env, c.Import.Overwrite)
 		}
 		for _, item := range out.Items {
 			if item.Action == "add" || item.Action == "update" {

@@ -35,7 +35,6 @@ unchanged after response loss. Use a fresh UUID after revising the decision.
 - Replays preserve the original changed result; do not count another mutation or infer current health.
 - On supporting builds `vault rewrap` returns `item`, `request_id`, `changed`, `replayed`. Optional vault status `item.rewrap` is unverified routing metadata; pending recovery uses `details.target.request_id`, `retry:same_request` and scoped remedies.
 - Devtools errors use the selected format; schema and malformed format inputs use JSON. Existing prompts/child streams can precede the diagnostic. Completion/help/artifact/child/private stdout retains its own wire even with --format json.
-- Dashboard startup is structured output; explicitly request JSON to read the credential-bearing URL at `data.item.url`. Return it only to its user.
 - Text summarizes the same selected rows as JSON. Typos show correction candidates; routine parser/effect/retry metadata stays in JSON. Partial/uncertain effects and same-request recovery remain explicit. Protocol 23 ready actions contain complete argv; needs_input actions provide inputs, public bindings and real acquisition steps without a fake mutation command. Do not re-run a mutation to obtain another presentation.
 
 ## Recover the same operation

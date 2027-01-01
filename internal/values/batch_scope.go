@@ -37,9 +37,9 @@ func (m *valueScope) batchToken(c Change) string {
 		sort.Strings(keys)
 		variables := append([]string{}, b.Variables...)
 		sort.Strings(variables)
-		parts = append(parts, m.bundle(b.Bundle), identity(variables), identity([]bool{b.LayerOnly, b.Overwrite}))
+		parts = append(parts, m.bundle(b.Bundle), identity(variables), identity([]bool{true, b.Overwrite}))
 		for _, key := range keys {
-			parts = append(parts, m.slot(key, c.Env, !b.LayerOnly))
+			parts = append(parts, m.slot(key, c.Env, false))
 		}
 	default:
 		return ""
@@ -48,18 +48,6 @@ func (m *valueScope) batchToken(c Change) string {
 }
 
 func (m *valueScope) matchesBatch(c Change) bool {
-	// The Dashboard first previews with all new keys secret. Reclassifying
-	// them may request another preview against that same observation. Only
-	// the resulting token can publish the selected public keys.
-	if c.Import != nil && c.Import.Preview && !c.Import.LayerOnly && len(c.Import.Variables) > 0 {
-		initial := *c.Import
-		initial.Variables = nil
-		before := c
-		before.Import = &initial
-		if m.matchesBatch(before) {
-			return true
-		}
-	}
 	if c.Bundle != nil && c.IfMatch == m.bundle(c.Bundle.Name) {
 		return true
 	}

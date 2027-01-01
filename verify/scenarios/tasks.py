@@ -1,24 +1,10 @@
-"""Exercise installed task workflows and authenticated dashboard on loopback."""
+"""Exercise installed task workflows."""
 import concurrent.futures
-import fcntl
-import http.cookiejar
-import http.server as http_server
 import json
 import os
-import socketserver
 from pathlib import Path
 import subprocess
-import time
-import threading
-import urllib.error
-import urllib.parse
-import urllib.request
 import uuid
-
-class FixtureHTTPServer(http_server.ThreadingHTTPServer):
-    def server_bind(self):
-        socketserver.TCPServer.server_bind(self)
-        self.server_name, self.server_port = self.server_address[:2]
 
 home = Path.home()
 env = dict(os.environ, PATH=str(home / ".local/bin") + ":" + os.environ["PATH"])
@@ -123,135 +109,20 @@ history = json.dumps(api("task", "workstream", "export", w))
 assert claim["context"] not in history and takeover["context"] not in history
 assert "Implementation saved" in history
 
-# Use only a compiled installed app; no application sources are mounted.
-cache = Path(api("project", "inspect")["paths"]["cache"]) / "dashboard"
-cache.mkdir(mode=0o700, parents=True, exist_ok=True)
-legacy_lock = (cache / "serve.lock").open("w")
-os.chmod(legacy_lock.name, 0o600)
-fcntl.flock(legacy_lock, fcntl.LOCK_EX)
-legacy_id = "legacy-auth-fixture"
-class Legacy(http_server.BaseHTTPRequestHandler):
-    def log_message(self, *args): pass
-    def do_POST(self):
-        action = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["action"]
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(json.dumps({"server_id": legacy_id}).encode())
-        if action == "stop":
-            def finish():
-                legacy.shutdown()
-                (cache / "server.json").unlink()
-                fcntl.flock(legacy_lock, fcntl.LOCK_UN)
-                legacy_lock.close()
-            threading.Thread(target=finish, daemon=True).start()
-legacy = FixtureHTTPServer(("127.0.0.1", 0), Legacy)
-(cache / "server.json").write_text(json.dumps({"id": legacy_id, "address": f"http://127.0.0.1:{legacy.server_port}", "token": "legacy-fixture"}))
-os.chmod(cache / "server.json", 0o600)
-threading.Thread(target=legacy.serve_forever, daemon=True).start()
-dashboard = api("dashboard")["item"]
-assert dashboard["server_id"] != legacy_id
-legacy.server_close()
-assert api("dashboard")["item"]["server_id"] == dashboard["server_id"]
-started = api("dashboard", "start")
-assert started["changed"] and started["item"]["server_id"] == dashboard["server_id"]
-assert started["item"]["url"].startswith("http://127.0.0.1:")
-assert "#token=" in started["item"]["url"] and "&profile=" in started["item"]["url"]
-url = urllib.parse.urlsplit(dashboard["url"])
-origin = f"{url.scheme}://{url.netloc}"
-bootstrap = urllib.parse.parse_qs(url.fragment)["token"][0]
-cookie_jar = http.cookiejar.CookieJar()
-client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cookie_jar))
-session_token = ""
-def http(path, body=None, expected=200, headers=None):
-    request_headers = dict(headers or {})
-    if session_token and path.startswith("/api/"):
-        request_headers["Authorization"] = "Bearer " + session_token
-    request = urllib.request.Request(origin + path, data=None if body is None else json.dumps(body).encode(), headers=request_headers)
-    try:
-        response = client.open(request, timeout=3)
-    except urllib.error.HTTPError as error:
-        assert error.code == expected, error
-        return error.read()
-    assert response.status == expected
-    return response.read()
-try:
-    assert b"canvas" in http("/")
-    assert b"v7.9.2" in http("/d3.min.js")
-    http("/api/profiles", expected=401)
-    session_token = json.loads(http("/session", {"token": bootstrap}, headers={"Origin": origin, "Content-Type": "application/json"}))["token"]
-    assert len(cookie_jar) == 0
-    cookie_only = urllib.request.Request(origin + "/api/profiles", headers={"Cookie": "devtools_session=" + session_token})
-    try:
-        client.open(cookie_only, timeout=3)
-        raise AssertionError("Cookie-only request authenticated")
-    except urllib.error.HTTPError as e:
-        assert e.code == 401
-    received = []
-    class OtherService(http_server.BaseHTTPRequestHandler):
-        def log_message(self, *args): pass
-        def do_GET(self):
-            received.append((self.headers.get("Cookie"), self.headers.get("Authorization")))
-            self.send_response(200)
-            self.end_headers()
-    other = FixtureHTTPServer(("127.0.0.1", 0), OtherService)
-    thread = threading.Thread(target=other.handle_request, daemon=True)
-    thread.start()
-    client.open(f"http://127.0.0.1:{other.server_port}/", timeout=3).close()
-    thread.join(timeout=3)
-    other.server_close()
-    assert received == [(None, None)]
-    http("/session", {"token": bootstrap}, expected=401, headers={"Origin": origin})
-    assert json.loads(http("/api/profiles"))["profiles"] == ["fixture"]
-    graph = json.loads(http("/api/query?" + urllib.parse.urlencode({"profile": "fixture", "command": "workstream tree"})))
-    assert graph["nodes"][0]["id"] == w
-    mutation_headers = {"Origin": origin, "Content-Type": "application/json"}
-    view = json.loads(http("/api/values?profile=fixture"))
-    change = {"domain": "values", "profile": "fixture", "change": {
-        "action": "variable.set", "key": "DASHBOARD_PUBLIC", "value": "true",
-        "revision": view["revision"], "request_id": str(uuid.uuid4())}}
-    http("/api/actions", change, expected=403, headers={"Content-Type": "application/json"})
-    assert json.loads(http("/api/actions", change, headers=mutation_headers))["data"]["changed"]
-    assert json.loads(http("/api/actions", change, headers=mutation_headers))["data"]["replayed"]
-    values = json.loads(http("/api/values?profile=fixture"))
-    assert any(item.get("value") == "true" for item in values["items"])
-    api("vault", "init", "--backend", "passphrase", "--passphrase-stdin", input="synthetic-test-vault-passphrase\n")
-    values = json.loads(http("/api/values?profile=fixture"))
-    change["change"].update(action="secret.set", key="DASHBOARD_SECRET", value="synthetic-private-input",
-                            revision=values["revision"], request_id=str(uuid.uuid4()))
-    response = http("/api/actions", change, headers=mutation_headers)
-    assert b"synthetic-private-input" not in response
-    assert b"synthetic-private-input" not in http("/api/values?profile=fixture")
-    action = {"domain": "task", "profile": "fixture", "action": "task.add", "body": {"title": "Dashboard task"},
-              "options": {"request-id": str(uuid.uuid4()), "if-revision": str(revision())}}
-    created = json.loads(http("/api/actions", action, headers=mutation_headers))["data"]["item"]["id"]
-    assert api("task", "show", created)["item"]["title"] == "Dashboard task"
-    assert json.loads(http("/api/actions", action, headers=mutation_headers))["data"]["replayed"]
-    action["options"]["request-id"] = str(uuid.uuid4())
-    http("/api/actions", action, expected=409, headers=mutation_headers)
-    agent_run = mutate("claim", created)
-    for forbidden in ["run.claimed", "run.taken_over", "run.checkpointed", "task.completed"]:
-        rejected = {"domain": "task", "profile": "fixture", "action": forbidden, "target": created,
-                    "body": {}, "options": {"request-id": str(uuid.uuid4()), "if-revision": str(revision())}}
-        http("/api/actions", rejected, expected=400, headers=mutation_headers)
-    revoke = {"domain": "task", "profile": "fixture", "action": "run.revoked", "target": created,
-              "body": {"reason": "Ended agent session"}, "options": {"request-id": str(uuid.uuid4()),
-              "if-revision": str(revision()), "expected-run": agent_run["run"]["id"]}}
-    assert json.loads(http("/api/actions", revoke, headers=mutation_headers))["data"]["changed"]
-    assert api("task", "show", created)["item"]["current_run"] is None
-    err = api("task", "checkpoint", agent_run["run"]["id"], "--summary", "Late write",
-              "--context", agent_run["context"], "--request-id", str(uuid.uuid4()), expected=3)
-    assert err["code"] == "context_invalid"
-    next_run = mutate("claim", created)
-    mutate("unclaim", created, {"reason": "CLI management check"}, expected_run=next_run["run"]["id"], revision=revision())
-    http("/api/profiles", expected=403, headers={"Origin": "https://example.invalid"})
-    assert api("dashboard", "status")["item"]["running"]
-finally:
-    assert api("dashboard", "stop")["changed"]
-for _ in range(40):
-    if not api("dashboard", "status")["item"]["running"]:
-        break
-    time.sleep(.05)
-else:
-    raise AssertionError("Dashboard did not stop")
+# A revoked run keeps its context out of the task, and the task can go on.
+created = mutate("add", body={"title": "Revoked run"})["item"]["id"]
+agent_run = mutate("claim", created)
+assert mutate("unclaim", created, {"reason": "Ended agent session"}, expected_run=agent_run["run"]["id"], revision=revision())["changed"]
+assert api("task", "show", created)["item"]["current_run"] is None
+err = api("task", "checkpoint", agent_run["run"]["id"], "--summary", "Late write",
+          "--context", agent_run["context"], "--request-id", str(uuid.uuid4()), expected=3)
+assert err["code"] == "context_invalid"
+next_run = mutate("claim", created)
+mutate("unclaim", created, {"reason": "CLI management check"}, expected_run=next_run["run"]["id"], revision=revision())
+
+# Protecting the values leaves the tasks of the same profile as they are.
+api("vault", "init", "--backend", "passphrase", "--passphrase-stdin", input="synthetic-test-vault-passphrase\n")
+secret = api("secret", "set", "TOKEN", "--stdin", input="synthetic-private-input")
+assert secret["changed"] and "synthetic-private-input" not in json.dumps([secret, api("values", "list")])
 assert api("task", "show", t)["item"]["state"] == "done"
-print("Installed task/workstream recovery, concurrency, worktree sharing, and dashboard verified")
+print("Installed task/workstream recovery, concurrency, and worktree sharing verified")

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:devtools:config-contract:protocol-31",
-  "title": "Project configuration, editing and diagnostic contract (protocol 31)",
+  "$id": "urn:devtools:config-contract:protocol-32",
+  "title": "Project configuration, editing and diagnostic contract (protocol 32)",
   "description": "Protocol-13 configuration, editing and diagnostic structures. Transport requires strict Unicode and signed-64-bit decimal integer tokens. x-maxUtf8Bytes asserts a UTF-8 byte constraint; x-npmRange asserts bounded nonempty npm SemVer range syntax. Linked normative contracts define references, state and filesystem checks.",
   "$ref": "#/$defs/Project",
   "$defs": {
@@ -838,12 +838,6 @@
     "Ingress": {
       "type": "object",
       "properties": {
-        "dashboard_host": {
-          "type": "string",
-          "pattern": "^[^\\x00]*$",
-          "minLength": 1,
-          "default": "devtools.${instance.alias}.${profile}.localhost"
-        },
         "service": {
           "$ref": "#/$defs/ComposeServiceName",
           "default": "devtools"
@@ -865,18 +859,6 @@
     "IngressPatch": {
       "type": "object",
       "properties": {
-        "dashboard_host": {
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^[^\\x00]*$",
-              "minLength": 1
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "service": {
           "anyOf": [
             {
@@ -3443,7 +3425,7 @@
       "type": "object",
       "properties": {
         "protocol_version": {
-          "const": 31
+          "const": 32
         },
         "schema": {
           "type": "object"

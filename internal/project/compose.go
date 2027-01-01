@@ -11,7 +11,6 @@ const ComposeServicePattern = `^[A-Za-z0-9._-]{1,128}$`
 var composeServicePattern = lazyregexp.New(ComposeServicePattern)
 
 const (
-	DefaultDashboardHost  = "devtools.${instance.alias}.${profile}.localhost"
 	DefaultIngressService = "devtools"
 	DefaultIngressPort    = 8443
 )
@@ -23,9 +22,8 @@ type ComposeSettings struct {
 
 // Ingress describes the Docker mode gateway service. Unset fields use defaults.
 type Ingress struct {
-	DashboardHost string `toml:"dashboard_host,omitempty"`
-	Service       string `toml:"service,omitempty"`
-	Port          int    `toml:"port,omitempty"`
+	Service string `toml:"service,omitempty"`
+	Port    int    `toml:"port,omitempty"`
 	// Shared serves the project through the one HTTPS port that the
 	// projects of an engine share.
 	Shared bool `toml:"shared,omitempty"`
@@ -90,9 +88,6 @@ func dockerProxyReported(p Proxy) bool {
 }
 
 func (i Ingress) WithDefaults() Ingress {
-	if i.DashboardHost == "" {
-		i.DashboardHost = DefaultDashboardHost
-	}
 	if i.Service == "" {
 		i.Service = DefaultIngressService
 	}
@@ -131,9 +126,6 @@ func validateDocker(config Config, requirements map[string]bool, add func(reason
 	}
 	if config.Ingress != nil {
 		ingress := config.Ingress.WithDefaults()
-		if !validHostTemplate(ingress.DashboardHost) {
-			add("invalid_value", []string{"ingress", "dashboard_host"}, "The dashboard host must expand to a valid DNS name.")
-		}
 		if !ValidComposeService(ingress.Service) {
 			add("invalid_value", []string{"ingress", "service"}, "The ingress service must be a Compose service name.")
 		}

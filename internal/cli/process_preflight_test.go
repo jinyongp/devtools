@@ -62,7 +62,7 @@ func TestProjectPreflightReloadsCurrentConfiguration(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "devtools.toml"), []byte(changed), 0600); err != nil {
 		t.Fatal(err)
 	}
-	failure = app.preflightProjectCommand(context.Background(), snapshot, "web", nil)
+	failure = app.checkSelectedProjectCommand(context.Background(), snapshot, "web", nil, nil, false)
 	if failure == nil || failure.Code != "requirements_failed" {
 		t.Fatalf("stale project configuration bypassed preflight: %v", failure)
 	}

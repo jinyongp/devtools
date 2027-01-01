@@ -328,7 +328,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  ci-linux-browser:
+  ci-skill-discovery:
     needs: validate-release
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -350,8 +350,6 @@ jobs:
       - run: corepack pnpm install --frozen-lockfile
       - run: devtools run check:skill-discovery
       - run: devtools run check:skill-discovery-public
-      - run: corepack pnpm exec playwright install --with-deps chromium
-      - run: devtools run test:dashboard-browser
 
   wsl-vault:
     needs: validate-release
@@ -484,7 +482,7 @@ jobs:
           retention-days: 7
 
   package:
-    needs: [validate-release, ci-unix, ci-macos, ci-linux, ci-linux-browser, ci-windows, vault-macos, vault-linux, wsl-vault]
+    needs: [validate-release, ci-unix, ci-macos, ci-linux, ci-skill-discovery, ci-windows, vault-macos, vault-linux, wsl-vault]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:

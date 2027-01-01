@@ -61,12 +61,6 @@ func (a *App) previewExecution(ctx context.Context, command execution.Command, s
 	return execution.Preview(ctx, command, state, dependencies)
 }
 
-func (a *App) validateProjectCommand(ctx context.Context, p project.Context, name string, envOverride *string) *protocol.Error {
-	return a.checkSelectedProjectCommand(ctx, p, name, envOverride, nil, true)
-}
-func (a *App) preflightProjectCommand(ctx context.Context, p project.Context, name string, envOverride *string) *protocol.Error {
-	return a.checkSelectedProjectCommand(ctx, p, name, envOverride, nil, false)
-}
 func (a *App) checkSelectedProjectCommand(ctx context.Context, p project.Context, name string, envOverride, bundle *string, validate bool) *protocol.Error {
 	current, err := a.resolveStoredProject(p.Root, "")
 	if err != nil {

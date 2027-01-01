@@ -42,10 +42,10 @@ func TestComposeServicesShowStateAndAddresses(t *testing.T) {
 		"profile": "app", "directory": "/workspace", "complete": true, "items": []any{}, "observations": []any{}, "diagnostics": []any{}, "next_actions": []any{},
 		"docker": map[string]any{
 			"services": []any{map[string]any{"command": "site", "service": "web", "state": "running", "health": "healthy"}},
-			"ingress":  map[string]any{"dashboard": "https://devtools.p1.app.localhost:4000", "proxies": proxies},
+			"ingress":  map[string]any{"proxies": proxies},
 		},
 	})
-	for _, want := range []string{"Compose services", "site", "healthy", "https://web.p1.app.localhost:4000", "https://devtools.p1.app.localhost:4000"} {
+	for _, want := range []string{"Compose services", "site", "healthy", "https://web.p1.app.localhost:4000"} {
 		if !strings.Contains(status, want) {
 			t.Fatalf("missing %q: %s", want, status)
 		}

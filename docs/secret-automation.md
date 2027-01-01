@@ -28,7 +28,7 @@ to a supporting writer. Protocol 23 CLI generates an omitted request ID and retu
 `data.request_id`; an explicit ID still requires the caller's revision. Older
 installed schemas may require both options. For recovery after losing the entire
 response, save an explicit UUID before executing.
-All writers share the storage commit conflict rules, including Dashboard and
+All writers share the storage commit conflict rules, including
 legacy CLI paths; an unguarded legacy call cannot express the caller's earlier
 editing intent. A guarded stale request fails with `revision_conflict`.
 
@@ -263,8 +263,7 @@ uses the original 30-day request window and expired IDs never become new work.
 `verification_pending` without counts when verification is unavailable. It never
 unlocks, renews idle or returns job IDs, patterns or snapshot contents. Existing
 `values uses` and process status remain tied to actual local process ownership;
-external records have no synthetic PID/readiness/restart behavior. Dashboard has
-no execution-control endpoint in this version.
+external records have no synthetic PID/readiness/restart behavior.
 
 Portable profile transfer and encrypted logical backups include values and task
 data, excluding these runtime registrations, approvals, snapshots and transport

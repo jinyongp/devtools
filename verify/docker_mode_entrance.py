@@ -5,10 +5,10 @@ Boots examples/docker/web as two projects with `[ingress] shared = true` while
 another container holds port 443, and checks that both explain it and keep
 their own ports. Once the port is free both take the entrance at the same
 time: one container, addresses without a port, and one CA that Chromium trusts
-for both, including hot updates and the dashboards. The entrance comes back
-after it was killed, a stopped or recreated project leaves the other and its
-services alone, `docker compose down` removes the project's network, and the
-entrance goes away once no project uses it.
+for both, including hot updates. The entrance comes back after it was killed,
+a stopped or recreated project leaves the other and its services alone,
+`docker compose down` removes the project's network, and the entrance goes
+away once no project uses it.
 
 It needs port 443 on 127.0.0.1 and refuses to run where an entrance or its
 volume exists already.
@@ -53,6 +53,11 @@ def entrance():
     return out.stdout.strip() if out.returncode == 0 else None
 
 
+def port(ingress):
+    """Whether the project's address names a port of its own."""
+    return ingress["proxies"][0]["url"].rpartition(":")[2].isdigit()
+
+
 def networks(p):
     return sh("docker", "network", "ls", "-q", "--filter", "label=com.docker.compose.project=" + p.name).stdout.split()
 
@@ -71,8 +76,7 @@ class Project(gateway.Project):
         return (self.root / name).read_text()
 
     def answers(self, ca):
-        web, dashboard = self.addresses()
-        return "/src/main.js" in get(web + "/", ca)[1] and get(dashboard + "/", ca)[0] == 200
+        return "/src/main.js" in get(self.address() + "/", ca)[1]
 
     def close(self):
         # A killed control service cannot take the entrance off the network.
@@ -104,7 +108,7 @@ def main():
             expect(condition["code"] == "entrance_port_in_use", f"condition {condition}")
             expect(holder in p.follow(condition["next"]).stdout, f"{condition['next']} did not show what uses the port")
             expect("443" in p.dvt("project", "status").stdout, "the status does not mention the port")
-            expect(ingress["dashboard"].rpartition(":")[2].isdigit() and p.answers(p.root / "ca.pem"), f"no own address: {ingress}")
+            expect(port(ingress) and p.answers(p.root / "ca.pem"), f"no own address: {ingress}")
         expect(entrance() is None, "an entrance that could not start was left")
 
     def both_take_the_free_port():
@@ -112,8 +116,7 @@ def main():
         sh("docker", "stop", "-t", "0", holder)
         for p in (a, b):
             until(f"{p.name} using the entrance", 45, lambda p=p: p.ingress().get("shared"))
-            web, dashboard = p.addresses()
-            expect(web.count(":") == 1 and dashboard.count(":") == 1, f"addresses {web} {dashboard}")
+            expect(p.address().count(":") == 1, f"address {p.address()}")
             services, _ = p.status()
             expect(services["web"]["next"][-3:] == ["project", "up", "web"], f"the web service was not told of its address: {services['web']}")
             p.follow(services["web"]["next"])
@@ -145,7 +148,7 @@ def main():
     def settings_apply_while_running():
         # Another domain shares the port and keeps the project's own CA.
         original, other = (a.root / "devtools.toml").read_text(), "other.example.test"
-        web, _ = a.addresses()
+        web = a.address()
         a.write("devtools.toml", original + f'\n[proxies.other]\nhost = "{other}"\ncompose = {{ service = "web", port = 5173 }}\n')
         resolve = gateway.socket.getaddrinfo
         gateway.socket.getaddrinfo = lambda host, *rest, **options: resolve("127.0.0.1" if host == other else host, *rest, **options)
@@ -179,14 +182,14 @@ def main():
         shared = (b.root / "devtools.toml").read_text()
         b.write("devtools.toml", shared.replace("shared = true", "shared = false"))
         ingress = b.ingress()
-        expect(not ingress.get("shared") and ingress["dashboard"].rpartition(":")[2].isdigit(), f"still shared: {ingress}")
+        expect(not ingress.get("shared") and port(ingress), f"still shared: {ingress}")
         b.export("own.pem")
         until("the entrance leaving the network", 15, lambda: ENTRANCE not in sh("docker", "network", "inspect", b.name + "_project").stdout)
         expect(b.answers(b.root / "own.pem") and a.answers(ca), "a project stopped answering")
         b.write("devtools.toml", shared)
         # The first answer about the entrance already holds.
         ingress = b.ingress()
-        expect(ingress.get("shared") and get(ingress["dashboard"] + "/", ca)[0] == 200, f"the project did not share again: {ingress}")
+        expect(ingress.get("shared") and get(ingress["proxies"][0]["url"] + "/", ca)[0] == 200, f"the project did not share again: {ingress}")
 
     def entrance_comes_back():
         before = entrance()
@@ -199,9 +202,9 @@ def main():
         until("replacing an older entrance", 30, lambda: entrance() not in (None, older) and a.answers(ca) and b.answers(ca))
 
     def recreated_gateway_keeps_its_address():
-        web = a.addresses()[0]
+        web = a.address()
         a.compose("up", "-d", "--wait", "--force-recreate", "--no-deps", "devtools")
-        expect(a.addresses()[0] == web, "the address changed")
+        expect(a.address() == web, "the address changed")
         expect(a.answers(ca), "the recreated gateway did not answer")
         services, _ = a.status()
         expect(not services["web"].get("next"), f"the web service was told to change: {services['web']}")
@@ -214,7 +217,7 @@ def main():
         b.api("project", "down")
         # A host the other project serves is refused, and also a project that
         # never registered leaves its network to Compose.
-        original, host = (b.root / "devtools.toml").read_text(), a.addresses()[0].removeprefix("https://")
+        original, host = (b.root / "devtools.toml").read_text(), a.address().removeprefix("https://")
         b.write("devtools.toml", original + f'\n[proxies.taken]\nhost = "{host}"\ncompose = {{ service = "web", port = 5173 }}\n')
         b.compose("up", "-d", "--wait", "--force-recreate")
         ingress = b.ingress()

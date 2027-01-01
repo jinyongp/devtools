@@ -81,7 +81,6 @@ Some linked topic guides are currently in Korean.
 - [Development server compatibility](proxy-compatibility.md): Host policy, framework allowlists, real RPC/HMR and recovery.
 - [Legacy proxy guide](proxy.md): links to the current network guide.
 - [Tasks and workstreams](tasks.md) (English): plans, claims, validation, and handoffs.
-- [Dashboard](dashboard.md) (English): sign in, edit plans and values, and manage resources in a browser.
 - [Profiles](profiles.md): metadata, renaming, and encrypted transfer.
 - [Backups and recovery](backup.md): keys, encryption, preview/apply, and interrupted restores.
 - [Storage cleanup](cleanup.md): selection, archive recovery, and permanent deletion.
@@ -95,7 +94,6 @@ Design background is separate from public command availability.
 - [Execution output protection](output-protection.md): per-stream modes, TTY/raw exceptions, capture masking, and limits.
 - [CLI output](cli-output.md): output modes, JSON paths, errors, and protocol migration.
 - [Task API](task-api-contract.md), [plan editing](task-edit-api.md): state transitions, revisions, and retries.
-- [Dashboard API](management-api-contract.md): authentication, Origin, mutations, and previews.
 - [Port contract](port-design.md), [network contract](network-design.md) (English): identity, declarations, addresses, and ownership.
 - [HTTP proxy contract](proxy-design.md): route selection, forwarding, redirects, and connection lifetime.
 - [Local var/sec contract](var-sec-contract.md): authenticated storage, key sessions, launch snapshots, and lock guarantees.
@@ -103,7 +101,7 @@ Design background is separate from public command availability.
 
 ## Development and verification
 
-- [Development](development.md): checkout setup, checks, dashboard changes, packaging, and releases.
+- [Development](development.md): checkout setup, checks, packaging, and releases.
 - [Verification layout](verification.md) (Korean): recurring CI, local checks, diagnostics, and maintenance rationale.
 - [Installed-release verification](../verify/README.md): Unix scenarios and native Windows Actions.
 - [Network coverage](../verify/network-coverage.md): checks and unverified environments.

@@ -99,7 +99,7 @@ func (s ModernStore) Mutate(ctx context.Context, c Change, initial *Observation)
 	var input map[string]string
 	var e *protocol.Error
 	if c.Action == "import" {
-		if c.Import == nil || c.Import.Preview || c.Import.Bundle != "" || !c.Import.LayerOnly {
+		if c.Import == nil || c.Import.Preview || c.Import.Bundle != "" {
 			return result, protocol.NewError("invalid_argument", "Use a layer import.", 2, nil)
 		}
 		input, e = ParseDotenv(c.Import.Content)

@@ -141,14 +141,6 @@ restart로 생성한 새 실행은 최신 설정과 값을 사용한다.
 조회 응답은 준비 여부, 시각, 원인, 종료 코드와 정해진 실행 실패 코드만 제공한다.
 준비 검사는 상태 확인 용도로 작성하고 반복 실행을 안전하게 처리해야 한다.
 
-Dashboard의 Processes 화면에서 `Check readiness`로 동일 검사를 수행한다.
-`POST /api/actions` 본문은 다음과 같다.
-
-```json
-{"domain":"process","profile":"app","process":{"action":"check","id":"EXECUTION_ID"}}
-```
-
-인증·profile 일치 검사를 적용하며 매 요청마다 새 관측을 반환한다.
-준비 검사에는 변경 영수증을 사용하지 않는다.
+`process check`는 매 요청마다 새 관측을 반환하며 변경 영수증을 사용하지 않는다.
 
 설치 검증 실행법은 [검증 안내](../verify/README.md)를 참고한다.

@@ -21,7 +21,6 @@ type Result struct {
 	Report         *storageupgrade.Report `json:"report,omitempty"`
 	Diagnostic     map[string]any         `json:"diagnostic,omitempty"`
 	Proxy          any                    `json:"proxy,omitempty"`
-	Dashboard      any                    `json:"dashboard,omitempty"`
 	Processes      []map[string]any       `json:"processes,omitempty"`
 	RuntimeChanged bool                   `json:"runtime_changed,omitempty"`
 }
@@ -58,7 +57,7 @@ func (r Result) Compact() Result {
 		return r
 	}
 	result := r
-	result.Proxy, result.Dashboard, result.Processes = nil, nil, nil
+	result.Proxy, result.Processes = nil, nil
 	if r.Report != nil {
 		report := *r.Report
 		report.Items = []storageupgrade.Step{{Domain: "coordinator", Source: "summary", Target: "storage", State: "current", Reason: "details_omitted"}}
@@ -77,10 +76,6 @@ func (r Result) Compact() Result {
 	result.Proxy = r.Proxy
 	if !fits(result) {
 		result.Proxy = nil
-	}
-	result.Dashboard = r.Dashboard
-	if !fits(result) {
-		result.Dashboard = nil
 	}
 	result.Processes = r.Processes
 	if !fits(result) {
@@ -105,8 +100,8 @@ func Run(ctx context.Context, executable string) Result {
 		return Failed("storage_upgrade_result_unavailable")
 	}
 	var result Result
+	// The candidate may be another release, whose report has other fields.
 	decoder := json.NewDecoder(bytes.NewReader(output.Bytes()))
-	decoder.DisallowUnknownFields()
 	if decoder.Decode(&result) != nil || decoder.Decode(new(any)) != io.EOF || !valid(result) {
 		return Failed("storage_upgrade_result_invalid")
 	}

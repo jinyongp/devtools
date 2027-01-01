@@ -120,4 +120,4 @@ UUID는 정확히 36자이며 요청 내부 key와 `@ref`는 줄바꿈을 허용
 
 논리 v1은 읽을 수 있으며 첫 실제 업무 변경에서 profile.upgraded baseline과 요청 이벤트를 단일 저장으로 기록해 v2가 된다. read/no-op/preview는 업그레이드하지 않는다. 기존 유효 근거와 실행을 보존하고 이미 stale인 근거를 승격하지 않는다. 구버전 바이너리는 v2 읽기·쓰기를 거절하므로 공유 writer를 함께 업데이트한다. 알 수 없는 버전·action도 거절한다.
 
-backup restore는 v1/v2 이력을 보존하고 source context/영수증을 폐기하며 running을 release한다. cleanup은 모든 running과 included 미완료·stale를 보호한다. excluded open만으로 마감된 workstream을 보류하지 않으며 canceled owner의 미충족 작업은 실행 의무에서 제외한다. Dashboard 서버 재사용은 인증·UI·task 프로토콜이 모두 일치해야 한다.
+backup restore는 v1/v2 이력을 보존하고 source context/영수증을 폐기하며 running을 release한다. cleanup은 모든 running과 included 미완료·stale를 보호한다. excluded open만으로 마감된 workstream을 보류하지 않으며 canceled owner의 미충족 작업은 실행 의무에서 제외한다.

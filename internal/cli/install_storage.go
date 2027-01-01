@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"path/filepath"
 	"time"
 
 	"github.com/jinyongp/devtools/internal/configcontract"
-	"github.com/jinyongp/devtools/internal/dashboard"
 	"github.com/jinyongp/devtools/internal/hosts"
 	"github.com/jinyongp/devtools/internal/installstorage"
 	"github.com/jinyongp/devtools/internal/netops"
@@ -96,16 +94,6 @@ func (a *App) upgradeInstallation(ctx context.Context, streams IO) installstorag
 	result.Processes = processes
 	result.RuntimeChanged = len(processes) > 0
 	if result.Ready {
-		outcome, e := dashboard.UpgradeWithRoot(ctx, directories.Cache, filepath.Join(directories.Data, "tasks"), directories.IsolatedRoot, a.build)
-		if e != nil {
-			result.Ready, result.Status = false, "pending"
-			result.Diagnostic = installationDiagnostic(e, directories.IsolatedRoot)
-		} else {
-			result.Dashboard = outcome
-			result.RuntimeChanged = result.RuntimeChanged || outcome["changed"] == true
-		}
-	}
-	if result.Ready {
 		store := services.Store{Data: directories.Data}
 		_ = store.PrepareSingletonIndex(ctx)
 		_ = store.PrepareCompletionIndex(ctx)
@@ -158,7 +146,7 @@ func storageUpdateSchema() map[string]any {
 	fields := diagnostic["$defs"].(map[string]any)["ObservationDiagnostic"].(map[string]any)["properties"].(map[string]any)
 	fields["target"] = object(map[string]any{"kind": stringSchema(), "id": stringSchema(), "name": stringSchema(), "profile": stringSchema()})
 	fields["next_actions"] = arraySchema(map[string]any{"type": "object"})
-	return object(map[string]any{"status": map[string]any{"enum": []string{"ready", "pending", "blocked", "failed"}}, "ready": map[string]any{"type": "boolean"}, "report": configcontract.Definition("StorageUpgradeReport"), "diagnostic": diagnostic, "proxy": map[string]any{"type": "object"}, "dashboard": map[string]any{"type": "object"}, "processes": arraySchema(object(map[string]any{"previous_id": stringSchema(), "execution_id": stringSchema()}, "previous_id", "execution_id")), "runtime_changed": boolSchema()}, "status", "ready")
+	return object(map[string]any{"status": map[string]any{"enum": []string{"ready", "pending", "blocked", "failed"}}, "ready": map[string]any{"type": "boolean"}, "report": configcontract.Definition("StorageUpgradeReport"), "diagnostic": diagnostic, "proxy": map[string]any{"type": "object"}, "processes": arraySchema(object(map[string]any{"previous_id": stringSchema(), "execution_id": stringSchema()}, "previous_id", "execution_id")), "runtime_changed": boolSchema()}, "status", "ready")
 }
 
 func finishExecutableUpdate(result any, storage installstorage.Result, binaryChanged bool) (any, *protocol.Error) {

@@ -134,11 +134,11 @@ func TestHelpListsEveryChildWithoutChangingSchemaOrdering(t *testing.T) {
 
 func TestRunnableGroupHelpExposesChildrenAndFutureCommandsStayVisible(t *testing.T) {
 	a := New("test", "test")
-	code, text, diagnostic := invoke(t, a, "", "dashboard", "--help")
+	code, text, diagnostic := invoke(t, a, "", "task", "checkpoint", "--help")
 	if code != 0 || diagnostic != "" || !strings.Contains(text, "Options:") {
 		t.Fatal("runnable group help unavailable", code)
 	}
-	for _, name := range []string{"start", "status", "stop"} {
+	for _, name := range []string{"list"} {
 		helpRowPosition(t, text, name)
 	}
 	a.commands = append(a.commands, Command{Name: "future inspect", Description: "Inspect future state."})

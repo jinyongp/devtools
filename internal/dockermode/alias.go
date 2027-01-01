@@ -16,8 +16,7 @@ func ValidAlias(alias string) bool {
 
 // AliasFor names the instance of a Compose project. A name that is already a
 // DNS label stays as it is. Any other name is normalized and keeps a hash of
-// the original, so two project names never share a host, its cookies or its
-// dashboard session.
+// the original, so two project names never share a host or its cookies.
 func AliasFor(project string) string {
 	if ValidAlias(project) {
 		return project

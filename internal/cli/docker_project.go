@@ -323,7 +323,7 @@ func (a *App) dockerStatus(ctx context.Context, request Request) (any, *protocol
 	if err := a.dockerRecorded(ctx, p, request.Args, []string{"project", "status"}); err != nil {
 		return nil, err
 	}
-	status, err := a.dockerRecords(ctx, p.Profile, &p)
+	status, err := a.dockerRecords(ctx, p)
 	if err != nil {
 		return nil, err
 	}
@@ -337,7 +337,8 @@ func (a *App) dockerStatus(ctx context.Context, request Request) (any, *protocol
 		status.Services = append([]dockerctl.ServiceStatus{}, selected...)
 	}
 	next := []protocol.Remedy{}
-	if c := status.Ingress.Condition; c != nil && len(c.Next) > 0 {
+	if status.Ingress != nil && status.Ingress.Condition != nil && len(status.Ingress.Condition.Next) > 0 {
+		c := status.Ingress.Condition
 		effect := "system_write"
 		if contains(c.Next, "ps") {
 			effect = "read"

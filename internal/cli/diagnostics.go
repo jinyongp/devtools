@@ -57,9 +57,6 @@ func diagnosticsOutputSchema() map[string]any {
 		"url":     stringSchema(),
 		"reason":  stringSchema(),
 	}, "running", "state", "port", "url", "reason")
-	dashboard := diagnosticsSectionSchema(map[string]any{
-		"running": map[string]any{"type": "boolean"},
-	}, "running")
 	backup := diagnosticsSectionSchema(map[string]any{
 		"configured": map[string]any{"type": "boolean"},
 		"directory":  stringSchema(),
@@ -88,13 +85,12 @@ func diagnosticsOutputSchema() map[string]any {
 		"ports":     ports,
 		"processes": processes,
 		"proxy":     proxy,
-		"dashboard": dashboard,
 		"backup":    backup,
 		"vault":     vaultSection,
 		"issues":    map[string]any{"type": "array", "items": issue},
 		"network":   networkDiagnosticsSchema(),
 		"platform":  platformDiagnosticsSchema(),
-	}, "ready", "paths", "profiles", "ports", "processes", "proxy", "dashboard", "backup", "vault", "issues", "platform")
+	}, "ready", "paths", "profiles", "ports", "processes", "proxy", "backup", "vault", "issues", "platform")
 }
 
 func (a *App) registerDiagnostics() {

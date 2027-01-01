@@ -225,7 +225,7 @@ func (e Engine) validItem(i Item) bool {
 		return filepath.Base(i.Source) == name && validID(filepath.Base(dir)) && filepath.Dir(dir) == filepath.Join(e.Data, "processes")
 	case "expired_query":
 		dir := filepath.Dir(i.Source)
-		return (dir == filepath.Join(e.Cache, "task-queries") || dir == filepath.Join(e.Cache, "collections") || dir == filepath.Join(e.Cache, "dashboard", "queries")) && validID(strings.TrimSuffix(filepath.Base(i.Source), ".json")) && strings.HasSuffix(i.Source, ".json")
+		return (dir == filepath.Join(e.Cache, "task-queries") || dir == filepath.Join(e.Cache, "collections")) && validID(strings.TrimSuffix(filepath.Base(i.Source), ".json")) && strings.HasSuffix(i.Source, ".json")
 	case "old_backup":
 		var c struct {
 			Directory string `json:"directory"`

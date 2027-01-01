@@ -147,17 +147,6 @@ def cleanup_managed_processes(home: Path, env) -> bool:
             profiles.add(profile)
 
     for profile in sorted(profiles):
-        run("dashboard", "stop", "--profile", profile)
-        dashboard_status = run("dashboard", "status", "--profile", profile)
-        if dashboard_status is None or dashboard_status.returncode != 0:
-            clean = False
-        else:
-            try:
-                if json.loads(dashboard_status.stdout)["data"]["item"]["running"]:
-                    clean = False
-            except (KeyError, TypeError, json.JSONDecodeError):
-                clean = False
-
         processes = run("process", "list", "--profile", profile, "--view", "history", "--state", "running", "--state", "starting", "--state", "stopping", "--state", "unknown", "--state", "interrupted", "--limit", "200")
         if processes is None or processes.returncode != 0:
             clean = False

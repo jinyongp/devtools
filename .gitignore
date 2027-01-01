@@ -7,8 +7,6 @@ node_modules/
 .pnpm-store/
 __pycache__/
 
-playwright-report/
-test-results/
 perf-results/
 
 .agents/artifacts/

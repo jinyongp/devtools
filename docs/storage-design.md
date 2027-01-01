@@ -49,7 +49,7 @@ Linux/macOS의 `env list`, `variable list/get`(`var`), `secret list`(`sec`), `va
 인식 가능한 만료 snapshot만 metadata 범위 내에서 판독·정리한다.
 명시 캐시는 data root와 분리하며 root/parent guard를 읽기와 쓰기에 모두 적용한다.
 cursor continuation은 현재 data root·잠금·WAL 없이 고정 revision을 읽는다.
-Windows와 다른 조회·변경·실행·dashboard 및 task의 일반 Read API는 기존 shared gate 계약을 유지한다.
+Windows와 다른 조회·변경·실행 및 task의 일반 Read API는 기존 shared gate 계약을 유지한다.
 
 여러 파일을 바꾸는 작업은 복구 가능한 transaction으로 게시한다.
 저장 성공 응답 이전에 필요한 flush와 commit 경계를 확인하며,

@@ -224,7 +224,6 @@ Devtools를 사용한다. `devtools version`의 `protocol_version`으로 확인�
 secret_env = { DVT_DB_PASSWORD = "DB_PASSWORD" }
 
 [ingress]
-dashboard_host = "devtools.${instance.alias}.${profile}.localhost"
 service = "devtools"
 port = 8443
 
@@ -253,7 +252,7 @@ exec = ["pnpm", "test"]
   게시), `{ port = NAME }` bind, `requirements`, `tool_overrides`는 거절한다.
 - `proxies.NAME`은 `port`와 `compose` 중 하나만 쓴다. Compose proxy는 Docker 게이트웨이가
   제공하므로 `listener`와 `dns`를 쓰지 않으며 호스트 route 목록에 나타나지 않는다.
-- `[ingress]`는 게이트웨이 서비스와 컨테이너 안 수신 포트, 대시보드 호스트를 정하며 생략한
+- `[ingress]`는 게이트웨이 서비스와 컨테이너 안 수신 포트를 정하며 생략한
   필드는 위 기본값을 쓴다. `[compose] secret_env`는 Compose 시크릿 환경 이름과 vault
   시크릿 이름을 연결한다.
 
@@ -270,7 +269,7 @@ docker compose exec devtools dvt project up api
 `-p`를 붙이지 않으므로 Compose가 작업 디렉터리에서 위로 올라가며 찾은 Compose 파일의
 디렉터리를 기준으로 `COMPOSE_PROJECT_NAME`, `.env`, `name:`, 디렉터리 이름 순서로 프로젝트를
 정한다. 하위 디렉터리에서 실행해도 같은 프로젝트를 가리킨다. `--dir`로 다른 체크아웃을 고른
-요청과 대시보드의 안내에는 `--project-directory`로 그 체크아웃을 붙인다.
+요청의 안내에는 `--project-directory`로 그 체크아웃을 붙인다.
 인자 없는 `doctor`는 Compose 대상을 호스트 판정과 요약에서 빼고, 필수가 아닌 검사 하나로
 대상 이름과 확인 명령을 알린다. 호스트에서 저장된 실행을 다시 시작할 때 그 명령이 Compose
 대상으로 바뀌었다면 호스트에서 실행하지 않고 같은 오류로 거절한다. 바뀌기 전에 호스트에서 시작한
@@ -342,8 +341,8 @@ docker compose exec devtools dvt project up api
 넘겨 종료됐으면 그 이유를 보여 준다. Docker나 PC를 다시 시작하면 값을 받는 서비스는 값을 기다리며,
 `project status`가 다시 시작할 명령을 안내한다.
 
-결과의 `docker` 필드가 실행 ID, 컨테이너 ID와 다음 명령을 담는다. 대시보드의 프로세스 화면도
-같은 기록을 보여 준다. Devtools 밖에서 지운 컨테이너는 `removed_outside`, Compose가 대신 만든
+결과의 `docker` 필드가 실행 ID, 컨테이너 ID와 다음 명령을 담는다.
+Devtools 밖에서 지운 컨테이너는 `removed_outside`, Compose가 대신 만든
 컨테이너와 기록 없는 Devtools 볼륨은 기록 없는 리소스로 표시하고 자동으로 연결하거나 지우지
 않는다. 이름이나 별칭이 겹치면 시작을 보류하고 `docker container rm -f -v ID`를, 기록한 볼륨이
 사라졌으면 `project up NAME --new-volume VOLUME`을 안내한다.
@@ -406,10 +405,10 @@ Devtools가 만드는 것을 보지 못한 볼륨은 어떤 암호를 갖는지 
 이름들(`POSTGRES_PASSWORD_FILE`, `POSTGRES_USER`, `PGDATA`, `PGPORT`)은 서비스가 보는 순서대로
 주입한 값, Compose 환경, 이미지 환경에서 찾는다.
 
-`devtools` 서비스는 Compose proxy와 대시보드를 HTTPS 게이트웨이 하나로 제공한다. Compose에서
+`devtools` 서비스는 Compose proxy를 HTTPS 게이트웨이 하나로 제공한다. Compose에서
 `ports: ["127.0.0.1::8443"]`처럼 게이트웨이 포트를 게시하면 Docker가 고른 호스트 포트가 주소에
-들어가므로 여러 프로젝트를 동시에 띄워도 겹치지 않는다. `project up`, `project status`와
-대시보드의 프로세스 화면이 현재 주소를 보여 준다. 게시하지 않아도 서비스는 준비 상태가 되고, 주소가
+들어가므로 여러 프로젝트를 동시에 띄워도 겹치지 않는다. `project up`과
+`project status`가 현재 주소를 보여 준다. 게시하지 않아도 서비스는 준비 상태가 되고, 주소가
 필요한 명령이 추가할 `ports`와 실행할 명령을 안내한다.
 
 - `${instance.alias}`는 처음 시작할 때 Compose 프로젝트 이름으로 정한다. DNS 이름으로 쓸 수 없는

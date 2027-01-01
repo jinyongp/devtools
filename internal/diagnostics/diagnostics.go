@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/jinyongp/devtools/internal/backup"
-	"github.com/jinyongp/devtools/internal/dashboard"
 	"github.com/jinyongp/devtools/internal/ports"
 	profilecatalog "github.com/jinyongp/devtools/internal/profiles"
 	"github.com/jinyongp/devtools/internal/protocol"
@@ -72,11 +71,6 @@ type Proxy struct {
 	Reason  string "json:\"reason\""
 }
 
-type Dashboard struct {
-	Section
-	Running bool "json:\"running\""
-}
-
 type Backup struct {
 	Section
 	Configured bool   "json:\"configured\""
@@ -109,7 +103,6 @@ type Report struct {
 	Ports              Ports                "json:\"ports\""
 	Processes          Processes            "json:\"processes\""
 	Proxy              Proxy                "json:\"proxy\""
-	Dashboard          Dashboard            "json:\"dashboard\""
 	Backup             Backup               "json:\"backup\""
 	Issues             []Issue              "json:\"issues\""
 }
@@ -160,7 +153,6 @@ func Inspect(ctx context.Context, input Input) (Report, *protocol.Error) {
 		Ports:     Ports{Section: healthy()},
 		Processes: Processes{Section: healthy()},
 		Proxy:     Proxy{Section: healthy()},
-		Dashboard: Dashboard{Section: healthy()},
 		Backup:    Backup{Section: healthy()},
 		Vault:     Vault{Section: healthy()},
 		Issues:    []Issue{},
@@ -266,17 +258,6 @@ func Inspect(ctx context.Context, input Input) (Report, *protocol.Error) {
 		report.Proxy.Port = proxyStatus.Port
 		report.Proxy.URL = proxyStatus.URL
 		report.Proxy.Reason = proxyStatus.Reason
-	}
-
-	dashboardStatus, dashboardErr := dashboard.Status(ctx, input.Cache)
-	if dashboardErr != nil {
-		if err := canceled(ctx); err != nil {
-			return Report{}, err
-		}
-		report.Dashboard.Section = Section{Status: "fail", ErrorCode: dashboardErr.Code}
-		report.issue("dashboard", dashboardErr)
-	} else if running, ok := dashboardStatus["running"].(bool); ok {
-		report.Dashboard.Running = running
 	}
 
 	backupStatus, backupErr := (backup.Engine{Data: input.Data, Config: input.Config, Cache: input.Cache}).Status()

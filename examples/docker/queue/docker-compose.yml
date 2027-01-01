@@ -1,6 +1,6 @@
-# Devtools runs in two services from one image: `devtools` holds the CLI, the
-# dashboard and the HTTPS gateway; `docker-control` alone holds the engine
-# socket. Services in the `managed` profile are started by Devtools.
+# Devtools runs in two services from one image: `devtools` holds the CLI and
+# the HTTPS gateway; `docker-control` alone holds the engine socket. Services
+# in the `managed` profile are started by Devtools.
 services:
   devtools:
     image: &devtools_image "${DEVTOOLS_IMAGE:?set DEVTOOLS_IMAGE in .env}"

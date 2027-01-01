@@ -5,7 +5,6 @@ from pathlib import Path
 import runpy
 import subprocess
 import time
-import urllib.parse
 import urllib.request
 import uuid
 
@@ -62,40 +61,25 @@ assert result.returncode==0 and result.stdout.strip()=="first"
 identity=project/"identity";recipient=project/"recipient";backups=project/"backups"
 api("backup","keygen","--identity-file",str(identity),"--recipient-file",str(recipient))
 api("backup","configure","--directory",str(backups),"--recipient-file",str(recipient))
-url=urllib.parse.urlsplit(api("dashboard")["item"]["url"]);origin=f"{url.scheme}://{url.netloc}"
-def http(path,body=None,token=""):
-    headers={"Origin":origin,"Content-Type":"application/json"}
-    if token:headers["Authorization"]="Bearer "+token
-    req=urllib.request.Request(origin+path,data=None if body is None else json.dumps(body).encode(),headers=headers)
-    return json.load(urllib.request.urlopen(req,timeout=15))
-token=http("/session",{"token":urllib.parse.parse_qs(url.fragment)["token"][0]})["token"]
-def action(domain,body,profile="fixture"):return http("/api/actions",{"domain":domain,"profile":profile,domain:body},token)["data"]
-assert len(http("/api/processes?profile=fixture",token=token)["items"])==2
-details=http("/api/project?"+urllib.parse.urlencode({"profile":"fixture","instance":main["instance_id"]}),token=token)
-assert details["commands"][0]["name"]=="web"
-backup_request={"action":"create","request_id":str(uuid.uuid4())}
-saved=action("backup",backup_request)
-assert action("backup",backup_request)["replayed"]
+assert len(api("process","list","--profile","fixture")["items"])==2
+saved=api("backup","create","--profile","fixture")["item"]
 api("var","set","MESSAGE","--value","second")
-restarted=action("process",{"action":"restart","id":main["id"],"request_id":str(uuid.uuid4())})["item"]
+restarted=api("process","restart",main["id"],"--request-id",str(uuid.uuid4()))["item"]
 read(main_port,"second");read(other_port,"first")
-restore={"action":"restore","file":saved["path"],"identity_file":str(identity),"source_profile":"fixture"}
-preview=action("backup",restore,"recovered")
-action("backup",dict(restore,digest=preview["digest"],request_id=str(uuid.uuid4())),"recovered")
+restore=["backup","restore","--file",saved["path"],"--identity-file",str(identity),"--profile","fixture","--as","recovered"]
+preview=api(*restore)
+apply=[*restore,"--apply",preview["digest"],"--request-id",str(uuid.uuid4())]
+api(*apply)
+assert api(*apply)["replayed"]
 assert api("var","get","MESSAGE","--profile","recovered")["value"]=="first"
 assert api("task","workstream","show",fixture["w"],"--profile","recovered")["item"]["state"]=="done"
-saved_path=Path(saved["path"]);held=saved_path.with_suffix(".held")
-saved_path.rename(held)
-assert action("backup",backup_request)["replayed"] and not saved_path.exists()
-held.rename(saved_path)
-action("process",{"action":"stop","id":parallel["id"],"request_id":str(uuid.uuid4())})
+api("process","stop",parallel["id"],"--request-id",str(uuid.uuid4()))
 subprocess.run(["git","worktree","remove","--force",str(worktree)],cwd=project,env=env,check=True)
-plan=http("/api/cleanup-preview?profile=fixture",token=token)
+plan=api("cleanup","preview","--profile","fixture")
 item=next(i for i in plan["items"] if i["kind"]=="missing_instance")
-cleanup_request={"action":"apply","plan":plan["id"],"ids":[item["id"]],"request_id":str(uuid.uuid4())}
-action("cleanup",cleanup_request)
-assert action("cleanup",cleanup_request)["replayed"]
-action("cleanup",{"action":"restore","id":item["id"]})
-action("process",{"action":"stop","id":restarted["id"],"request_id":str(uuid.uuid4())})
-api("dashboard","stop")
-print("Integrated repository/worktree workflow verified: task recovery, services, cross-profile URL, dashboard backup/restore and cleanup")
+cleanup=["cleanup","apply",plan["id"],"--item",item["id"],"--request-id",str(uuid.uuid4())]
+api(*cleanup)
+assert api(*cleanup)["replayed"]
+api("cleanup","restore",item["id"])
+api("process","stop",restarted["id"],"--request-id",str(uuid.uuid4()))
+print("Integrated repository/worktree workflow verified: task recovery, services, cross-profile URL, backup/restore and cleanup")

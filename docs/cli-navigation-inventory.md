@@ -92,7 +92,6 @@ task workstream check
 task workstream spec show
 task workstream plan show
 task validation show
-dashboard status
 doctor
 diagnostics
 port show
@@ -150,7 +149,6 @@ version
 schema
 command run
 config schema
-dashboard
 docker serve
 docker controller
 docker entrance
@@ -247,7 +245,6 @@ task validation record
 task validation accept
 task validation waive
 task validation unwaive
-dashboard stop
 port allocate
 port release
 port prune
@@ -316,7 +313,7 @@ their existing value/protection rules and never feed public metadata search.
 | values recovery/snapshot and valuehandoff inspect/deliver | exact request replay, passive status, private input acquisition |
 | tasks diagnostics/edit/query_cache_directory | target/profile/revision, contexts remain private, explicit cache input |
 | storageupgrade engine and backup | explicit prepare/restore, observed digest, permissions and lock causes |
-| CLI outputController / dashboard manage | bind before public projection/serialization; same typed action contract and renderer |
+| CLI outputController | bind before public projection/serialization; same typed action contract and renderer |
 
 Dynamic paths include help-group generation, task mutation/query definitions,
 typed doctor check reports, nested failure reports, saved immutable receipts and

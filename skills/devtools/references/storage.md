@@ -79,7 +79,7 @@ package ownership and provide that next step. Do not downgrade a binary as data 
 - Preview, then apply identical file/source/target with `--apply DIGEST`. Keep the generated request ID; use it explicitly for an identical retry.
 - Existing-target restore needs `--replace`. For passphrase restore the safety backup uses the same passphrase and the data root's `backups/`; for recipient restore it uses the configured hybrid recipient and directory. Safety backup failure prevents replacement.
 - Refresh stale previews; retry uncertain apply with identical input/UUID.
-- Restored tasks retain IDs but release claims; obtain a new claim and refresh cursors. Reconnect project config and prepare instance/ports/processes separately; dashboard sessions are not restored.
+- Restored tasks retain IDs but release claims; obtain a new claim and refresh cursors. Reconnect project config and prepare instance/ports/processes separately.
 - Logical archives exclude device keys, vault sessions and launch handles. Protected import needs initialized/unlocked destination protection.
 - Restore creates new profile IDs, storage generations and keysets, preserving logical ValueIDs, slot versions and bundle IDs/membership. Identical restored values can still stale a preview.
 

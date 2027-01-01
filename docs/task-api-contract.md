@@ -26,7 +26,7 @@ task·workstream의 공개 계약이다. 계획 상시 편집·sync·논리 이�
 
 | 옵션 | 적용 |
 | --- | --- |
-| `--request-id UUID` | CLI에서는 생략하면 생성하고 결과에 반환. 재시도는 원래 ID·입력으로 지정. 도메인·dashboard HTTP 변경 API는 명시적 ID 필수. 조회에는 적용하지 않음. |
+| `--request-id UUID` | CLI에서는 생략하면 생성하고 결과에 반환. 재시도는 원래 ID·입력으로 지정. 도메인 변경 API는 명시적 ID 필수. 조회에는 적용하지 않음. |
 | `--if-match TOKEN` | 문서, 관계, 정의, 소속과 상태 변경은 현재 대상의 `edit_token` 또는 해당 미리보기의 `apply_token`으로 검사한다. |
 | `--if-revision N` | 대상별 조건과 함께 쓸 수 없다. 프로필 전체 리비전을 엄격하게 비교한다. |
 | `--context REF` | resume·sync·checkpoint·release·done 및 task 검증 basis/결과/재사용/면제에 필수. task update에서는 선택적인 현재 run guard다. `DEVTOOLS_TASK_CONTEXT`를 기본값으로 사용. |
@@ -165,13 +165,7 @@ waive는 해당 검증 의미 epoch·basis에만 적용한다. `validation unwai
 
 JSON 오류는 invalid_argument, 대상 없음은 not_found, 리비전 불일치는 revision_conflict, 기존 ID의 다른 입력은 request_conflict, 실변경 없음은 no_change, 증명 불일치는 context_invalid, 점유 경쟁은 claim_conflict, 관계 조건은 dependency_conflict, 허용되지 않은 action은 transition_conflict, 필수 근거 부족은 validation_required다. `no_change` details는 `affected_count:0`, 빈 `affected_ids`, 현재 리비전을 제공한다. `context_invalid` details의 `context_reason`은 `missing`, `unknown`, `inactive`, `target_mismatch` 중 하나이며 증명 원문은 포함하지 않는다. `target_mismatch`는 `expected_target_kind`와 `actual_target_kind`도 제공한다. 구조 check는 valid:false를 정상 조회로 반환하지만 activate는 구조 실패 시 validation_required로 변경을 거절한다.
 
-## Dashboard·조회 경계
-
-dashboard의 start/status/stop은 작업 action과 분리된 서버 관리다. `devtools dashboard`와 `dashboard start`는 항상 JSON을 반환한다. start는 `data.item`에 `{url, server_id, running, initial_profile}`을, `data.changed`에 true를 반환한다. 실행 중 서버를 재사용해도 새 접속 링크를 발급한다. status는 `data.item`에 `{running, server_id|null}`, stop은 `data.changed`에 종료 여부를 반환한다. 실행 중 서버가 없을 때 status·stop은 정상 결과다. 전체 CLI 출력 종류와 필드는 [CLI 출력 계약](cli-output.md)을 따른다.
-
-화면의 task/workstream 변경은 같은 action과 실행 컨텍스트 규칙을 사용한다. HTTP 요청 형식과 var/sec/env 변경은 [관리 API 계약](management-api-contract.md)을 따른다. 선택적인 `if-revision`을 전달한 action도 현재 리비전과 일치해야 한다.
-
-로컬 조회 서버는 Host와 Origin을 검사하고 외부 사이트가 localhost API를 읽는 것을 차단한다. 접속 링크의 bootstrap 증명은 5분 동안 한 번 사용할 수 있으며, 교환한 브라우저 세션은 마지막 요청부터 8시간 또는 서버 종료까지 유지한다. 세션 증명은 포트를 포함한 origin의 sessionStorage에 보관하고 API 요청의 Authorization 헤더로 전달한다. 링크가 만료되면 dashboard 명령으로 새 링크를 받는다. 서버 실행은 브라우저를 자동으로 열지 않고 URL을 반환한다. dashboard 시작은 기존 서버의 인증·UI·task 프로토콜 호환성을 확인하고 이전 방식의 서버를 교체한다.
+## 조회 경계
 
 목록 cursor는 조회 범위·필터·리비전에 연결하며 잘못되거나 만료되면 `cursor_invalid`와 종료 코드 3으로 새 조회를 안내한다. tree의 잘린 가지는 같은 기준 리비전으로 이어 조회할 수 있는 cursor를 제공한다. 캐시를 잃으면 새 리비전의 전체 조회부터 다시 시작한다.
 tree의 depth는 0부터 20까지다. 0은 선택한 root 노드만 반환하며 해당 노드의 의존 간선이나
@@ -197,7 +191,6 @@ export와 history는 컨텍스트와 점유 증명을 제거한 공개 기록 �
 | C11 | task 이동 시 기존 계획이 참조 중 | 관계 조건 통과 후 계획 참조까지 함께 갱신, 고아 참조 없음. |
 | C12 | 아직 문서 참조가 비어 있는 draft | 저장 가능, check valid:false, activate 거절. |
 | C13 | canceled 선행 workstream | 후행 계획 작성 가능, task claim은 blocked. |
-| C14 | dashboard 종료 후 기존 링크·세션 | 접근 거절, task 점유와 이력 유지. |
 | C15 | claim 영수증을 history/export에서 조회 | 컨텍스트와 점유 증명 제외. |
 | C16 | 같은 task update를 새 요청 ID로 반복 | no_change, 종료 코드 3, action·영수증·리비전 변화 없음. |
 | C17 | 현재 task와 다른 claim context로 task update | context_invalid와 context_reason:target_mismatch. |

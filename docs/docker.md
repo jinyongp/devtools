@@ -1,6 +1,6 @@
 # Docker만으로 Devtools 쓰기
 
-[문서 목록](README.md) · [설정 규칙](configuration.md#docker-모드-compose-대상) · [대시보드](dashboard.md)
+[문서 목록](README.md) · [설정 규칙](configuration.md#docker-모드-compose-대상)
 
 호스트에 Devtools를 설치하지 않고, 공식 이미지로 앱과 DB, 워커, 일회성 작업을 실행한다.
 Compose 파일에 서비스를 두고 `devtools.toml`이 관리할 서비스와 공개 주소, 값을 연결한다.
@@ -61,11 +61,10 @@ docker compose exec devtools dvt proxy ca export --output /tmp/ca.pem
 docker compose cp devtools:/tmp/ca.pem ./ca.pem
 ```
 
-주소는 `project status`에 나온다. 대시보드는 로그인 링크로 연다.
+주소는 `project status`에 나온다.
 
 ```sh
 docker compose exec devtools dvt project status
-docker compose exec devtools dvt dashboard
 ```
 
 호스트에서 저장한 소스를 컨테이너로 보내려면 다음 명령을 켜 둔다. 꺼져 있던 동안 바뀐 파일은

@@ -7,12 +7,10 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
-	"errors"
 	"fmt"
 	"io"
 	"log"
 	"maps"
-	"net/http"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -22,7 +20,6 @@ import (
 
 	"github.com/jinyongp/devtools/internal/ca"
 	"github.com/jinyongp/devtools/internal/composeadapter"
-	"github.com/jinyongp/devtools/internal/dashboard"
 	"github.com/jinyongp/devtools/internal/dockerctl"
 	"github.com/jinyongp/devtools/internal/dockermode"
 	"github.com/jinyongp/devtools/internal/entrance"
@@ -157,24 +154,24 @@ func dockerCondition(e *protocol.Error) *dockermode.Condition {
 }
 
 // dockerView is `project status` in Docker mode: the control service's
-// records and how the project is reached.
+// records and, for a project with Compose proxies, how it is reached.
 type dockerView struct {
 	dockerctl.Status
 	Ingress *dockermode.Ingress `json:"ingress,omitempty"`
 }
 
-// dockerRecords reads the records of a profile and, for the served
-// checkout, its addresses. A running service that received an address the
-// gateway no longer has is told to be replaced; the others need nothing.
-func (a *App) dockerRecords(ctx context.Context, profile string, p *project.Context) (dockerView, *protocol.Error) {
+// dockerRecords reads the records of a project and its addresses. A running
+// service that received an address the gateway no longer has is told to be
+// replaced; the others need nothing.
+func (a *App) dockerRecords(ctx context.Context, p project.Context) (dockerView, *protocol.Error) {
 	var view dockerView
-	if e := a.callControl(ctx, profile, dockermode.Request{Op: "services"}, &view.Status); e != nil {
+	if e := a.callControl(ctx, p.Profile, dockermode.Request{Op: "services"}, &view.Status); e != nil {
 		return view, e
 	}
-	if p == nil {
+	if len(p.DockerProxies) == 0 {
 		return view, nil
 	}
-	ingress, e := a.dockerAddresses(ctx, *p)
+	ingress, e := a.dockerAddresses(ctx, p)
 	view.Ingress = &ingress
 	if e != nil {
 		ingress.Condition = dockerCondition(e)
@@ -186,7 +183,7 @@ func (a *App) dockerRecords(ctx context.Context, profile string, p *project.Cont
 	}
 	for i := range view.Services {
 		s := &view.Services[i]
-		command := dockerCommand(*p, *s)
+		command := dockerCommand(p, *s)
 		if s.Reason != "" || s.State != "running" || s.Kind != "" || command == "" {
 			continue
 		}
@@ -242,7 +239,7 @@ func entranceKey(r *gatewayRead) string {
 // entrance is the answer that holds for what the project registers now. The
 // caller holds mu.
 func (g *dockerGateway) entrance(r *gatewayRead) *gatewayEntrance {
-	if r.failure != nil || !ingressSettings(r.project).Shared || g.entered == nil || g.entered.key != entranceKey(r) {
+	if r.failure != nil || !r.shares() || g.entered == nil || g.entered.key != entranceKey(r) {
 		return nil
 	}
 	return g.entered
@@ -254,6 +251,12 @@ type gatewayRead struct {
 	ingress dockermode.Ingress
 	starts  map[string]string
 	failure *protocol.Error
+}
+
+// shares tells whether the project belongs on the shared entrance, which
+// serves nothing for a project without Compose proxies.
+func (r *gatewayRead) shares() bool {
+	return ingressSettings(r.project).Shared && len(r.ingress.Proxies) > 0
 }
 
 // gatewayReuse is how long one read of devtools.toml and the alias serves
@@ -307,7 +310,7 @@ func (g *dockerGateway) view(ctx context.Context) (proxy.GatewayView, *protocol.
 	if r.failure != nil {
 		return proxy.GatewayView{}, r.failure
 	}
-	view := proxy.GatewayView{DashboardHost: r.ingress.DashboardHost, Local: r.ingress.Local}
+	view := proxy.GatewayView{Local: r.ingress.Local}
 	for _, p := range r.ingress.Proxies {
 		start := []string{"docker", "compose", "-p", g.base.Project, "up", "-d", p.Service}
 		if command, ok := r.starts[p.Service]; ok {
@@ -340,7 +343,7 @@ func (g *dockerGateway) state(ctx context.Context) *dockermode.Condition {
 		return &dockermode.Condition{Code: "gateway_starting", Message: "The HTTPS gateway is starting.", Next: check}
 	case g.port != wanted:
 		return &dockermode.Condition{Code: "gateway_port_changed", Message: fmt.Sprintf("[ingress] port is now %d, but the gateway listens on %d; publish %d in the devtools service's ports, then recreate it.", wanted, g.port, wanted), Detected: strconv.Itoa(g.port), Next: g.recreate()}
-	case ingressSettings(r.project).Shared && g.entrance(r) == nil:
+	case r.shares() && g.entrance(r) == nil:
 		return &dockermode.Condition{Code: "gateway_starting", Message: "The HTTPS gateway is joining the shared entrance.", Next: check}
 	}
 	return nil
@@ -406,16 +409,11 @@ func (g *dockerGateway) serve(ctx context.Context) error {
 		// The readiness check reports it from the same read.
 		return nil
 	}
-	dirs, err := g.app.currentPaths()
-	if err != nil {
-		return err
-	}
 	profiles, e := g.app.dataDirectory()
 	if e != nil {
 		return e
 	}
-	data := filepath.Dir(profiles)
-	authority, _, e := (ca.Store{Data: data}).Init(ctx)
+	authority, _, e := (ca.Store{Data: filepath.Dir(profiles)}).Init(ctx)
 	if e != nil {
 		return e
 	}
@@ -425,7 +423,7 @@ func (g *dockerGateway) serve(ctx context.Context) error {
 		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	// The dashboard and follow use the App, so neither may outlive this call.
+	// follow and join use the App, so neither may outlive this call.
 	var using sync.WaitGroup
 	defer func() {
 		cancel()
@@ -442,40 +440,7 @@ func (g *dockerGateway) serve(ctx context.Context) error {
 	// a failure of the service.
 	server.ErrorLog = log.New(io.Discard, "", 0)
 	defer server.Close()
-	contracts := g.app.DashboardContracts()
-	contracts.Docker = func(ctx context.Context, profile string) (any, *protocol.Error) {
-		// A hung engine must not hold the whole process page.
-		ctx, cancel := context.WithTimeout(ctx, dockermode.StatusTimeout)
-		defer cancel()
-		// Addresses belong to the checkout this service serves.
-		var served *project.Context
-		if r := g.read(ctx); r.failure == nil && (profile == "" || r.project.Profile == profile) {
-			served = &r.project
-		}
-		view, e := g.app.dockerRecords(ctx, profile, served)
-		if e != nil {
-			return nil, e
-		}
-		return view, nil
-	}
-	contracts.Guide = strings.Join(dockerGuide(g.base.Project), " ")
-	origin := func() string { return g.read(ctx).ingress.Dashboard }
-	ready, ended := make(chan struct{}), make(chan error, 2)
-	using.Go(func() {
-		ended <- dashboard.ServeGateway(ctx, dirs.Cache, filepath.Join(data, "tasks"), origin, func(h http.Handler) {
-			gateway.Dashboard = h
-			close(ready)
-		}, contracts)
-	})
-	select {
-	case <-ready:
-	case err := <-ended:
-		_ = listener.Close()
-		if err == nil {
-			err = errors.New("the dashboard stopped")
-		}
-		return err
-	}
+	ended := make(chan error, 1)
 	go func() { ended <- server.ServeTLS(listener, "", "") }()
 	g.mu.Lock()
 	g.port, g.failure, g.entered = port, nil, nil
@@ -486,36 +451,32 @@ func (g *dockerGateway) serve(ctx context.Context) error {
 	case <-ctx.Done():
 		return nil
 	case err := <-ended:
-		if err == nil {
-			err = errors.New("the dashboard stopped")
-		}
 		return err
 	}
 }
 
 func net4Any(port int) string { return "0.0.0.0:" + strconv.Itoa(port) }
 
-// follow finds the host port Compose published. It stays the same while this
-// container runs, so it is looked up again only when [ingress] changes.
+// follow finds the host port Compose published and logs the addresses. The
+// port stays the same while this container runs, so it is looked up again
+// only when [ingress] changes.
 func (g *dockerGateway) follow(ctx context.Context) {
 	last, wait := "", time.Second
 	for ; ctx.Err() == nil; pause(ctx, wait) {
 		wait = time.Second
 		r := g.read(ctx)
-		if r.failure != nil {
+		if r.failure != nil || len(r.ingress.Proxies) == 0 {
 			continue
 		}
 		settings := ingressSettings(r.project)
 		g.mu.Lock()
 		known := g.published != nil && settings.Service == g.lookup.Service && settings.Port == g.lookup.Port
 		g.mu.Unlock()
-		if known {
-			wait = 5 * time.Second
-			continue
-		}
 		var published dockerctl.Published
 		line := ""
-		if e := g.app.callControl(ctx, r.project.Profile, dockermode.Request{Op: "published", Service: settings.Service, Port: settings.Port}, &published); e != nil {
+		if known {
+			wait, line = 5*time.Second, g.addressLine(ctx)
+		} else if e := g.app.callControl(ctx, r.project.Profile, dockermode.Request{Op: "published", Service: settings.Service, Port: settings.Port}, &published); e != nil {
 			if dockerCondition(e).Code != "gateway_unpublished" {
 				// The control service is not ready yet, or says why itself.
 				continue
@@ -525,7 +486,7 @@ func (g *dockerGateway) follow(ctx context.Context) {
 			g.mu.Lock()
 			g.published, g.lookup, g.current = &published, settings, nil
 			g.mu.Unlock()
-			line = g.dashboardLine(ctx)
+			line = g.addressLine(ctx)
 		}
 		// A shared project needs no port of its own; join says where it is.
 		if line != last && !settings.Shared {
@@ -535,12 +496,18 @@ func (g *dockerGateway) follow(ctx context.Context) {
 	}
 }
 
-func (g *dockerGateway) dashboardLine(ctx context.Context) string {
-	address := g.read(ctx).ingress.Dashboard
-	if address == "" {
-		return "the dashboard has no address yet"
+// addressLine names the project's addresses for the service log.
+func (g *dockerGateway) addressLine(ctx context.Context) string {
+	var addresses []string
+	for _, p := range g.read(ctx).ingress.Proxies {
+		if p.URL != "" {
+			addresses = append(addresses, p.Name+" at "+p.URL)
+		}
 	}
-	return "dashboard at " + address + "; for a login link: " + strings.Join(dockerGuide(g.base.Project), " ") + " dashboard"
+	if len(addresses) == 0 {
+		return "the proxies have no address yet"
+	}
+	return "serving " + strings.Join(addresses, ", ")
 }
 
 const (
@@ -567,7 +534,7 @@ func (g *dockerGateway) join(ctx context.Context, port int, key *ecdsa.PrivateKe
 		}
 		settings := ingressSettings(r.project)
 		request := dockermode.Request{Op: "enter", Service: settings.Service, Port: port}
-		if !settings.Shared {
+		if !r.shares() {
 			if !left {
 				// The last answer no longer holds, also when the project
 				// shares again with the same hosts.
@@ -616,7 +583,7 @@ func (g *dockerGateway) join(ctx context.Context, port int, key *ecdsa.PrivateKe
 		g.mu.Lock()
 		g.entered, g.current = answer, nil
 		g.mu.Unlock()
-		line := g.dashboardLine(ctx)
+		line := g.addressLine(ctx)
 		if c := answer.state.Condition; c != nil {
 			line = c.Message + " " + strings.ToUpper(line[:1]) + line[1:]
 		}
@@ -635,45 +602,10 @@ func (g *dockerGateway) sharedCertificate(ctx context.Context, host string) *tls
 	defer g.mu.Unlock()
 	// Hosts that stay keep their certificates while a changed list of hosts
 	// is registered.
-	if r.failure == nil && ingressSettings(r.project).Shared && g.entered != nil {
+	if r.failure == nil && r.shares() && g.entered != nil {
 		if certificate, ok := g.entered.certificates[host]; ok && time.Now().Before(certificate.Leaf.NotAfter) {
 			return &certificate
 		}
 	}
 	return nil
-}
-
-// dockerDashboard answers `dashboard` in Docker mode, where the devtools
-// service itself serves the dashboard for as long as it runs.
-func (a *App) dockerDashboard(ctx context.Context, action, profile string) (any, *protocol.Error) {
-	dirs, err := a.currentPaths()
-	if err != nil {
-		return nil, argumentError("Cannot resolve user directories.", "")
-	}
-	switch action {
-	case "status":
-		result, e := dashboard.Status(ctx, dirs.Cache)
-		if e != nil {
-			return nil, e
-		}
-		return map[string]any{"item": result}, nil
-	case "stop":
-		return nil, protocol.NewError("docker_mode_unavailable", "The dashboard runs inside the devtools service; stop that service from the host.", 3, map[string]any{"reason": "docker_mode", "remedies": []protocol.Remedy{protocol.Action{Argv: []string{"docker", "compose", "stop", serveService.compose}, Message: "Stop the devtools service.", Effect: "system_write", Relation: protocol.ManualAction}.Remedy(protocol.InvocationContext{})}})
-	}
-	p, e := a.resolveLifecycleProject(".")
-	if e != nil {
-		return nil, e
-	}
-	ingress, e := a.dockerAddresses(ctx, p)
-	if e != nil {
-		return nil, e
-	}
-	if profile == "" {
-		profile = a.profileNamesForDisplay().Resolve(p.Profile).Name
-	}
-	link, ok := dashboard.Link(ctx, dirs.Cache, ingress.Dashboard, profile)
-	if !ok {
-		return nil, dockerUnavailable(serveService, nil)
-	}
-	return map[string]any{"item": link, "changed": true}, nil
 }

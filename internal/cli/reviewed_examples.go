@@ -581,16 +581,6 @@ var reviewedExamples = map[string][]helpExample{
 		{Purpose: "Preview dotenv import", Command: "devtools import --file ./.env.local --var API_URL --dry-run"},
 		{Purpose: "Import with an explicit public variable", Command: "devtools import --file ./.env.local --var API_URL --if-match APPLY_TOKEN"},
 	},
-	"dashboard": {
-		{Purpose: "Open local editing dashboard", Command: "devtools dashboard"},
-		{Purpose: "Initial selected profile", Command: "devtools dashboard --profile my-app"},
-	},
-	"dashboard status": {
-		{Purpose: "Inspect server without login issuance", Command: "devtools dashboard status"},
-	},
-	"dashboard stop": {
-		{Purpose: "Stop local dashboard server", Command: "devtools dashboard stop"},
-	},
 	"docker serve": {
 		{Purpose: "Run as the devtools service command in Compose", Command: "devtools docker serve --project shop"},
 	},

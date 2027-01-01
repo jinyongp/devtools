@@ -75,7 +75,7 @@ func (a *App) importCommand(ctx context.Context, streams IO, request Request) (a
 			}
 			expected, id = view.Revision, tasks.ID()
 		}
-		result, e := store.Apply(ctx, values.Change{Action: "import", Env: env, Revision: expected, IfMatch: request.Options["if-match"], RequestID: id, Import: &values.BatchImport{LayerOnly: true, Content: input, Variables: request.ListOptions["var"], Overwrite: overwrite, Preview: dryRun, Bundle: bundle}})
+		result, e := store.Apply(ctx, values.Change{Action: "import", Env: env, Revision: expected, IfMatch: request.Options["if-match"], RequestID: id, Import: &values.BatchImport{Content: input, Variables: request.ListOptions["var"], Overwrite: overwrite, Preview: dryRun, Bundle: bundle}})
 		if e != nil {
 			return nil, e
 		}
@@ -85,7 +85,7 @@ func (a *App) importCommand(ctx context.Context, streams IO, request Request) (a
 	} else if dryRun {
 		items, applicable, err = store.PlanImport(ctx, parsed, request.ListOptions["var"], env, overwrite)
 	} else {
-		result, e := store.Mutate(ctx, values.Change{Action: "import", Env: env, Import: &values.BatchImport{LayerOnly: true, Content: input, Variables: request.ListOptions["var"], Overwrite: overwrite}}, initial)
+		result, e := store.Mutate(ctx, values.Change{Action: "import", Env: env, Import: &values.BatchImport{Content: input, Variables: request.ListOptions["var"], Overwrite: overwrite}}, initial)
 		items, changed, err = result.Items, result.Changed, e
 	}
 	if err != nil {

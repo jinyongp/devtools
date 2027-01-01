@@ -17,7 +17,7 @@ import (
 func TestOutputModeCatalog(t *testing.T) {
 	app := New("test", "test")
 	catalog := app.catalog()
-	if catalog["protocol_version"] != protocol.ProtocolVersion || protocol.ProtocolVersion != 31 {
+	if catalog["protocol_version"] != protocol.ProtocolVersion || protocol.ProtocolVersion != 32 {
 		t.Fatalf("unexpected CLI protocol version: %v", catalog["protocol_version"])
 	}
 	responseSchema := catalog["response_schema"].(map[string]any)
@@ -56,7 +56,7 @@ func TestOutputModeCatalog(t *testing.T) {
 	}
 	for _, args := range [][]string{{"schema", "command", "run"}, {"schema", "run"}} {
 		code, out, diagnostic := invoke(t, app, "", args...)
-		if code != 0 || diagnostic != "" || !strings.Contains(out, `"protocol_version":31`) || !strings.Contains(out, `"output_mode":"passthrough"`) || strings.Contains(out, `"output_schema"`) {
+		if code != 0 || diagnostic != "" || !strings.Contains(out, `"protocol_version":32`) || !strings.Contains(out, `"output_mode":"passthrough"`) || strings.Contains(out, `"output_schema"`) {
 			t.Fatalf("%v: %d %s %s", args, code, out, diagnostic)
 		}
 	}
@@ -105,7 +105,7 @@ func TestJSONQueryEnvelopes(t *testing.T) {
 			}
 		})
 	}
-	for _, args := range [][]string{{"project", "inspect"}, {"dashboard", "status"}, {"proxy", "status"}} {
+	for _, args := range [][]string{{"project", "inspect"}, {"proxy", "status"}} {
 		data := outputData(t, app, args)
 		if _, ok := data["item"].(map[string]any); !ok {
 			t.Fatalf("%v missing resource: %#v", args, data)
@@ -124,7 +124,7 @@ func TestJSONQueryEnvelopes(t *testing.T) {
 			t.Fatal("mutation metadata leaked into the resource")
 		}
 	}
-	code, out, diagnostic := invoke(t, app, "", "dashboard", "--json")
+	code, out, diagnostic := invoke(t, app, "", "proxy", "status", "--json")
 	if code != 2 || out != "" || !json.Valid([]byte(diagnostic)) {
 		t.Fatalf("removed output option: %d %s %s", code, out, diagnostic)
 	}

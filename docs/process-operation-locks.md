@@ -5,7 +5,7 @@ Scope: the v0.36.2 follow-up workstream
 below; Store.Lock retains exclusive maintenance serialization.
 
 The protocol 19 request-recovery follow-up is workstream
-`5236358a-3984-491b-b688-e506670ced9b`. Its CLI, Dashboard and automatic
+`5236358a-3984-491b-b688-e506670ced9b`. Its CLI and automatic
 coordinator recover completed operations before current configuration or network
 preparation. Private request queries read atomic receipts without acquiring
 mutation locks, initializing storage or contacting supervisors.
@@ -61,9 +61,8 @@ Lifecycle validates request shape before locking and current command definitions
 only for new requests. Existing admitted children retain frozen launch/readiness
 state; a new launch still runs current preflight. Proxy and non-proxy terminal
 admitted failures keep their child UUID/result; pre-admission failures and unknown
-outcomes preserve their separate retry rules. Dashboard checks saved profile
-ownership before replay, and automatic delivery rechecks live state after replay
-of a historical success.
+outcomes preserve their separate retry rules. Automatic
+delivery rechecks live state after replay of a historical success.
 
 The old `operations.lock` path stays in use. Old binaries take it exclusively,
 so mixed old/new processes serialize safely. New binaries share the barrier and
@@ -79,7 +78,7 @@ the existing RW lock stops new readers from starving queued maintenance.
 | `internal/cli/ports.go` instance move/remove | Exclusive barrier; active execution checks remain authoritative. |
 | `internal/backup/backup.go` restore | Existing vault launch exclusion and maintenance gate remain; no new process lock under an already-held maintenance gate. |
 | `internal/vault/launch.go`, frozen input prepare/serve | Existing slot/launch leases prevent secret delivery during incompatible maintenance. Keep preparation before stopping the old execution. |
-| CLI, Dashboard, automatic value restart | All use Store.Apply; no caller may bypass request/singleton serialization. |
+| CLI, automatic value restart | Both use Store.Apply; no caller may bypass request/singleton serialization. |
 
 Singleton discovery filters stored records by profile/root/command **before**
 contacting supervisors. Unrelated instances must not add RPC waits to a start.

@@ -70,7 +70,7 @@ def check_cli_reliability(binary, root, environment=None, expected_commit=None, 
         return json.loads(p.stdout)['data']
 
     identity = call('version')
-    assert identity['protocol_version'] == 31
+    assert identity['protocol_version'] == 32
     if expected_commit:
         assert identity['commit'] == expected_commit, 'Candidate SHA mismatch'
     call('vault', 'init', '--backend', 'passphrase', '--passphrase-stdin', input=password+'\n')
@@ -467,7 +467,7 @@ def check_cli_reliability(binary, root, environment=None, expected_commit=None, 
     operations = check_operations(binary, root/'operations', source, env, documents)
     steps.append('operation_order_terminal_replay_and_lock_contracts')
     recovery = check_request_recovery(binary, root/'request-recovery', env, documents)
-    steps.append('request_result_config_recovery_proxy_terminal_and_dashboard')
+    steps.append('request_result_config_recovery_and_proxy_terminal')
     checked = subprocess.run([str(validator)],input=json.dumps(documents),capture_output=True,text=True,encoding='utf-8',timeout=30)
     assert checked.returncode == 0, 'Installed diagnostic violates public Failure schema: '+checked.stderr
     schema_result = json.loads(checked.stdout)

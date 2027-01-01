@@ -20,7 +20,7 @@ func purposeView(d Definition, data map[string]any) (cliui.Document, bool) {
 		return bindingsView(d, data)
 	case "port check":
 		return portCheckView(data), true
-	case "backup status", "dashboard status", "proxy ca status", "vault status":
+	case "backup status", "proxy ca status", "vault status":
 		return serviceSummaryView(d, data)
 	case "process status":
 		return processStatusView(data["item"].(map[string]any), data["values"].(map[string]any)), true
@@ -146,12 +146,6 @@ func mutationPurposeView(d Definition, data map[string]any) cliui.Document {
 			message += fmt.Sprintf(" to %q", d.Destination)
 		}
 		message += "."
-	}
-	if d.Command == "dashboard" {
-		message = "Dashboard is stopped."
-		if item["running"] == true {
-			message = "Dashboard is running."
-		}
 	}
 	if d.Command == "expose start" && item["id"] == nil {
 		message = "Local route URL."
@@ -328,8 +322,6 @@ func operationResource(command string) string {
 		return "project configuration"
 	case "import":
 		return "values"
-	case "dashboard", "dashboard stop":
-		return "dashboard"
 	case "profile transfer prepare":
 		return "profile transfer identity"
 	case "backup keygen":

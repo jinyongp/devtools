@@ -24,7 +24,6 @@ REQUIRED_STEPS = {
     'race-data': {'Native amd64 race detector'},
     'product': {'Package the product candidate', 'Verify installed candidate',
                 'Test public native CLI and PowerShell completion'},
-    'dashboard': {'Package the product candidate', 'Verify packaged dashboard in actual Chromium'},
     'installer-ps5': {'Test selected native PowerShell installer and running-image updates'},
     'installer-ps7': {'Test native installer recovery', 'Test selected native PowerShell installer and running-image updates'},
     'installer-x64': {'Test selected native PowerShell installer and running-image updates'},

@@ -75,7 +75,7 @@ schema는 이 저장소의 계약 schema와 동일한 $defs를 포함한다.
 config inspect는 config_path, revision, 원문의 format과 registry 모델로 투영한 document를 반환한다.
 legacy 투영은 migration과 같은 결정적 registry·override 규칙을 사용하지만 파일을 쓰지 않는다.
 neutral의 빈 map은 생략할 수 있으며, 명시된 false·빈 배열과 생략 여부는 보존한다.
-이 직접 조회에는 설정에 작성된 exec·문자열이 포함된다. 이를 자동 오류·dashboard 로그에 복사하지 않는다.
+이 직접 조회에는 설정에 작성된 exec·문자열이 포함된다. 이를 자동 오류·로그에 복사하지 않는다.
 저장소의 var/sec 실제 값은 조회하지 않는다.
 
 config check는 문법·필드·참조·정적 충돌만 검사하고 실행 파일 존재·버전·값 등록을 검사하지 않는다.

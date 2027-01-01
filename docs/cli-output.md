@@ -2,9 +2,9 @@
 
 [문서 목록](README.md) · [설치와 첫 실행](../README.ko.md)
 
-이 문서는 현재 소스의 CLI protocol v31 입력과 출력 규칙을 설명합니다.
+이 문서는 현재 소스의 CLI protocol v32 입력과 출력 규칙을 설명합니다.
 이전 v0.22.3은 protocol v5입니다. 이전 protocol 전환과 JSON 경로 변경은
-아래 마이그레이션 절에 정리했습니다. 저장 파일 형식과 dashboard HTTP API는 CLI protocol
+아래 마이그레이션 절에 정리했습니다. 저장 파일 형식은 CLI protocol
 버전과 별개이며, `devtools.toml`에는 버전 필드를 두지 않습니다.
 
 Protocol 23의 목록 범위·필터·페이지와 실행 가능한 복구 안내는
@@ -63,7 +63,7 @@ expected-run과 인증 조건은 계속 필요합니다. Guarded 값 변경은 `
 ID를 생성하며, guard 없는 기존 값 변경의 출력은 유지합니다. Preview·check는 저장된
 요청을 만들지 않습니다. Bundle/import preview의 API 검증에 사용한 ID도 소비하지 않습니다.
 준비된 복구·적용 안내는 동일 요청을 보존하도록 실제 ID를 포함할 수 있습니다.
-Dashboard HTTP API와 도메인 API의 명시적 요청 ID 계약은 바뀌지 않습니다.
+도메인 API의 명시적 요청 ID 계약은 바뀌지 않습니다.
 
 ## 출력 종류 확인
 
@@ -137,7 +137,7 @@ stdout 선택이 JSON이면 stderr만 TTY여도 JSON 오류입니다. 기존 pro
 
 `ok: true`는 요청을 처리했다는 뜻이지 진단 대상이 정상이라는 뜻은 아닙니다. `doctor`의 `data.ready`, `process check`의 `data.readiness.ready`, 작업 검사의 `valid` 등은 별도로 확인해야 합니다. 기존 종료 코드와 진단 판정 규칙은 유지합니다.
 
-`schema_version`은 1이고 `protocol_version`은 31입니다. 현재 대상의 `edit_token` 또는
+`schema_version`은 1이고 `protocol_version`은 32입니다. 현재 대상의 `edit_token` 또는
 미리보기의 `apply_token`을 `--if-match`로 전달합니다. 기존 전체 조건과 함께 지정하면
 입력 오류입니다. `revision_conflict`와 `config_revision_conflict`에서
 `details.facts.condition_kind`는 `target`, `preview`, `revision` 중 하나입니다.
@@ -154,7 +154,7 @@ v23은 현재 서비스·실행 이력 분리, 명시적 목록 범위·필터·
 v22는 `init`의 선택적 profile과 `profile_source`/`profile_presence`, `doctor --storage [--fix]`,
 업데이트의 `binary_changed`/`storage` 결과, 실패한 중첩 조회의 안전한 `diagnostic`을 추가합니다.
 저장소 전환은 명시적 doctor와 설치 업데이트 coordinator가 수행하며 일반 조회가 이전 schema를 변환하지 않습니다.
-`version`과 `schema`의 `data.protocol_version`에서 확인합니다. TOML·저장소·dashboard/private wire
+`version`과 `schema`의 `data.protocol_version`에서 확인합니다. TOML·저장소·private wire
 버전은 별개입니다. format 지원 여부는 숫자 추측 대신 discovery의 `global_options`로 확인하세요.
 
 ## text 표시
@@ -263,7 +263,7 @@ text 렌더 실패 시 기존 오류는 전체 escaped public 진단과 원 종�
 {"schema_version":1,"ok":true,"data":{"profile":"app","changed":false}}
 ```
 
-`changed: false`도 항상 명시합니다. `init`, 포트 할당, 값 등록, 이미 복구한 정리 항목 등에서 변경이 필요 없으면 false입니다. 파일을 항상 새로 저장하는 `backup configure`, 백업·키 생성, 실행 파일을 교체하는 `update`는 성공 시 true입니다. `dashboard`는 실행 중인 서버를 재사용해도 새 접속 링크를 발급하므로 true를 반환합니다.
+`changed: false`도 항상 명시합니다. `init`, 포트 할당, 값 등록, 이미 복구한 정리 항목 등에서 변경이 필요 없으면 false입니다. 파일을 항상 새로 저장하는 `backup configure`, 백업·키 생성, 실행 파일을 교체하는 `update`는 성공 시 true입니다.
 
 요청 ID로 재시도를 지원하는 명령에는 `replayed`도 명시합니다. 동일 요청의 재전송이면 최초 결과의 `changed`를 유지하면서 `replayed: true`를 반환합니다. 따라서 재시도 결과의 `changed: true`를 새로운 변경이 한 번 더 수행됐다는 뜻으로 해석하면 안 됩니다. 재시도를 지원하지 않는 명령에 임의의 `replayed` 필드를 붙이지 않습니다.
 
@@ -298,7 +298,6 @@ text 렌더 실패 시 기존 오류는 전체 escaped public 진단과 원 종�
 | `values status` | `profile`, `complete`, 연결별 `items`(`provider`·`env`·`remote`·`last_synced_at`과 값 없는 `keys`), `next_actions`; vault가 잠겨 있으면 `complete: false` |
 | `values unlink` | `profile`, `env`, `provider`, `unlinked`, `changed`, 공유를 멈춘 `items`(`key`·`kind`), `next_actions`; 연결이 있었으면 `remote`. `changed`가 true인데 `remote`가 없으면 읽을 수 없는 연결 기록을 통째로 지운 것 |
 | `proxy` 목록·상태·변경 | `items`, `item`, 또는 `item`·`changed`·`replayed` |
-| `dashboard`·`dashboard start`, status, stop | 각각 `item`·`changed`, `item`, `changed` |
 | `backup keygen/configure/create`, inspect | 각각 `item`·`changed`, `item` |
 | `backup restore` | 복구 계획·적용 보고서와 `changed`·`replayed`; 미리보기는 둘 다 false |
 | `profile list`, `profile inspect`, `profile diff` | 각각 `items`, `item`, `left`·`right`·`different`와 메타데이터 차이 보고서 |
@@ -592,7 +591,7 @@ envelope 1, 버전 없는 TOML, daemon control 2, task·registry 저장 형식�
 출력 필드는 유지합니다. `values revision`은 값 없는 편집 기준을,
 `values request show UUID`는 저장된 결과 메타데이터를 반환합니다.
 set의 `--create-only`는 두 guard가 모두 있어야 사용할 수 있습니다.
-dashboard 재사용 인증 프로토콜도 9이며 key-session 프로토콜 3과 저장 형식 1은 유지합니다.
+key-session 프로토콜 3과 저장 형식 1은 유지합니다.
 
 `values execution` 결과의 `delivery_state`와 `execution_state`는 별개입니다.
 `delivered`는 수신 확인이며 앱 실행·값 사용·외부 인증 성공을 뜻하지 않습니다.
@@ -786,8 +785,6 @@ protocol v10에서는 `details.facts.outcomes`와 `details.causes`를 사용합�
 | port allocate/release, instance remove | `created`·`released`·`removed` boolean | `data.changed` |
 | `process status` | flat 실행 정보 | `data.item` |
 | proxy 상태·변경 | flat 서버 정보 | `data.item`; 수정의 `changed`·`replayed`는 최상위에 항상 제공 |
-| dashboard 시작 | URL 한 줄 또는 `--json` | 항상 JSON; URL은 `data.item.url`; `--json` 제거 |
-| dashboard status/stop | flat 상태 또는 `stopped` | `data.item` 또는 `data.changed` |
 | backup 단일 리소스 반환 | flat 메타데이터 | `data.item`; 쓰기는 `changed` 추가 |
 | `cleanup apply` | `data.archives` | `data.items`, `data.changed` |
 | cleanup restore/purge | flat 보관 항목 | `data.item`, `data.changed` |
@@ -799,7 +796,6 @@ protocol v10에서는 `details.facts.outcomes`와 `details.causes`를 사용합�
 ```sh
 devtools command list | jq -r '.data.items[].name'
 devtools env list | jq -r '.data.items[]'
-devtools dashboard | jq -r '.data.item.url'
 ```
 
-Dashboard URL에는 접속 토큰이 포함됩니다. 공개 로그에 남기지 말고 접속할 사용자에게만 전달하세요. JSON 포맷 자체가 비밀 값을 마스킹해 주는 것은 아닙니다. 새 실행의 자식 stream과 캡처 로그에는 [실행 출력 보호](output-protection.md)를 적용합니다. 과거 로그나 앱이 직접 만든 파일까지 소급해 보호하지는 않습니다.
+JSON 포맷 자체가 비밀 값을 마스킹해 주는 것은 아닙니다. 새 실행의 자식 stream과 캡처 로그에는 [실행 출력 보호](output-protection.md)를 적용합니다. 과거 로그나 앱이 직접 만든 파일까지 소급해 보호하지는 않습니다.

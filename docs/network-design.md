@@ -143,8 +143,7 @@ Existing executions retain their effective snapshot mode. Switching an off execu
 requires stop/start; restart and value auto-restart inherit it. New intent and selection
 are frozen in extensible journal private data before child preparation. Legacy receipt
 hashes and process/lease/receipt shapes remain unchanged. Old UUIDs keep old semantics.
-Read-only queries, doctor and Dashboard app-only starts do not prepare networking;
-network-on Dashboard restarts continue to require the initiating CLI.
+Read-only queries and doctor do not prepare networking.
 
 `command env COMMAND` / `proxy env NAME [--global]` read public network values without
 allocating, starting, initializing CA, or changing activation. Unresolved values are

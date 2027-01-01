@@ -16,6 +16,17 @@ import (
 	"github.com/jinyongp/devtools/internal/values"
 )
 
+func (e Engine) Create(ctx context.Context, profile, output, recipientPath string) (CreateResult, *protocol.Error) {
+	return e.CreateWithRecipient(ctx, CreateOptions{Profile: profile, Output: output, RecipientPath: recipientPath})
+}
+
+func (e Engine) Restore(ctx context.Context, path, identityPath, source, target, expected, requestID string, replace bool) (Plan, *protocol.Error) {
+	return e.RestoreArchive(ctx, RestoreOptions{
+		ReadOptions: ReadOptions{Path: path, IdentityPath: identityPath},
+		Source:      source, Target: target, Expected: expected, RequestID: requestID, Replace: replace,
+	})
+}
+
 func TestEncryptedRestoreAndReplay(t *testing.T) {
 	root := privateTestRoot(t)
 	e := Engine{Data: filepath.Join(root, "data"), Config: filepath.Join(root, "config"), Cache: filepath.Join(root, "cache")}

@@ -33,7 +33,7 @@ func TestBatchScopePreservesIndependentChangesAndRejectsPartialImport(t *testing
 	ctx := context.Background()
 	s := ModernStore{Directory: filepath.Join(privateTempDir(t), "profiles"), Profile: "app"}
 	batch := func(content string, keys ...string) Change {
-		return previewBatch(t, s, Change{Action: "import", Import: &BatchImport{LayerOnly: true, Content: content, Variables: keys, Overwrite: true}})
+		return previewBatch(t, s, Change{Action: "import", Import: &BatchImport{Content: content, Variables: keys, Overwrite: true}})
 	}
 	a, b := batch("A=one", "A"), batch("B=two", "B")
 	for _, c := range []Change{a, b} {
@@ -71,7 +71,7 @@ func TestBatchScopePreservesIndependentChangesAndRejectsPartialImport(t *testing
 	}
 }
 
-func TestDashboardReclassificationNeedsANewPreview(t *testing.T) {
+func TestImportReclassificationNeedsANewPreview(t *testing.T) {
 	root, _, master, _ := vaultSnapshotFixture(t, 0)
 	s := ModernStore{Directory: filepath.Join(root, "profiles"), Profile: "app", Master: snapshotMaster(master, &atomic.Int32{})}
 	first := previewBatch(t, s, Change{Action: "import", Import: &BatchImport{Content: "WEB=public"}})
@@ -79,7 +79,9 @@ func TestDashboardReclassificationNeedsANewPreview(t *testing.T) {
 	if _, e := s.Apply(context.Background(), first); e == nil || e.Code != "revision_conflict" {
 		t.Fatal("published changed classification", e)
 	}
-	second := previewBatch(t, s, first)
+	retry := first
+	retry.IfMatch, retry.RequestID = "", ""
+	second := previewBatch(t, s, retry)
 	if second.IfMatch == first.IfMatch {
 		t.Fatal("classification missing")
 	}

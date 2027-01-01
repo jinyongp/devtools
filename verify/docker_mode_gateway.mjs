@@ -1,6 +1,5 @@
-// Browser half of docker_mode_gateway.py: opens the web example and the
-// dashboard as a user does, with certificate checks on. Input is JSON on
-// stdin because the dashboard address carries a login link.
+// Browser half of docker_mode_gateway.py: opens the web example as a user
+// does, with certificate checks on. Input is JSON on stdin.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { chromium } from '@playwright/test';
 
@@ -8,8 +7,7 @@ const input = JSON.parse(readFileSync(0, 'utf8'));
 const timeout = 20_000;
 const report = { sockets: [], errors: [] };
 const browser = await chromium.launch({ env: { ...process.env, HOME: input.home } });
-// What the browser saw, for a failure only. Addresses keep their path alone:
-// the dashboard's fragment is a login link.
+// What the browser saw, for a failure only.
 const seen = [];
 const observe = (name, page) => {
   const started = Date.now();
@@ -41,20 +39,6 @@ try {
   await page.locator('#message', { hasText: input.message }).waitFor({ timeout });
   report.count = await page.locator('#count').textContent();
   report.loads = loads;
-
-  const dashboard = observe('dashboard', await (await browser.newContext({ ignoreHTTPSErrors: false, viewport: { width: 1280, height: 800 } })).newPage());
-  dashboard.on('pageerror', error => report.errors.push(error.message));
-  await dashboard.goto(input.dashboard, { timeout });
-  await dashboard.locator('body[data-connection="connected"]').waitFor({ timeout });
-  await dashboard.click('#processes-nav');
-  await dashboard.getByText(input.web.replace(/\/$/, '')).first().waitFor({ timeout });
-  if (input.screenshot) await dashboard.screenshot({ path: input.screenshot, fullPage: true });
-
-  // A login link opens one session; the second use names the host command.
-  const again = await (await browser.newContext({ ignoreHTTPSErrors: false })).newPage();
-  await again.goto(input.dashboard, { timeout });
-  await again.locator('body[data-connection="disconnected"]').waitFor({ timeout });
-  report.expired = await again.locator('#connection-status').textContent();
 } catch (error) {
   throw new Error(`${error.message}\nBrowser:\n${seen.slice(-25).join('\n')}`);
 } finally {

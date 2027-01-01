@@ -142,9 +142,9 @@ secret 등록은 `--stdin`을 사용하고 값을 argv에 넣지 않는다.
 devtools diagnostics
 ```
 
-diagnostics는 profile metadata, port assignment, managed process, proxy/dashboard,
+diagnostics는 profile metadata, port assignment, managed process, proxy,
 공개 backup 설정과 vault 보호 상태를 조회한다. 세션을 열거나 idle을 연장하지 않는다.
-proxy/dashboard 중지나 미설정 backup은 조회할 수 있는 정상 상태다.
+proxy 중지나 미설정 backup은 조회할 수 있는 정상 상태다.
 `data.ready:false`는 하나 이상의 영역을 안전하게 검사하지 못했다는 뜻이다.
 
 각 영역의 실패는 `issues`의 code·공통 details로 설명한다.

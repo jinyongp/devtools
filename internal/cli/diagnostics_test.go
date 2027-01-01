@@ -53,10 +53,9 @@ func TestDiagnosticsReportIsReadOnlyMetadata(t *testing.T) {
 	if profile["profile"] != "app" || profile["values"] != true {
 		t.Fatalf("profile metadata missing: %#v", profile)
 	}
-	dashboard := data["dashboard"].(map[string]any)
 	backup := data["backup"].(map[string]any)
-	if dashboard["status"] != "pass" || dashboard["running"] != false || backup["status"] != "pass" || backup["configured"] != false {
-		t.Fatalf("normal stopped/unconfigured state reported as failure: dashboard=%#v backup=%#v", dashboard, backup)
+	if backup["status"] != "pass" || backup["configured"] != false {
+		t.Fatalf("normal unconfigured state reported as failure: %#v", backup)
 	}
 }
 

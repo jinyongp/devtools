@@ -39,12 +39,12 @@ devtools run check:all
 
 ## 변경에 맞는 검사 선택
 
-`devtools run check:all`은 Skill·dashboard JavaScript·설치기·릴리스·프로젝트 명령·성능 runner의
+`devtools run check:all`은 Skill·설치기·릴리스·프로젝트 명령·성능 runner의
 회귀 검사, Go 형식·vet·테스트를 실행한다. 플랫폼별 Go 검사 범위는 다음과 같다.
 
 | 환경 | 일반 검사 | 추가 제품 검증 |
 | --- | --- | --- |
-| macOS·Linux | Go race 포함 | 설치된 release 전체 시나리오, Linux Chromium smoke |
+| macOS·Linux | Go race 포함 | 설치된 release 전체 시나리오 |
 | Windows x64 | 일반 Go 테스트 | 필수 Actions의 cgo·호환 mingw-w64 race와 native 제품 검사 |
 | Windows ARM64 | 일반 Go 테스트 | 필수 Actions의 native 프로세스·잠금 경쟁 검사; Go race detector 없음 |
 | WSL | Linux 빌드와 검사 | 실제 WSL2/Windows 네트워크는 별도 미검증 범위 |
@@ -59,7 +59,7 @@ Apple Silicon runner는 GitHub가 배정하지 못해 작업을 취소하는 일
 `devtools run test:go-lane cli`·`handoff`처럼 로컬에서도 실행할 수 있다.
 `handoff`는 캐시된 테스트 결과를 재사용하지 않으며 `check:all`의 전체 패키지 범위는 유지한다.
 Release에서는 설치 시나리오·프로필 교환용 export도 Go 검사와 병렬로 실행하며,
-Linux의 Chromium·Skill discovery 검사는 별도 작업이다. 모든 작업이 성공해야
+Linux의 Skill discovery 검사는 별도 작업이다. 모든 작업이 성공해야
 패키징·게시로 진행한다. Go 캐시는 검사 작업별로 분리한다.
 
 Unix의 Go race 작업은 성공·실패 모두 `unix-tests-<OS>-<lane>-attempt-<번호>`
@@ -128,7 +128,6 @@ artifact에서 확인한다.
 
 변경 영역만 먼저 확인할 때는 다음 검사를 사용한다.
 
-- `devtools run check:dashboard`: DOM 없는 Node JavaScript 회귀 검사.
 - `devtools run check:project`: 집계 검사의 실패 전파와 release packaging 입력.
 - `devtools run check:skill`: `skills-ref==0.1.1` 공식 형식 검증.
 - `devtools run check:skill-release`: 공식 검증, archive 구성·checksum·소스 일치·잘못된 fixture 거절.
@@ -217,43 +216,14 @@ workflow는 시스템 동작 검증을 독립된 job으로 실행해 일반 검�
 게시도 차단한다.
 실제 결과 파일이 없으면 해당 platform 수용 검증은 pending이다.
 
-## Dashboard 화면 개발
+## 격리 데이터로 실행하기
 
-저장소에서 다음 명령을 실행하고 출력된 링크를 연다.
+직접 빌드한 CLI를 개인 데이터와 분리해 실행하려면 자식 프로세스에도 전달되는
+`DEVTOOLS_ISOLATED_ROOT`를 새 임시 경로로 지정한다. Windows Known Folder는 HOME/XDG
+재정의로 격리되지 않는다. 이 값은 private config/data/cache/runtime을 한 root 아래 분리한다.
 
-```sh
-devtools run dev:dashboard
-```
-
-개발 전용 실행 파일을 빌드한 뒤 서버를 터미널에서 실행한다.
-`internal/dashboard/assets`의 HTML·JS·CSS를 수정하고 브라우저를 새로고침하면
-수정 내용이 바로 반영된다. D3 배포 파일의 버전·출처·license·SHA-256은
-`internal/dashboard/assets/dependencies.json`에서 관리한다. 응답은 `Cache-Control: no-store`로 제공한다.
-Go 코드를 수정했을 때는 `Ctrl+C`로 종료하고 `devtools run dev:dashboard`를 다시 실행한다.
-
-현재 사용자의 devtools 데이터와 저장소의 profile을 사용한다. 개발 서버는
-별도의 임시 registry와 포트를 사용하며 종료할 때 임시 파일을 정리한다.
-기존 dashboard와 개발 서버를 동시에 열어둘 수 있다.
-격리 데이터로 확인하려면 자식 프로세스에도 전달되는 `DEVTOOLS_ISOLATED_ROOT`를
-새 임시 경로로 지정한다. Windows Known Folder는 HOME/XDG 재정의로 격리되지 않는다.
-이 값은 private config/data/cache/runtime을 한 root 아래 분리한다.
-
-일반 `devtools dashboard`는 실행 파일에 내장된 화면을 제공한다.
-DOM 없이 실행하는 빠른 JavaScript 회귀 테스트는 `devtools run check:dashboard`로 확인한다.
-실제 Chromium smoke는 빌드된 CLI와 DEVTOOLS_ISOLATED_ROOT를 사용한다.
-HOME/XDG도 테스트 라이브러리의 호환성을 위해 별도 임시 경로로 지정한다.
-
-```sh
-pnpm install --frozen-lockfile
-pnpm exec playwright install chromium
-devtools run build:cli
-devtools run test:dashboard-browser
-```
-
-Smoke는 dashboard 로그인, Values 화면의 변수 수정, URL navigation과 session 유지 상태의 reload,
-CLI에서 확인한 최종 값을 한 흐름으로 검증한다. Release의 Linux CI에서는 Chromium의 OS 의존성도
-함께 설치하며 이 smoke가 통과한 뒤 설치된 release 시나리오를 실행한다. Playwright는
-`@playwright/test` 1.66.1로 정확히 고정하며 proxy 검증용 Docker 이미지도 같은 버전을 사용한다.
+Playwright는 `@playwright/test` 1.66.1로 정확히 고정하며 proxy 검증용 Docker 이미지도
+같은 버전을 사용한다.
 
 ## Agent Skill 검증
 
@@ -360,18 +330,18 @@ full 제품 검사를 필수 dependency로 실행한다. Windows 소스 검증�
 Actions 요약에 재사용한 run/attempt를 남긴다. `reuse_validation=false`로 전체 재실행을 강제할 수 있다.
 재사용 시 PS5.1·native PS7·ARM64 위 x64 PS7의 합성 버전 설치/update 검사 5개도 해당 main 실행의
 성공 근거로 대체한다. 이 검사는 릴리스 버전 대신 `0.0.0-test.1/2`를 사용하므로 중복 실행하지 않는다.
-최종 버전 ZIP을 새로 빌드하는 product·dashboard lane은 x64·ARM64에서 다시 실행하며,
-completion·실제품·Chromium·profile export 검사와 검증한 ZIP의 checksum 보존을 유지한다.
+최종 버전 ZIP을 새로 빌드하는 product lane은 x64·ARM64에서 다시 실행하며,
+completion·실제품·profile export 검사와 검증한 ZIP의 checksum 보존을 유지한다.
 재사용하지 않는 전체 실행에서는 PowerShell 엔진별 설치 검사를 PATH·기본 설치 경로 격리를 위해
 각각 별도 runner에서 병렬 실행한다. Unix 검사는 현재 재사용 대상에 포함하지 않는다.
 이전 candidate ZIP을 이름만 바꿔 게시하지 않는다. 실제 게시인 `publish=true`는
 main ref와 main ancestry를 모두 확인한다. `publish=false`는 후보 branch에서도 실행할 수 있다.
-Linux는 Agent Skill local/public discovery와 Chromium dashboard smoke를 포함한다.
+Linux는 Agent Skill local/public discovery를 포함한다.
 macOS와 Linux의 `devtools run test:installed`는 시나리오별 180초 제한을 유지한다.
 
 Windows의 필수 검사는 저장소/복구·argv/shim·프로세스/Job·console·네트워크·설치/업데이트·
-PowerShell completion·전체 Go suite와 실제 candidate ZIP의 설치·Chromium dashboard를 포함한다.
-x64 race와 ARM64 native contention은 구분하며 browser/Node의 실제 CPU도 따로 기록한다.
+PowerShell completion·전체 Go suite와 실제 candidate ZIP의 설치를 포함한다.
+x64 race와 ARM64 native contention은 구분하며 Node의 실제 CPU도 따로 기록한다.
 Windows의 실행 근거는 Actions이며 실제 PC·WSL2 연계 한계는 [Windows 안내](windows.md)를 따른다.
 
 Release가 쓰는 Apple Silicon runner는 `ci-macos`, `cli`, `combined` 세 개다(Homebrew 게시 검증 제외).

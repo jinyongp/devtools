@@ -1,4 +1,4 @@
-"""Installed readiness probes: snapshots, waiting, cancellation and API access."""
+"""Installed readiness probes: snapshots, waiting and cancellation."""
 import concurrent.futures
 import json
 import os
@@ -6,8 +6,6 @@ from pathlib import Path
 import signal
 import subprocess
 import time
-import urllib.parse
-import urllib.request
 import uuid
 
 home=Path.home();root=home/'project';root.mkdir()
@@ -95,22 +93,6 @@ try:
     changed=config.replace('exec=["python3","probe.py"]','exec=["sh","-c","exit 9"]')
     (root/'devtools.toml').write_text(changed)
     assert api('process','check',id)['readiness']['ready'], 'Running execution lost its snapshot'
-    url=urllib.parse.urlsplit(api('dashboard')['item']['url']);origin=f'{url.scheme}://{url.netloc}'
-    def http(path,body,token=''):
-        headers={'Origin':origin,'Content-Type':'application/json'}
-        if token:headers['Authorization']='Bearer '+token
-        request=urllib.request.Request(origin+path,data=json.dumps(body).encode(),headers=headers)
-        return json.load(urllib.request.urlopen(request,timeout=10))
-    token=http('/session',{'token':urllib.parse.parse_qs(url.fragment)['token'][0]})['token']
-    action={'domain':'process','profile':'readiness','process':{'action':'check','id':id}}
-    assert http('/api/actions',action,token)['data']['readiness']['ready']
-    count=(root/'checks').read_text()
-    try:
-        http('/api/actions',{**action,'profile':'different'},token)
-        raise AssertionError('Cross-profile readiness accepted')
-    except urllib.error.HTTPError as error:
-        assert error.code==400
-    assert (root/'checks').read_text()==count
     next_item=mutate('restart',id);live.append(next_item['id'])
     assert api('process','check',next_item['id'])['readiness']['exit_code']==9
     assert api('process','check',id,expected=3)['code']=='process_not_running'
@@ -146,5 +128,4 @@ try:
 finally:
     for id in live:
         api('process','stop',id,'--request-id',str(uuid.uuid4()))
-    api('dashboard','stop')
-print('Installed readiness checks, delayed success, timeout, cancellation, snapshots, serialization and dashboard verified')
+print('Installed readiness checks, delayed success, timeout, cancellation, snapshots, and serialization verified')

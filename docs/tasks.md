@@ -212,7 +212,7 @@ lifetime. Remove a temporary cache after finishing its cursor chain.
 
 Windows supports explicit caches with the existing private storage/ACL rules;
 read-only task locks are a Linux/macOS capability. Direct Store.Read/ReadCurrent,
-dashboard/profile summaries, backup, cleanup and mutations keep their existing
+profile summaries, backup, cleanup and mutations keep their existing
 storage contracts.
 Graph depth accepts 0 through 20. Depth 0 returns only the selected root nodes,
 without dependency edges or continuations beyond those nodes. Follow each emitted
@@ -224,20 +224,14 @@ relations at the first query revision. Follow-up queries do not replay event
 history. Cursors from the older event-based cache format return `cursor_invalid`;
 start a fresh query. This cache change does not migrate task journals or WALs.
 
-Open [the Dashboard guide](dashboard.md) for login, plan editing, values, navigation and server controls.
-
 <a id="storage-and-dependencies"></a>
 
 ## Storage and verification
 
 Task journals live under the `tasks` subdirectory of the data path reported by
-`devtools project inspect`. Files are private to the user. The dashboard server
-registry uses the cache directory. Query snapshots are stored under
-`task-queries` for CLI queries and `dashboard/queries` for dashboard queries,
-relative to the cache path. Sessions and the dashboard response cache live in
-server memory. The browser keeps its credential in origin-scoped sessionStorage and
-sends it explicitly in the Authorization header. Task records and execution context
-receipts are separate from the variable/secret store.
+`devtools project inspect`. Files are private to the user. Query snapshots
+are stored under `task-queries`, relative to the cache path. Task records and
+execution context receipts are separate from the variable/secret store.
 
 For isolated regression commands and native Windows checks, see
 [installed-release verification](../verify/README.md). The

@@ -28,7 +28,7 @@
 - Both flags together are invalid; `--no-proxy=false` selects auto. Put run flags before the command name. Direct `run -- PROGRAM` never auto-prepares.
 - Batch preparation allocates the union and resolves bindings/DNS/listeners before launching children, then waits for readiness. Restart prepares replacements before stopping originals; successful siblings survive partial failures.
 - Existing executions retain effective proxy mode on omitted start/up and restart. Stop/start is needed to convert an off execution. New UUIDs freeze mode/selection; old ones replay old semantics. Required preparation never falls back to off.
-- `project down` stops backends; `proxy down ROUTE` deactivates a route. Queries/doctor and Dashboard starts remain app-only.
+- `project down` stops backends; `proxy down ROUTE` deactivates a route. Queries and doctor never prepare the network.
 
 ## Listeners and DNS
 

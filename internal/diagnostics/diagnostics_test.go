@@ -35,7 +35,7 @@ func TestInspectEmptyStoreIsReadyAndReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !report.Ready || len(report.Issues) != 0 || len(report.Profiles.Items) != 0 || report.Processes.Total != 0 || report.Proxy.State != "stopped" || report.Dashboard.Running || report.Backup.Configured {
+	if !report.Ready || len(report.Issues) != 0 || len(report.Profiles.Items) != 0 || report.Processes.Total != 0 || report.Proxy.State != "stopped" || report.Backup.Configured {
 		t.Fatalf("unexpected empty diagnostics: %+v", report)
 	}
 	if _, statErr := os.Stat(input.Cache); !os.IsNotExist(statErr) {

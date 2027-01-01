@@ -32,7 +32,7 @@ Task 전방 move·anchor의 순서, preview 무변경·UUID/과거 조회, direc
 실행 전 실패·outage·완료 재생, project 확정 실패의 상태 조회 안내도 검사한다.
 `request_recovery_fixture.py`는 TOML 오류·삭제 후 완료 결과 재생/요청 조회,
 설정 삭제 상태의 frozen readiness 완료, proxy 배치 확정 실패의 같은 child ID,
-capture별 실제 status/logs 안내 실행과 인증된 실제 Dashboard HTTP 재시도를 검사한다.
+capture별 실제 status/logs 안내 실행을 검사한다.
 이전 v0.36.3 바이너리에는 설정 오류 후 process 재생에서 실패하는 음성 대조를 실행한다.
 같은 fixture가 기존 Unix·Windows·WSL lane에서 실행되고 evidence marker를 확인한다.
 Unix·WSL2에서는 TERM 유예 중 독립 시작을 3회 측정하고 B 시작이 A 종료보다
@@ -260,7 +260,7 @@ devtools run test:installed
 # 설치·업데이트 시나리오
 devtools run test:installed install
 
-# 작업 관리·인계·대시보드 시나리오
+# 작업 관리·인계 시나리오
 devtools run test:installed tasks
 
 # 환경 진단·명령 실행 전 필수 조건 시나리오
@@ -317,7 +317,7 @@ devtools run test:installed --list
 release와 사용자 데이터가 자동으로 삭제된다. secret을 사용하는 시나리오는 명시
 passphrase vault를 준비하며 native keyring을 변경하지 않는다. 테스트가 만든 키 세션은
 해당 private endpoint의 OS 사용자와 challenge를 확인한 value-free control로 종료한다. 시나리오가 실패해도 runner가 격리 HOME에서
-시작한 proxy, dashboard, managed process를 정리한 뒤 임시 데이터를 삭제한다.
+시작한 proxy, managed process를 정리한 뒤 임시 데이터를 삭제한다.
 
 각 시나리오는 진행 로그를 즉시 출력한다. 180초 안에 끝나지 않으면 해당 시나리오의
 이름과 제한 시간을 stderr에 출력하고, 관리 프로세스를 정리한 뒤 종료 코드 124로
@@ -352,8 +352,6 @@ Actions에서 검증하며, Unix의 verify/run.py·HOME/XDG 격리·POSIX shell 
 - scripts/test-windows-product.py는 같은 job의 실제 candidate ZIP을 설치해 alias,
   값·secret·task, project/proxy/restart/stop, CA 검증 TLS와 암호화 profile 전송을 확인한다.
   private state는 DEVTOOLS_ISOLATED_ROOT에 분리한다. typed pending만 같은 UUID로 재개한다.
-- 실제 packaged CLI와 Chromium으로 로그인·값 수정·reload·CLI 확인·401/403을 검증한다.
-  CLI/Node/browser CPU를 구분하고 ARM64 위 x64 browser 에뮬레이션도 그대로 기록한다.
 - release-assets에는 해당 native job에서 검증한 Windows ZIP을 checksum 대조 후 그대로 포함한다.
   focused dispatch는 진단용이며 full 최종 gate를 대체하지 않는다.
   결과는 `windows-platform-{arch}-{lane}` artifact에 보관한다. installer lane은
@@ -474,4 +472,4 @@ job에서 계속 수행한다.
 파일 권한, HTTPS 다운로드, 신호 전달을 검증한다. `proxies`는 두 worktree의 route,
 404·502·503 응답, WebSocket, 동적 port 변경, daemon 재시작과 listener reservation을
 검증한다. `tasks`는 명세·계획·검증 등록, 동시 점유, worktree 공유, 체크포인트·인계·완료
-재시도, dashboard의 일회용 링크·세션·종료를 검증한다.
+재시도를 검증한다.

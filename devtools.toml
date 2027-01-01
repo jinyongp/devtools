@@ -4,10 +4,6 @@ profile = "devtools"
 exec = ["./scripts/project", "build-cli"]
 inject = false
 
-[commands."dev:dashboard"]
-exec = ["./scripts/project", "dashboard"]
-inject = false
-
 [commands."fmt:go"]
 exec = ["gofmt", "-w", "cmd", "internal", "scripts", "skills", "perf"]
 inject = false
@@ -26,14 +22,6 @@ inject = false
 
 [commands."test:go-lane"]
 exec = ["./scripts/project", "test-go-lane"]
-inject = false
-
-[commands."check:dashboard"]
-exec = ["./scripts/project", "dashboard-check"]
-inject = false
-
-[commands."test:dashboard-browser"]
-exec = ["corepack", "pnpm", "exec", "playwright", "test", "scripts/dashboard-browser.spec.mjs", "--workers=1", "--reporter=line"]
 inject = false
 
 [commands."check:skill-discovery"]

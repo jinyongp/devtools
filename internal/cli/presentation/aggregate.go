@@ -16,7 +16,7 @@ func aggregateDiagnosisView(data map[string]any) cliui.Document {
 		issue, _ := value.(map[string]any)
 		issueSections[text(issue["section"])] = true
 	}
-	for _, key := range []string{"platform", "vault", "profiles", "ports", "processes", "proxy", "dashboard", "backup", "network", "external_executions"} {
+	for _, key := range []string{"platform", "vault", "profiles", "ports", "processes", "proxy", "backup", "network", "external_executions"} {
 		section, ok := data[key].(map[string]any)
 		if !ok {
 			continue
@@ -50,11 +50,6 @@ func aggregateDiagnosisView(data map[string]any) cliui.Document {
 			case "proxy":
 				if state := text(section["state"]); state != "" {
 					label, role = inventoryState(state)
-				}
-			case "dashboard":
-				label, role = "Stopped", cliui.Primary
-				if section["running"] == true {
-					label, role = "Running", cliui.Info
 				}
 			case "backup":
 				if section["configured"] == false {

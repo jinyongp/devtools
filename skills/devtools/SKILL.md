@@ -34,7 +34,6 @@ Use this skill alongside the source-work workflow. Do not create task records me
 
 - Windows/WSL execution, installation, shell or host changes: also read [platforms.md](references/platforms.md).
 - JSON bodies, output parsing, replay or protocol compatibility: read [contracts.md](references/contracts.md).
-- Visual management only: discover `dashboard`; return its login link privately. The session can modify all profiles.
 
 ## Discover the installed contract
 
@@ -77,5 +76,5 @@ Use this skill alongside the source-work workflow. Do not create task records me
   that ID explicitly. If the entire response could be lost, save an explicit UUID
   before execution. Inspect current state separately and retain bound recovery IDs.
 - Refresh stale revisions/previews before a new decision. Stop blind retries on missing permissions, conflicting ownership or unknown execution outcomes.
-- Keep secrets in stdin/private files. Omit task contexts, dashboard links, credentials and unfiltered historical logs from shared evidence.
+- Keep secrets in stdin/private files. Omit task contexts, credentials and unfiltered historical logs from shared evidence.
 - Remedies suggest actions; they do not authorize unrelated installation, host changes, external exposure or data replacement.

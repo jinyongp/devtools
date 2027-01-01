@@ -122,7 +122,7 @@ redaction 한도는 limit_kind와 실패 지점의 observed/limit를 제공한�
 전체 argv/env/PATH, secret·body 원문, private storage의 전체 경로, 토큰·session/context 권한,
 도구 stdout/stderr와 installer 예외 원문을 자동 diagnostic에 복사하지 않는다.
 공개 source 파일을 사용자가 명시 조회하는 config inspect와 자동 오류 projection을 구분한다.
-새 도메인 facts는 schema와 domain allowlist를 먼저 갱신한다. dashboard가 raw details를 임의로 렌더링하지 않는다.
+새 도메인 facts는 schema와 domain allowlist를 먼저 갱신한다.
 기존 storage domain/resource/numeric reason도 공통 facts로 옮겨 보존하고 UI와 같이 전환한다.
 
 ## 입력 오류·도움말
@@ -319,7 +319,7 @@ PATH/PATHEXT나 executable이 실제 미해결 binding에 의존할 때만 종�
 - backup/profile/import가 입력 파일 역할과 safe I/O reason을 구분한다.
 - values/vault/task가 원문 값 없이 scope·revision·관련 resource와 다음 조회를 제공한다.
 - installer/update가 typed stage와 OS reason을 보존하고 raw stderr나 예외를 덤프하지 않는다.
-- diagnostics와 dashboard가 동일 public diagnostic을 소비하고 저장소 전용 allowlist로 다른 도메인의 안내를 지우지 않는다.
+- diagnostics는 다른 명령과 동일한 public diagnostic을 사용하고 저장소 전용 allowlist로 다른 도메인의 안내를 지우지 않는다.
 - 모든 remedy argv를 실제 command schema와 대조한다. required input은 자동 값으로 채우지 않는다.
 - doctor/run/process/project의 같은 입력은 같은 필수 검사 판정을 갖는다.
   foreground/managed와 caller 환경, passive/실제 인증의 차이는 scope와 unknown reason으로 드러낸다.

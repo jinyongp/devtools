@@ -33,7 +33,6 @@ on:
       - internal/cli/docker_*.go
       - internal/ca/**
       - internal/entrance/**
-      - internal/dashboard/**
       - internal/proxy/**
       - examples/docker/**
       - verify/docker_mode_*
@@ -209,12 +208,11 @@ jobs:
           test -z "$failed" || { echo "::error::Failed:$failed"; exit 1; }
       # A browser drops its connections when a container network changes, so
       # the browser checks run alone.
-      - name: Accept HTTPS, hot updates and the dashboard in a browser
+      - name: Accept HTTPS and hot updates in a browser
         if: matrix.lane == 'services'
         timeout-minutes: 10
         run: |
-          python3 -B verify/docker_mode_gateway.py --image "$IMAGE" \
-            --screenshot "$RUNNER_TEMP/evidence/dashboard.png" | tee "$RUNNER_TEMP/evidence/gateway.json"
+          python3 -B verify/docker_mode_gateway.py --image "$IMAGE" | tee "$RUNNER_TEMP/evidence/gateway.json"
       - name: Accept two projects behind one shared HTTPS entrance
         if: matrix.lane == 'entrance'
         timeout-minutes: 10

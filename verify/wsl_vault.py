@@ -95,14 +95,14 @@ def main():
         reliability_result=json.loads(output)
         if reliability_result.get('result')!='pass' or reliability_result.get('binary_identity',{}).get('commit')!=args.commit:
             raise RuntimeError('Actual WSL reliability journey failed')
-        if reliability_result.get('diagnostic_schema',{}).get('protocol_version')!=31 or reliability_result['diagnostic_schema'].get('validated',0)<1:
+        if reliability_result.get('diagnostic_schema',{}).get('protocol_version')!=32 or reliability_result['diagnostic_schema'].get('validated',0)<1:
             raise RuntimeError('Actual WSL diagnostic schema evidence missing')
         if reliability_result.get('reference_schema')!={'validated':7,'format_assertions':[False,True]} or not {'actual_terminal_edit_reference_location','actual_terminal_doctor_reason_recovery'} <= set(reliability_result['checks']):
             raise RuntimeError('Actual WSL reference schema or reason-specific PTY evidence missing')
         if reliability_result.get('operations',{}).get('result')!='pass' or len(reliability_result['operations'].get('lock_samples',[]))!=3:
             raise RuntimeError('Actual WSL ordering, terminal replay or TERM contention evidence missing')
-        if reliability_result.get('request_recovery',{}).get('result')!='pass' or 'live_dashboard_authenticated_replay_preserves_profile_boundary' not in reliability_result['request_recovery'].get('checks',[]):
-            raise RuntimeError('Actual WSL request recovery, proxy terminal or Dashboard evidence missing')
+        if reliability_result.get('request_recovery',{}).get('result')!='pass':
+            raise RuntimeError('Actual WSL request recovery or proxy terminal evidence missing')
         report['cli_reliability']=reliability_result
         report['checks_passed'] = True
     finally:

@@ -19,8 +19,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.parse
-import urllib.request
 import uuid
 from dataclasses import asdict, dataclass
 
@@ -30,7 +28,7 @@ from process_history import execution_records
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 from cli_json import json_argv, json_environment
-GROUPS = ("cli", "project", "values", "tasks", "backup", "process", "proxy", "dashboard", "discovery")
+GROUPS = ("cli", "project", "values", "tasks", "backup", "process", "proxy", "discovery")
 GIT_ENV = (
     "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX", "GIT_CONFIG", "GIT_CONFIG_COUNT",
@@ -128,12 +126,11 @@ class Fixture:
             if item["state"] in ("running", "starting", "unknown"):
                 self.cli("process", "stop", item["id"], "--request-id", str(uuid.uuid4()))
         self.cli("proxy", "stop", "--request-id", str(uuid.uuid4()))
-        self.cli("dashboard", "stop")
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             active = [item for item in execution_records(self.cli, protocol)
                       if item["state"] in ("running", "starting", "unknown")]
-            if not active and not self.cli("proxy", "status")["item"]["running"] and not self.cli("dashboard", "status")["item"]["running"]:
+            if not active and not self.cli("proxy", "status")["item"]["running"]:
                 if self.info.get("vault_control"):
                     execute([self.info["vault_control"], str(self.root / "data" / "devtools" / "vault")], env=self.env, timeout=15)
                 return
@@ -159,17 +156,6 @@ class Fixture:
             self.info["process_id"] = item["id"]
         if name == "proxy":
             self.cli("proxy", "start", "--port", self.info["proxy_port"], "--request-id", str(uuid.uuid4()))
-        if name == "dashboard":
-            link = self.cli("dashboard")["item"]["url"]
-            parsed = urllib.parse.urlsplit(link)
-            origin = f"{parsed.scheme}://{parsed.netloc}"
-            token = urllib.parse.parse_qs(parsed.fragment)["token"][0]
-            request = urllib.request.Request(origin + "/session", data=json.dumps({"token": token}).encode(),
-                                             headers={"Origin": origin, "Content-Type": "application/json"})
-            # Explicitly bypass host proxy settings for private loopback traffic.
-            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=10) as response:
-                session = json.load(response)["token"]
-            self.info.update(dashboard_origin=origin, dashboard_session=session)
 
     def prepare(self, case):
         if case.reset:
@@ -347,16 +333,6 @@ def cases_for(fixture, catalog):
     curl = ["curl", "--noproxy", "*", "--fail", "--silent", "--show-error", "--max-time", "10"]
     add("proxy", "http", [], service="proxy", command="proxy HTTP", argv=[*curl, "--header", "Host: bench.perf.localhost",
                                                                           f"http://127.0.0.1:{info['proxy_port']}/"])
-    add("dashboard", "start", ["dashboard"], reset=True, command="dashboard")
-    add("dashboard", "reuse", ["dashboard"], service="dashboard", command="dashboard")
-    add("dashboard", "status", ["dashboard", "status"], service="dashboard", command="dashboard status")
-    for name, path in [("page", "/"), ("profiles", "/api/profiles"),
-                       ("values", "/api/values?profile=perf"), ("processes", "/api/processes?profile=perf"),
-                       ("workstreams", "/api/query?profile=perf&command=workstream%20list"),
-                       ("task-list", "/api/query?profile=perf&command=list"),
-                       ("task-context", f"/api/query?profile=perf&command=context&id={task_id}")]:
-        add("dashboard", name, [], service="dashboard", command="Dashboard HTTP",
-            argv=[*curl, "--header", "Authorization: Bearer {dashboard_session}", "{dashboard_origin}" + path])
     for command in catalog["commands"]:
         name = command["name"] if isinstance(command, dict) else command
         if isinstance(name, list):
@@ -366,12 +342,11 @@ def cases_for(fixture, catalog):
 
 
 def resolved_case(case, info):
-    # Substitute only explicitly defined placeholders; literal child braces survive.
+    # Substitute only the defined placeholder; literal child braces survive.
     argv = []
     for argument in case.argv:
-        for key in ("process_id", "dashboard_session", "dashboard_origin"):
-            if "{" + key + "}" in argument:
-                argument = argument.replace("{" + key + "}", str(info[key]))
+        if "{process_id}" in argument:
+            argument = argument.replace("{process_id}", str(info["process_id"]))
         argv.append(argument)
     return Case(case.name, case.group, argv, case.commands, case.reset, case.service, case.changed)
 
@@ -635,7 +610,7 @@ def main():
                    "discovery_commands": sorted(discovered_commands),
                    "discovery_only_commands": sorted(discovered_commands - selected_commands),
                    "unmeasured_commands": sorted(set(names) - selected_commands - discovered_commands),
-                   "limits": ["HTTP measurements include curl startup; browser rendering is not measured.",
+                   "limits": ["HTTP measurements include curl startup.",
                               "Network updates, interactive editors, destructive lifecycle variants and migration are discovery-only.",
                               "Projects/proxy routes: one; use devtools run perf:go for the 1/50/200-project resolver matrix."]})
         summary["complete"] = True

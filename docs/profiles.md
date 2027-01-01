@@ -96,7 +96,7 @@ snapshot을 만들기 전에 즉시 `output_exists`로 실패하고 기존 파�
 
 생성된 `.age` 파일 하나만 대상 기기로 복사합니다. archive에는 변수·secret·env와
 task/workstream/validation 데이터가 들어갑니다. `devtools.toml`, port 할당, instance 연결,
-실행 중 process, dashboard 세션은 이동하지 않습니다. 프로젝트 파일은 Git 등 기존 방식으로
+실행 중 process는 이동하지 않습니다. 프로젝트 파일은 Git 등 기존 방식으로
 별도 준비하세요.
 
 ### 전송 암호의 비용 제한
@@ -206,7 +206,7 @@ protocol 22의 일반 조회·변경은 현재 저장 형식만 사용합니다.
 secret 전환은 이미 열린 vault 키가 있어야 합니다. 보호 방법을 선택하지 않았거나 vault가 잠겼으면
 업데이트는 실행파일 설치와 미완료 storage 결과를 나눠 보고합니다. 명시적으로 `vault init` 또는
 unlock한 뒤 doctor를 재실행하세요. Doctor는 보호 방법을 선택하거나 인증창을 띄우지 않습니다.
-전환 전에 같은 저장소의 CLI·dashboard 등 writer를 함께 업데이트하고,
+전환 전에 같은 저장소를 쓰는 CLI를 모두 함께 업데이트하고,
 기존 자료와 복구 가능한 암호화 백업을 보존하세요. 자세한 순서는 [전환 안내](secret-protection.md#기존-저장소를-전환하기)를 따릅니다.
 
 이 전환이 한 번 발생한 데이터 디렉터리를 **구버전 devtools binary가 다시 쓰는 in-place downgrade는

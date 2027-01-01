@@ -29,19 +29,16 @@ type GatewayRoute struct {
 
 // GatewayView is what the gateway serves for one request.
 type GatewayView struct {
-	DashboardHost string
-	Routes        []GatewayRoute
+	Routes []GatewayRoute
 	// Local is set when the host publishes the gateway only on loopback, so
 	// every visitor is on that host or on the project network. Others do not
 	// learn service names from an error page.
 	Local bool
 }
 
-// Gateway serves the Compose proxies and the dashboard of one Docker mode
-// project over HTTPS.
+// Gateway serves the Compose proxies of one Docker mode project over HTTPS.
 type Gateway struct {
 	View      func(context.Context) (GatewayView, *protocol.Error)
-	Dashboard http.Handler
 	Authority *ca.Authority
 	// Shared returns the certificate another authority signed for a served
 	// host, or nil for one that Authority signs. It may be nil.
@@ -85,7 +82,7 @@ func (g *Gateway) certificate(hello *tls.ClientHelloInfo) (*tls.Certificate, err
 		}
 		return nil, e
 	}
-	if host == "" || host != view.DashboardHost && view.route(host) == nil {
+	if view.route(host) == nil {
 		return nil, errors.New("inactive TLS route")
 	}
 	if g.Shared != nil {
@@ -114,10 +111,6 @@ func (g *Gateway) ServeHTTP(response http.ResponseWriter, request *http.Request)
 	view, e := g.View(request.Context())
 	if e != nil {
 		writeProxyError(response, request, proxyErrorPage{Status: http.StatusServiceUnavailable, Title: "Route unavailable", Description: "The gateway could not read the project's routes.", Action: "Fix the condition the check reports, then reload.", CommandTitle: "Check Docker mode", CommandContext: gatewayContext, Commands: g.command("docker", "serve", "check")})
-		return
-	}
-	if host == view.DashboardHost {
-		g.Dashboard.ServeHTTP(response, request)
 		return
 	}
 	route := view.route(host)

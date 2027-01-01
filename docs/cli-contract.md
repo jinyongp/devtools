@@ -16,7 +16,7 @@ JSON 형식·오류·protocol 전환은 [CLI 출력 계약](cli-output.md)을 �
 
 ## 사용 목적
 
-devtools는 개인용 개발 도구를 하나의 CLI로 제공한다. macOS, Linux, WSL 및 Windows 네이티브에서 에이전트가 CLI로 사용하고, 사용자는 선택적으로 dashboard에서 같은 데이터를 관리한다. Windows OS trust/untrust는 대화형 확인이 필요하며 [Windows 지원 한계](windows.md)를 따른다.
+devtools는 개인용 개발 도구를 하나의 CLI로 제공한다. macOS, Linux, WSL 및 Windows 네이티브에서 사용자와 에이전트가 같은 CLI로 같은 데이터를 관리한다. Windows OS trust/untrust는 대화형 확인이 필요하며 [Windows 지원 한계](windows.md)를 따른다.
 
 프로젝트는 일반 환경변수를 읽고 기존 실행 명령을 유지한다. devtools는 프로젝트 명령을 호출하는 앞단의 실행 진입점이다. `package.json`이나 기존 task runner의 명령은 독립적으로 실행할 수 있고, 에이전트는 `devtools.toml`에 정의한 이름 또는 직접 지정한 명령으로 실행한다.
 
@@ -127,7 +127,7 @@ local의 덮어쓰기 값을 제거하면 공통 값이 다시 적용된다. `un
 원래 요청의 재시도에는 `--request-id ID`를 지정한다. 먼저 `values revision`
 으로 profile 전체의 불투명한 편집 revision을 조회한다. 이 토큰은 값 사용 권한이 아니다.
 guard 없는 기존 호출은 기존 입력·출력과 변경 동작을 유지하지만, 호출자가 관측한
-과거 상태를 기준으로 한 편집 의도까지 검사하지는 않는다. CLI와 dashboard의
+과거 상태를 기준으로 한 편집 의도까지 검사하지는 않는다. 모든
 writer는 같은 저장소 revision과 commit 경합 검사를 사용한다.
 
 ```sh
@@ -171,8 +171,7 @@ dotenv도 raw 입력이 이 상한을 넘으면 거절된다. 초과 입력을 �
 읽은 하한(limit+1)이며 파일 stat 크기와 구분한다. 취소 시 OS stdin·파일·io.Pipe처럼
 닫을 수 있는 입력은 닫아서 읽기를 끝낸다. 임의 blocking non-Closer를 제공하는
 embedding host는 해당 읽기를 종료할 책임이 있다. 저장 문서의 기존 합산 한도도 유지한다.
-dashboard의 유효 값 유지/skip 동작은 별개다. `--dry-run`은 receipt를 만들지 않으므로
-같은 UUID로 실제 apply를 할 수 있다. 실제 저장 뒤에는 preview를 포함한 입력 변경에 새 ID가 필요하다.
+`--dry-run`은 receipt를 만들지 않으므로 같은 UUID로 실제 apply를 할 수 있다. 실제 저장 뒤에는 preview를 포함한 입력 변경에 새 ID가 필요하다.
 
 명령 schema는 정적인 옵션 충돌·동반 필수 조건과 TCP 포트 1..65535를 검증한다.
 옵션 규칙은 실행 검사·schema·help에서 같은 조건과 설명을 사용한다. 정적 충돌은
@@ -189,7 +188,7 @@ schema의 duration 패턴은 문법만 검사하며, 수치 overflow와 양수 �
 일반 task cursor의 캐시는 단일 v2 파일에 작은 header, 고정 폭 index와 32-item
 JSON chunk를 저장한다. 후속 페이지는 필요한 chunk만 읽고 원래 revision·필터·순서를
 유지한다. 공개 `token:offset` 형식과 30분 TTL은 같다. 기존 v1 캐시는 TTL 안에서
-계속 읽는다. 이전 실행 파일이 새 캐시를 거절하면 새 조회를 시작한다. graph/dashboard
+계속 읽는다. 이전 실행 파일이 새 캐시를 거절하면 새 조회를 시작한다. graph
 캐시 형식은 유지하며 cleanup은 만료 캐시의 raw 파일을 그대로 보관·복원한다.
 
 ### secret 자동 생성
@@ -441,10 +440,9 @@ profile ID·저장 세대·keyset을 새로 만든다. bundle은 동일 사용�
 
 `command list/inspect`의 `item.selection` 또는 `items[].selection`은 command →
 project → all 순서로 정한 선택이다. `command inspect`는 최상위 `values`에 현재
-입력을 덧붙인다. `process status`도 최상위 `values`를 반환한다. `process list`와
-대시보드의 `/api/processes`는 선택한 페이지의 안전한 요약만 반환하며 과거 실행의
-값 payload를 열지 않는다. 대시보드에서 펼친 단일 실행의 `/api/process`와
-`process status`에서 값 상태를 확인한다. record의
+입력을 덧붙인다. `process status`도 최상위 `values`를 반환한다. `process list`는
+선택한 페이지의 안전한 요약만 반환하며 과거 실행의 값 payload를 열지 않는다.
+값 상태는 `process status`에서 확인한다. record의
 `input_version`은 실제 준비한 payload의 안전한 메타데이터이며 이전 실행에는
 없을 수 있다. 과거 실행의 `selection`과 현재 `values.current.spec.selection`은
 다를 수 있다. 현재 선택에는 실행 때 명시한 bundle/env override를 계속 적용한다.
@@ -891,7 +889,7 @@ var·sec 목록의 `items`와 var 조회의 `metadata`에는 `key`, `kind`, `sou
 | `docker_control_unavailable` | `docker serve check`에서 `docker-control`이 응답하지 않고 실패 조건 기록도 없음(제어 채널 미준비); remedies의 `docker compose -p PROJECT logs docker-control` 실행. `project`·`run` 요청을 보낸 뒤 응답 없이 끊기면 `effects`가 `unknown`, `retry`가 `inspect_first`이며 메시지가 같은 요청을 이어 가거나 작업 상태를 확인할 명령을 알림 |
 | `docker_service_refused` | 서비스 소켓이 연결을 효과 전에 거절함: 이미지 사용자(UID 1000)가 아닌 실행(`details.reason` `peer_rejected`, remedies는 `--user` 없이 다시 확인)이나 다른 Compose 프로젝트의 제어 채널(`project_mismatch`) |
 | `docker_condition_failed` | 엔진 소켓 미마운트, 소켓 그룹 권한, Engine API 1.48 미만, 작업공간 파일 읽기, `devtools.toml`·Compose 모델 거절 중 깨진 조건 하나; `details.reason`이 조건, `facts.observed`가 감지 값, `facts.state`가 `live` 또는 응답하지 않는 제어 서비스의 마지막 기록(`recorded`)이며 remedies에 설정을 바꾼 뒤 실행할 명령 하나가 있음. Docker 모드의 `project`·`run` 요청이 같은 조건(엔진 미응답 `engine_unreachable` 포함)에서 멈출 때도 같은 형식 |
-| `docker_mode_unavailable` | Docker 모드에서 제공하지 않는 동작(`dashboard stop`); remedies의 `docker compose stop devtools`를 호스트에서 실행 |
+| `entrance_unused` | 공유 HTTPS 입구를 켰지만 `devtools.toml`에 Compose proxy가 없어 내보낼 CA가 없음; proxy를 추가한 뒤 다시 실행 |
 | `host_command_in_docker_mode` | Docker 모드 `devtools` 서비스 안에서 Compose 대상이 아닌 명령을 지정함; remedies의 호스트 `devtools ...` 명령을 호스트에서 실행 |
 | `docker_start_held` | Docker 모드 `run`에서 기록 없는 컨테이너의 이름·별칭 겹침, 사라진 기록 볼륨, 준비되지 않은 의존 서비스로 시작을 보류함; remedies의 `docker container rm -f -v ID`, `... project up SERVICE --new-volume VOLUME` 또는 의존 서비스 로그 명령 하나. `project up`·`restart`는 `project_operation_failed`로 끝나며 `details.causes`의 항목이 같은 코드와 명령을 가짐 |
 | `docker_start_failed` | Docker 모드 `run`에서 이미지 없음, 엔진의 생성·시작 거절, 소스 복사 실패, 준비 실패로 서비스나 작업을 시작하지 못함; `project up`·`restart`는 `project_operation_failed`로 끝나며 `details.causes`의 항목이 같은 코드와 명령을 가짐 |
@@ -915,5 +913,5 @@ Windows는 현재 사용자·SYSTEM, AppContainer에서는 해당 컨테이너 S
 [정의한 출력 경로](output-protection.md)에 적용된다. 앱 파일·네트워크·임의 변환이나
 같은 사용자 권한의 의도적인 접근을 막는 sandbox는 아니다.
 
-실행에 전달된 입력과 변경 대기·자동 교체 상태는 [프로세스 관리](processes.md#값-변경-알림과-자동-반영)를,
-응답 필드의 의미는 [관리 API 계약](management-api-contract.md#값-변경-관찰과-자동-교체)을 따른다.
+실행에 전달된 입력과 변경 대기·자동 교체 상태, 응답 필드의 의미는
+[프로세스 관리](processes.md#값-변경-알림과-자동-반영)를 따른다.

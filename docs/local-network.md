@@ -91,8 +91,7 @@ worker를 함께 선택할 수 있다. 여러 route가 같은 served port를 참
 전환하려면 stop 뒤 새 start/up 요청을 사용한다. restart와 값 변경 자동 restart도 기존
 모드를 상속하며 network-on 실행은 disabled 상태를 존중한다. 구 UUID는 과거 계약으로
 재현한다. 새 요청은 준비 모드와 대상을 고정하므로 모드 변경에는 새 UUID가 필요하다.
-조회·doctor와 Dashboard 시작은 네트워크를 자동 준비하지 않는다. Dashboard의 proxy 실행
-재시작은 CLI에서 수행한다.
+조회와 doctor는 네트워크를 자동 준비하지 않는다.
 
 ## listener와 HTTPS
 
@@ -137,8 +136,7 @@ listener 주소를 `127.0.0.1:80`, `127.0.0.1:443`으로 설정한다.
 Linux setup은 설치 실행 파일에 최소 bind capability를 적용한다.
 실행 중인 daemon은 시작할 때의 권한을 유지한다. setup 전에 시작된 daemon이 있고
 낮은 포트 listener가 설정돼 있으면, 다음 proxy·project 준비가 업그레이드와 같은 방식으로
-daemon을 교체하고 실행 중이던 listener를 복원한다. 이 준비를 하지 않는 dashboard는
-`devtools proxy start --listener NAME`을 안내한다.
+daemon을 교체하고 실행 중이던 listener를 복원한다.
 macOS에서 권한 없이 80/443을 사용하려면 `--http-address 0.0.0.0:80
 --https-address 0.0.0.0:443`을 명시한다. wildcard socket에서도 공유하지 않은 route는
 loopback 요청만 허용한다. 낮은 포트의 `127.0.0.1` 등 특정 주소 bind는 권한이 필요하며
@@ -188,7 +186,7 @@ devtools proxy hosts status
 
 중단된 작업이 있으면 현재 파일이 변경 전인지, 변경 후인지, 외부 편집으로 달라졌는지
 표시한다. 원래 대상이나 프로젝트가 삭제된 뒤에도 데이터 저장소에서 조회할 수 있다.
-미완료 매핑에 영향을 받는 라우트는 `proxy list`, `proxy env`, Dashboard에서 원인을
+미완료 매핑에 영향을 받는 라우트는 `proxy list`, `proxy env`에서 원인을
 확인할 수 있다. 공용 파일에 소유권과 매핑이 확인되는 다른 라우트는 계속 서비스한다.
 
 자동화에서는 `devtools --format json proxy hosts status`가 제공하는 `next_actions.argv`를 같은
@@ -335,8 +333,6 @@ macOS untrust는 해당 CA의 불신 기록을 남기고 키체인의 인증서�
 inactive 선언만으로 CA를 영구 유지하지 않는다. isolated root의 공유 OS untrust는 차단한다.
 backup/profile transfer는 CA·인증 key·exposure session·host mapping·실행 상태를 옮기지 않는다.
 
-dashboard의 Processes 화면은 listener·route URL·TLS·공유 상태와 선택 listener start/stop,
-exposure stop을 제공한다. hosts 준비와 proxy 모드 restart는 initiating CLI를 안내한다.
 전체 계약은 [network design](network-design.md)을 참고한다.
 provider 문서: [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/),
 [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve).

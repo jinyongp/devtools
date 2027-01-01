@@ -120,7 +120,7 @@ func (e *Editor) RemoveEnv(env string) (bool, *protocol.Error) {
 	}
 	return changed, nil
 }
-func (e *Editor) hydrate(input map[string]string, env string, skipInherited bool) *protocol.Error {
+func (e *Editor) hydrate(input map[string]string, env string) *protocol.Error {
 	for name := range input {
 		if err := e.ctx.Err(); err != nil {
 			return VaultError(e.ctx, err)
@@ -128,12 +128,6 @@ func (e *Editor) hydrate(input map[string]string, env string, skipInherited bool
 		entry, ok := e.state.Keys[name]
 		if !ok || entry.Kind != Secret {
 			continue
-		}
-		if skipInherited {
-			_, local := entry.Envs[env]
-			if entry.Common != nil || local {
-				continue
-			}
 		}
 		value, exists, err := e.mutation.Value(name, env)
 		if err != nil {
@@ -153,7 +147,7 @@ func (e *Editor) PlanImport(input map[string]string, variables []string, env str
 	if err := e.state.CheckEnv(env); err != nil {
 		return nil, false, err
 	}
-	if err := e.hydrate(input, env, false); err != nil {
+	if err := e.hydrate(input, env); err != nil {
 		return nil, false, err
 	}
 	return e.state.PlanImport(input, variables, env, overwrite)
@@ -178,32 +172,6 @@ func (e *Editor) Import(input map[string]string, variables []string, env string,
 		changed = changed || updated
 	}
 	return items, changed, nil
-}
-func (e *Editor) batchImport(input map[string]string, variables []string, env string, overwrite, apply bool) ([]ImportItem, bool, *protocol.Error) {
-	if err := e.state.CheckEnv(env); err != nil {
-		return nil, false, err
-	}
-	if err := e.hydrate(input, env, !overwrite); err != nil {
-		return nil, false, err
-	}
-	items, applicable, err := e.state.batchImport(input, variables, env, overwrite, false)
-	if err != nil {
-		return nil, false, err
-	}
-	if apply && !applicable {
-		return items, false, protocol.NewError("import_conflict", "Keep the existing kinds for conflicting keys.", 3, map[string]any{"items": items})
-	}
-	if apply {
-		for _, item := range items {
-			if item.Action == "skip" || item.Action == "unchanged" {
-				continue
-			}
-			if _, err := e.Set(item.Kind, item.Key, env, input[item.Key]); err != nil {
-				return nil, false, err
-			}
-		}
-	}
-	return items, applicable, nil
 }
 func (e *Editor) bundle(c Change) (bool, error) {
 	b := c.Bundle

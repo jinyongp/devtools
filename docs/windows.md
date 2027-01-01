@@ -79,7 +79,7 @@ An existing external `dvt` is preserved and reported as `skipped_conflict`.
 | Excluded | Windows 10, Windows 11 24H2 or older, the special 26H1 release, LTSC/IoT/Insider, 32-bit Windows, and self-hosted runner operation; future OS versions are not automatically supported |
 | Unverified | Actual-PC UAC, browser trust, terminal closure and observed installation; the full OS/CPU matrix; final WSL2/Windows browser networking; live provider accounts and LAN |
 
-ARM64 CLI and Node.js run natively; Chromium coverage uses x64 emulation. Actions
+ARM64 CLI and Node.js run natively. Actions
 success does not establish actual-PC coverage for every supported OS/CPU combination.
 
 <a id="저장소와-프로세스"></a>

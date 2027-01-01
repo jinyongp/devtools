@@ -122,14 +122,14 @@ These local-filesystem fixtures do not simulate a slow filesystem or wire latenc
 devtools run perf:all tasks values --sizes 10,100,1000
 devtools run perf:all tasks --case workstream --body-kib 1,64,256 --sizes 10
 devtools run perf:all tasks --case context --sizes 1 --histories 1000,10000,100000
-devtools run perf:all process proxy dashboard --sizes 10
+devtools run perf:all process proxy --sizes 10
 devtools run perf:all discovery --sizes 10
 devtools run perf:all tasks --case workstream --sizes 10,100 --attach-tasks \
   --completed-workstreams 0,10,100 --body-kib 1,64,256
 ```
 
-Groups are `cli`, `project`, `values`, `tasks`, `backup`, `process`, `proxy`,
-`dashboard` and `discovery`. `--case` selects names containing the given text.
+Groups are `cli`, `project`, `values`, `tasks`, `backup`, `process`, `proxy`
+and `discovery`. `--case` selects names containing the given text.
 Sizes, extra-history counts, body sizes and completed-workstream counts form a
 Cartesian product. `--completed-workstreams` retains that many synthetic closed
 workstreams, each with spec and plan bodies and no child tasks. The selected
@@ -164,18 +164,16 @@ remain readable and acquire this encoding at the next normal checkpoint. The
 WAL and public history retain the full document text. Older CLI versions can
 recover from the WAL when they do not recognize this disposable snapshot format.
 
-Read cases reuse their fixture during warmup and sampling, including storage and
-Dashboard caches. Mutation cases restore the baseline before **every** warmup
+Read cases reuse their fixture during warmup and sampling, including storage
+caches. Mutation cases restore the baseline before **every** warmup
 and timed run, removing prior changes and request receipts. The same request UUID
 therefore performs a fresh mutation each time. Managed lifecycle cases also stop
 their owned services after each run. Preparation and cleanup are excluded from
 the reported duration. These cases measure execution, JSON/output generation and
 process startup using `--shell=none --output=pipe`.
 
-Dashboard and proxy HTTP cases include curl startup and the response transfer.
-They measure the local server path; browser rendering and interaction require a
-separate browser performance investigation. The proxy HTTP fixture has one
-registered project and backend. Network updates, interactive editors, migrations
+The proxy HTTP case includes curl startup and the response transfer. Its fixture
+has one registered project and backend. Network updates, interactive editors, migrations
 and several destructive lifecycle variants currently have help-discovery coverage
 rather than runtime cases. The coverage file makes these gaps visible.
 
@@ -280,11 +278,10 @@ results and synthetic logs, with 30-day artifact retention.
 Add a `Case` in `cases_for()` in `run.py`, including its canonical commands for
 coverage. Set `reset=True` for a mutation; use `changed=True` when its response
 supports a fresh-change assertion. Declare a service prerequisite for managed
-process, proxy or Dashboard cases. Keep the measured argv as the real CLI or HTTP
-client invocation, so Python orchestration is outside the measurement. Extend the
+process or proxy cases. Keep the measured argv as the real CLI or HTTP client
+invocation, so Python orchestration is outside the measurement. Extend the
 fixture with synthetic data and run a small end-to-end check before comparing
-performance. Session credentials belong only to the private fixture manifest;
-exported command names identify workloads without recording those credentials.
+performance.
 
 ## Protected value fixtures
 

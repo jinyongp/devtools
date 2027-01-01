@@ -3,7 +3,7 @@
 [문서 목록](README.md) · [설치와 첫 실행](../README.ko.md)
 
 `devtools process`는 이름 명령의 foreground 실행과 백그라운드 관리 실행을 각 실행 ID로
-같은 인터페이스에서 조회·제어한다. `process start`는 agent나 dashboard 세션과 별도로 supervisor가 관리하는
+같은 인터페이스에서 조회·제어한다. `process start`는 agent 세션과 별도로 supervisor가 관리하는
 새 실행을 시작한다. 프로젝트 명령의 요구 사항 검사, var/sec/env 주입과 port binding은
 `devtools command run`과 같다.
 Windows에서는 상위 host Job이 종료되면 함께 종료될 수 있다. 실제 PC의 터미널 닫기 동작은
@@ -72,7 +72,7 @@ global backend는 해당 global route의 `proxy env`로 포트를 확인한다.
 정리 여부가 불명확한 기록은 보존한다. 기존 할당이 없으면 호출자의 환경과 설정된 env 파일을
 사용해 고정 포트를 해석한다. 암호화된 프로필 값과 포트 할당은 그대로 유지한다.
 
-실행 응답에는 다음 공통 필드가 있다. CLI JSON, dashboard HTTP, 저장된 요청 조회는
+실행 응답에는 다음 공통 필드가 있다. CLI JSON과 저장된 요청 조회는
 같은 실행 정의를 사용한다. text는 표시 형식이며 자동화는 JSON과 command schema를 사용한다.
 
 | 필드 | 의미 |
@@ -296,7 +296,7 @@ devtools process logs EXECUTION_ID
 
 stdout과 stderr는 합쳐서 마지막 1 MiB까지 보관한다. 새 실행은 실제 전달 secret을 stdout/stderr별로 마스킹한 뒤 저장하며, logs는 JSON의 `content`로 저장된 결과를 반환한다. 설정의 raw 예외도 캡처 저장을 우회하지 않는다. [출력 보호의 범위와 한도](output-protection.md)를 확인한다. 과거 로그는 소급해 보호하지 않으며 알 수 없는 token이나 앱이 만든 파일은 필터 범위 밖이다. 종료 후 7일이 지나면 `logs_expired`를 반환하며 정리 대상이 된다. restart는 로그 설정을 이어받는다.
 
-실행 메타데이터와 인증 정보, 선택적으로 수집한 로그는 전역 데이터의 `processes` 아래에 개인 권한으로 저장한다. dashboard의 Processes 화면은 명령·상태·env·프로젝트를 실행별 한 행으로 보여준다. 표 머리글에서 검색과 상태 필터를 적용하고 이름 명령을 시작·종료·재시작할 수 있다. Details를 펼치면 전체 경로·실행 ID·종료 원인을 확인한다. 캡처 로그는 별도의 확인 동작으로 읽는다. Projects & worktrees를 펼치면 프로젝트별 명령과 포트를 조회할 수 있다.
+실행 메타데이터와 인증 정보, 선택적으로 수집한 로그는 전역 데이터의 `processes` 아래에 개인 권한으로 저장한다.
 
 ## 값 변경 알림과 자동 반영
 
@@ -325,8 +325,19 @@ values_update = "restart"
 바뀌거나 잠겼으면 기존 서버를 유지한다. 시작 뒤 readiness에 실패하면 해당
 상태를 보고하고 저장값을 되돌리지 않는다. 다른 서버의 성공한 실행도 유지한다.
 
-`value_apply`는 요청·성공·실패·일시 정지 상태와 교체 실행 ID를 제공한다.
-실패하면 새 값이 등록돼도 자동 시도를 멈춘다. 성공한 교체도 30초 동안 세 번을
+| 응답 필드 | 의미 |
+| --- | --- |
+| `input_version` | 실행 전에 준비한 입력의 식별 정보. 비밀값을 포함하지 않는다. |
+| `value_watch.state`, `reason`, `updated_at` | 마지막으로 관찰한 변경 상태, 원인과 시각. 종료한 실행에서는 마지막 관찰 결과다. |
+| `value_watch.goal`, `integrity_verified` | 비교한 입력의 식별 정보와 저장 인증 여부. 잠금 등으로 비교할 수 없으면 `goal`이 없다. |
+| `value_apply.state` | 자동 교체 상태. `requested`, `applied`, `failed`, `paused`. |
+| `value_apply.reason`, `updated_at` | 자동 교체 상태의 원인과 관측 시각. |
+| `value_apply.execution_id`, `request_id`, `next_id` | 원래 실행, 고정한 변경 요청, 교체 실행의 ID. 해당할 때 제공한다. |
+| `value_apply.goal` | 적용하려는 입력의 식별 정보. |
+| `auto_origin`, `auto_restarts` | 자동 교체를 시작한 원래 실행과 최근 교체 시각. |
+
+`requested`가 된 뒤 90초 동안 완료를 확인하지 못하면 결과 불명으로 일시 정지하고
+원래 요청 ID를 유지한다. 실패하면 새 값이 등록돼도 자동 시도를 멈춘다. 성공한 교체도 30초 동안 세 번을
 넘으면 멈춘다. 원인을 해결한 뒤 현재 실행에 수동 `process restart` 또는
 `project restart`를 실행하면 새 시도를 시작한다. 응답이나 담당 프로세스가
 사라져 결과를 확인할 수 없을 때도 자동 반복하지 않는다. 저장 성공, 실제 전달,

@@ -53,7 +53,7 @@ bind = { URL = { proxy = "web" } }
 	if _, ok := got.Proxies["api"]; ok || got.Proxies["web"].Port != "web" || got.DockerProxies["api"].Compose.Port != 3000 {
 		t.Fatalf("proxies host=%+v docker=%+v", got.Proxies, got.DockerProxies)
 	}
-	if ingress := got.Ingress.WithDefaults(); ingress.Port != 9443 || !ingress.Shared || ingress.Service != DefaultIngressService || ingress.DashboardHost != DefaultDashboardHost {
+	if ingress := got.Ingress.WithDefaults(); ingress.Port != 9443 || !ingress.Shared || ingress.Service != DefaultIngressService {
 		t.Fatalf("ingress defaults: %+v", ingress)
 	}
 	if got.Compose.SecretEnv["DVT_DB_PASSWORD"] != "DB_PASSWORD" {
@@ -75,7 +75,7 @@ func TestComposeTargetsRejectHostOnlyFields(t *testing.T) {
 		"host proxy binding":              "[commands.x]\ncompose = { service = \"api\" }\nbind = { URL = { proxy = \"web\" } }\n",
 		"host command binds compose":      "[commands.x]\nexec = [\"pnpm\", \"dev\"]\nbind = { URL = { proxy = \"api\" } }\n",
 		"ingress port":                    "[ingress]\nport = 0\n",
-		"ingress host":                    "[ingress]\ndashboard_host = \"Dash.localhost\"\n",
+		"ingress service":                 "[ingress]\nservice = \"a b\"\n",
 		"secret_env name":                 "[compose]\nsecret_env = { DVT = \"not-a-key\" }\n",
 	}
 	for name, extra := range cases {

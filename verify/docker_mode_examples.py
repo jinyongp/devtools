@@ -103,8 +103,8 @@ def web(f):
     get_message = lambda: f.get("/src/message.js")
     expect("Hello from Docker" in get_message(), "the page did not load")
     expect((f.root / "ca.pem").read_text().startswith("-----BEGIN CERTIFICATE"), "ca.pem is not a certificate")
-    shown = f.output["docker compose exec -T devtools dvt dashboard"]
-    expect(f.name in shown and "https://" in shown, "no login link")
+    shown = f.output["docker compose exec -T devtools dvt project status"]
+    expect(f.name in shown and "https://" in shown, "no address")
     f.write("src/message.js", 'export const message = "saved";\n')
     deadline = time.monotonic() + 15
     while "saved" not in get_message():

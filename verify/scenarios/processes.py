@@ -128,9 +128,6 @@ def read(expected):
         time.sleep(.05)
     raise AssertionError("Server response mismatch")
 read("first")
-api("dashboard")
-api("dashboard","stop")
-read("first")
 assert api("process","logs",id,expected=3)["code"]=="logs_disabled"
 broken=config.replace('exec=["python3","server.py"]','exec=["/definitely-not-an-installed-review-executable"]',1)
 (root/"devtools.toml").write_text(broken)

@@ -108,8 +108,7 @@ init을 반복하거나 키를 지우지 말고 기존 상태를 확인한다.
 
 1. 기존 버전에서 복구 가능한 [암호화 백업](backup.md)을 만들고 복구 키를 별도로
    보관한다. 원본 `.env`와 입력 파일도 전환 성공을 확인할 때까지 보존한다.
-2. 같은 데이터 root에 접근하는 CLI·dashboard 등 writer를 vault 지원 빌드로 맞춘다.
-   실행 중인 예전 dashboard는 종료하고 새 빌드로 시작한다. 이미 실행한 앱은
+2. 같은 데이터 root에 접근하는 CLI를 모두 vault 지원 빌드로 맞춘다. 이미 실행한 앱은
    옛 환경을 유지하므로 전환 후 별도로 재시작할 대상을 정한다.
 3. `devtools vault status`를 확인한다. `uninitialized`라면 위의 native 또는 명시
    passphrase 방식으로 한 번 초기화한다. 기존 vault가 있으면 init 대신 unlock을 쓴다.
@@ -173,7 +172,7 @@ Linux/macOS의 준비된 저장소에서 `env list`, `variable list/get`, `secre
 
 이 기능은 현재 소스의 protocol 14에 추가되었다. 설치한 CLI에서
 `devtools schema vault rewrap`을 먼저 확인한다. 기존 vault 지원만으로 보호 변경까지
-제공된다고 가정하지 않는다. Dashboard의 초기 설정·보호 변경은 CLI에서 수행한다.
+제공된다고 가정하지 않는다.
 
 `vault rewrap`은 같은 root key의 보호만 바꾼다. profile의 암호문·논리 값·root ID를
 바꾸지 않는다. `vault status`에서 현재 backend를 확인하고 원래 방식과 대상 방식을
@@ -218,12 +217,7 @@ silent 해제 정책을 따르며 수동 잠금 뒤에는 명시 unlock이 필�
 전달한 앱 환경, 외부 서비스의 token, 과거 백업·키 사본을 회수하지 않는다. 앱 재시작이나
 provider 자격 회전이 필요하면 별도로 수행한다. 백업 전송 암호도 독립적이다.
 
-## Dashboard와 진단
-
-Variables & secrets에서 전역 보호 상태와 lock/unlock을 제공한다. 초기 설정과
-backend 선택은 CLI에서 한다. 암호 입력은 요청 전송 뒤 비우고, 결과 불명 상태에는
-재입력을 요구한다. 접속 URL과 bearer 세션은 모든 profile을 관리할 수 있는 자격이다.
-공개 로그에 남기지 않는다.
+## 진단
 
 `diagnostics`는 `vault.state`, `backend`, `idle_expires_at`,
 `requires_explicit_unlock`을 필요한 경우 포함한다. 잠긴 상태 자체는 검사 실패가

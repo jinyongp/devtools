@@ -163,7 +163,7 @@ func (m Manager) staleBindDaemon(ctx context.Context) string {
 }
 
 // staleDaemonGuidance names the CLI start that replaces a daemon started before
-// proxy setup. Callers without network preparation, such as the dashboard, reach it.
+// proxy setup. Callers without network preparation reach it.
 func (m Manager) staleDaemonGuidance(ctx context.Context, failure *protocol.Error, listener string) *protocol.Error {
 	if failure.Code != "permission_required" {
 		return failure

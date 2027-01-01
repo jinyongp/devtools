@@ -43,7 +43,7 @@ func (a *App) registerCA() {
 			c.Options = []Option{requestIDOption(uuidPattern)}
 		}
 		if action == "export" {
-			c.Options = []Option{{Name: "output", MinLength: 1, Description: "New public CA certificate file; omission returns PEM in JSON."}, {Name: "host", MinLength: 1, Description: "In Docker mode, export the CA that signs this host; omission means the dashboard's host."}}
+			c.Options = []Option{{Name: "output", MinLength: 1, Description: "New public CA certificate file; omission returns PEM in JSON."}, {Name: "host", MinLength: 1, Description: "In Docker mode, export the CA that signs this host; omission means the CA that signs the project's .localhost hosts."}}
 		}
 		c.Run = func(ctx context.Context, streams IO, r Request) (any, *protocol.Error) {
 			store, e := a.caStore()

@@ -20,7 +20,7 @@ var helpSections = map[string][]helpSection{
 		{"Networking & sharing", "port proxy expose"},
 		{"Tasks & coordination", "task"},
 		{"Storage & recovery", "backup cleanup"},
-		{"Inspect & maintain", "dashboard doctor diagnostics version update completion help schema"},
+		{"Inspect & maintain", "doctor diagnostics version update completion help schema"},
 	},
 	"task": {
 		{"Plan & inspect", "list show add update next tree depends impact"},

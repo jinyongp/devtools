@@ -466,9 +466,6 @@ func summaries(s Snapshot) []Summary {
 	}
 	return out
 }
-func (e Engine) Create(ctx context.Context, profile, output, recipientPath string) (CreateResult, *protocol.Error) {
-	return e.CreateWithRecipient(ctx, CreateOptions{Profile: profile, Output: output, RecipientPath: recipientPath})
-}
 func (e Engine) CreateWithRecipient(ctx context.Context, request CreateOptions) (CreateResult, *protocol.Error) {
 	return e.createWithRecipient(ctx, request, false)
 }
@@ -867,13 +864,6 @@ func (e Engine) Import(ctx context.Context, request ImportRequest) (ImportResult
 	return ImportResult{Plan: plan, Source: plan.importData.Source, Target: plan.importData.Target, Diff: plan.importData.Diff}, nil
 }
 
-func (e Engine) Restore(ctx context.Context, path, identityPath, source, target, expected, requestID string, replace bool) (Plan, *protocol.Error) {
-	return e.RestoreArchive(ctx, RestoreOptions{
-		ReadOptions: ReadOptions{Path: path, IdentityPath: identityPath},
-		Source:      source, Target: target, Expected: expected, RequestID: requestID, Replace: replace,
-	})
-}
-
 func (e Engine) RestoreArchive(ctx context.Context, options RestoreOptions) (Plan, *protocol.Error) {
 	defer progress.Begin(ctx, "Decrypting and checking the backup")()
 	plan := Plan{Targets: []Target{}}
@@ -1218,10 +1208,8 @@ func (e Engine) restore(ctx context.Context, request restoreRequest) (Plan, *pro
 		return plan, failure("canceled")
 	}
 	// Query snapshots refer to pre-restore revisions and are regenerated.
-	for _, p := range []string{filepath.Join(e.Cache, "task-queries"), filepath.Join(e.Cache, "dashboard", "queries")} {
-		if err := os.RemoveAll(p); err != nil {
-			return plan, failure("storage_error", err)
-		}
+	if err := os.RemoveAll(filepath.Join(e.Cache, "task-queries")); err != nil {
+		return plan, failure("storage_error", err)
 	}
 	plan.Applied = true
 	if err := maintenance.Replace(e.Data, files); err != nil {

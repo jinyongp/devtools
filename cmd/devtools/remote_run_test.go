@@ -463,6 +463,10 @@ func TestValuesOnAHost(t *testing.T) {
 // TestRemoteCheck tells which hosts are ready.
 func TestRemoteCheck(t *testing.T) {
 	c := newComputers(t)
+	// Git is found like a run finds it, which does not need the login for that.
+	if err := os.WriteFile(filepath.Join(c.server.Home, ".profile"), []byte("PATH=/nowhere\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	var got struct {
 		Data struct {
 			Items []struct {

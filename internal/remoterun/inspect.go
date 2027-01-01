@@ -72,7 +72,14 @@ func (h *host) look() (Inspection, error) {
 	}
 	// The shell can print something first.
 	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
-	return answer, json.Unmarshal([]byte(lines[len(lines)-1]), &answer)
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &answer); err != nil || answer.MissingGit == "" {
+		return answer, err
+	}
+	// An exchange also uses a Git that only this process finds.
+	if version, err := gitsync.Version(ctx); err == nil {
+		answer.Git, answer.MissingGit = version, ""
+	}
+	return answer, nil
 }
 
 // around prints what look wants to know.

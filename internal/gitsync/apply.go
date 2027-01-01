@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jinyongp/devtools/internal/maintenance"
+	"github.com/jinyongp/devtools/internal/platformfs"
 )
 
 // errMoved reports that somebody changed the repository after it was read.
@@ -42,19 +43,22 @@ func (r *repository) lock(ctx context.Context, path string) (func(), error) {
 	}
 	path += ".lock"
 	for waited := false; ; {
-		err := os.Link(file.Name(), path)
-		if err != nil && !errors.Is(err, fs.ErrExist) {
-			// Some file systems have no links.
-			err = r.mark(path)
-		}
+		err := platformfs.WhileInUse(func() error {
+			err := os.Link(file.Name(), path)
+			if err != nil && !errors.Is(err, fs.ErrExist) {
+				// Some file systems have no links.
+				err = r.mark(path)
+			}
+			return err
+		})
 		if err == nil {
-			return sync.OnceFunc(func() { _ = os.Remove(path) }), nil
+			return sync.OnceFunc(func() { _ = platformfs.Remove(path) }), nil
 		}
 		if !errors.Is(err, fs.ErrExist) {
 			return nil, err
 		}
 		if r.leftBehind(ctx, path) {
-			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if err := platformfs.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return nil, err
 			}
 			continue
@@ -137,7 +141,7 @@ func (r *repository) alter(ctx context.Context, environment []string, input []by
 			return err
 		}
 		if r.leftBehind(ctx, path) {
-			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if err := platformfs.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
 		} else if err := r.wait(ctx, path, &waited); err != nil {
@@ -372,7 +376,7 @@ func (r *repository) updateOperation(ctx context.Context, old, next map[string][
 			}
 			continue
 		}
-		if err := os.Remove(filepath.Join(r.directory, filepath.FromSlash(name))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := platformfs.Remove(filepath.Join(r.directory, filepath.FromSlash(name))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
@@ -423,5 +427,5 @@ func (r *repository) writeIndex(x *index) error {
 	if err = firstError(err, file.Sync(), file.Close()); err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), r.index)
+	return platformfs.Rename(file.Name(), r.index)
 }

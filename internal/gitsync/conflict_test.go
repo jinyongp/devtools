@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -333,6 +334,41 @@ func TestLockNamesItsOwner(t *testing.T) {
 			t.Fatalf("the lock holds %q", data)
 		}
 	}
+}
+
+// TestFilesOfGitInUse changes files of both repositories that another program
+// has open for a moment. Windows does not allow that meanwhile.
+func TestFilesOfGitInUse(t *testing.T) {
+	t.Parallel()
+	s := sent(t)
+	s.there.lines("write x=there", "add x", "stash push --quiet", "write y=there", "add y")
+	s.lines("write new=here", "add new")
+	// Files that the exchange replaces, and its own notes.
+	held := []string{filepath.Join(s.folder, ".git", "index"), filepath.Join(s.there.folder, ".git", "index")}
+	for _, directory := range []string{s.private, s.copy} {
+		notes, err := filepath.Glob(filepath.Join(directory, "git", "*"))
+		if err != nil || len(notes) == 0 {
+			t.Fatal(notes, err)
+		}
+		held = append(held, notes...)
+	}
+	files := []*os.File{}
+	for _, path := range held {
+		file, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, file)
+	}
+	free := sync.OnceFunc(func() {
+		for _, file := range files {
+			_ = file.Close()
+		}
+	})
+	t.Cleanup(free)
+	s.during = sync.OnceFunc(func() { time.AfterFunc(300*time.Millisecond, free) })
+	s.sync()
+	s.equal("afterwards")
 }
 
 func TestStateThatMovesMeanwhile(t *testing.T) {

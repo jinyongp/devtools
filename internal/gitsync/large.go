@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/jinyongp/devtools/internal/foldersync"
+	"github.com/jinyongp/devtools/internal/platformfs"
 	"github.com/jinyongp/devtools/internal/wire"
 )
 
@@ -246,7 +247,7 @@ func (r *repository) addLarge(name string, fill func(file *os.File) error) error
 		}
 		return err
 	}
-	return os.Rename(file.Name(), path)
+	return platformfs.Rename(file.Name(), path)
 }
 
 // copyLarge takes the content from a file that the exchange put in place.

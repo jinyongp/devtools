@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+
+	"github.com/jinyongp/devtools/internal/platformfs"
 )
 
 // remembered is what one side keeps about a repository between exchanges. Both
@@ -125,7 +127,7 @@ func (s store) save(value *remembered, staged *index, format string) error {
 	if err = firstError(gob.NewEncoder(file).Encode(value), file.Sync(), file.Close()); err != nil {
 		return err
 	}
-	if err := os.Rename(file.Name(), path); err != nil {
+	if err := platformfs.Rename(file.Name(), path); err != nil {
 		return err
 	}
 	s.keep(value.Root, s.index(value))

@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+
+	"github.com/jinyongp/devtools/internal/platformfs"
 )
 
 // stored is what one side remembers between exchanges. Losing it is safe: the
@@ -60,7 +62,7 @@ func (s stored) save(path string, flush bool) error {
 	if err = errors.Join(err, file.Close()); err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), path)
+	return platformfs.Rename(file.Name(), path)
 }
 
 // resume counts finished parts of an interrupted exchange as common.

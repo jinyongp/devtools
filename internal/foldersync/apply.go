@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/jinyongp/devtools/internal/platformfs"
 )
 
 // applier changes one folder after everything it needs was received.
@@ -140,7 +142,7 @@ func (a *applier) removeUnchanged(path string, whole bool) error {
 	if whole && info.IsDir() {
 		return os.RemoveAll(a.path(path))
 	}
-	err = os.Remove(a.path(path))
+	err = platformfs.Remove(a.path(path))
 	if err != nil && info.IsDir() {
 		if children, readErr := os.ReadDir(a.path(path)); readErr == nil && len(children) > 0 {
 			return nil
@@ -153,7 +155,7 @@ func (a *applier) removeUnchanged(path string, whole bool) error {
 func (a *applier) removeAnyway(path string) error {
 	err := a.remove(path, false)
 	if errors.Is(err, errChanged) {
-		err = os.Remove(a.path(path))
+		err = platformfs.Remove(a.path(path))
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -192,7 +194,7 @@ func (a *applier) write(e Entry, received string, force bool) error {
 		if info.IsDir() && (a.mirror || force) {
 			err = os.RemoveAll(target)
 		} else {
-			err = os.Remove(target)
+			err = platformfs.Remove(target)
 		}
 		if err != nil {
 			return errChanged
@@ -214,7 +216,7 @@ func (a *applier) write(e Entry, received string, force bool) error {
 		return nil
 	case Link:
 		if info != nil && !replaced {
-			if err := os.Remove(target); err != nil {
+			if err := platformfs.Remove(target); err != nil {
 				return err
 			}
 		}
@@ -261,7 +263,7 @@ func (a *applier) respell(path string, info fs.FileInfo) (fs.FileInfo, error) {
 	if info.IsDir() {
 		return info, os.Rename(a.path(stored), a.path(path))
 	}
-	return nil, os.Remove(a.path(stored))
+	return nil, platformfs.Remove(a.path(stored))
 }
 
 // records returns the state of everything that was written.
@@ -329,7 +331,7 @@ func install(received, target string, mode fs.FileMode, at time.Time) error {
 	if err := errors.Join(os.Chmod(temporary.Name(), mode), os.Chtimes(temporary.Name(), at, at)); err != nil {
 		return err
 	}
-	return os.Rename(temporary.Name(), target)
+	return platformfs.Rename(temporary.Name(), target)
 }
 
 // order sorts removals so that content comes before its directory.

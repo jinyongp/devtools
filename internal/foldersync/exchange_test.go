@@ -776,6 +776,31 @@ func TestInterruptedExchangeCompletes(t *testing.T) {
 
 // TestExchangeAfterAKilledOne starts from what a process leaves behind that ended
 // after it noted what to apply here, and before it applied all of it.
+// TestFilesInUse replaces and removes files that another program has open for a
+// moment. Windows does not allow that meanwhile.
+func TestFilesInUse(t *testing.T) {
+	s := newSides(t, "changed=1 gone=2 same=3")
+	s.sync(Request{})
+	files := s.remote.Folder()
+	put(t, files, "changed=there -gone")
+	put(t, s.local.Folder, "same=here")
+	for _, path := range []string{filepath.Join(s.local.Folder, "changed"), filepath.Join(s.local.Folder, "gone"), filepath.Join(files, "same")} {
+		file, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if runtime.GOOS == "windows" {
+			if err := os.Remove(path); err == nil {
+				t.Fatal("an open file could be removed")
+			}
+		}
+		time.AfterFunc(300*time.Millisecond, func() { _ = file.Close() })
+	}
+	s.sync(Request{})
+	s.expect("here", s.local.Folder, "changed=there same=here")
+	s.expect("there", files, "changed=there same=here")
+}
+
 func TestExchangeAfterAKilledOne(t *testing.T) {
 	for _, test := range []struct{ name, here, there, want, kept string }{
 		{"nothing applied", "", "", "changed=2 new=1", ""},

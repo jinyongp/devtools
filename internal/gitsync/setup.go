@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/jinyongp/devtools/internal/foldersync"
+	"github.com/jinyongp/devtools/internal/platformfs"
 )
 
 // setup is what makes Git behave the same on the other side. It only goes from
@@ -302,7 +303,7 @@ func replaceFile(path string, data []byte) error {
 		return err
 	}
 	if data == nil {
-		return os.Remove(path)
+		return platformfs.Remove(path)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0777); err != nil {
 		return err
@@ -316,7 +317,7 @@ func replaceFile(path string, data []byte) error {
 	if err = firstError(err, file.Close()); err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), path)
+	return platformfs.Rename(file.Name(), path)
 }
 
 // newFile creates a file beside another one, with the usual permissions.

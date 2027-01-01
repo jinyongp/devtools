@@ -38,8 +38,10 @@ type fragile struct {
 	broken chan struct{}
 	silent bool
 	// limited is set when it breaks after some more bytes, which left counts.
+	// Nothing more arrives while before runs.
 	limited atomic.Bool
 	left    atomic.Int64
+	before  func()
 }
 
 func weak(t testing.TB, connection Connection, silent bool) *fragile {
@@ -56,6 +58,9 @@ func weak(t testing.TB, connection Connection, silent bool) *fragile {
 		_, err := io.Copy(writer(func(b []byte) error {
 			if w.limited.Load() {
 				if w.left.Add(-int64(len(b))) < 0 {
+					if w.before != nil {
+						w.before()
+					}
 					w.break1()
 				}
 			}
@@ -167,8 +172,14 @@ func TestBrokenAtAnyTime(t *testing.T) {
 			for i := range test.count + 2 {
 				cut := whole * time.Duration((i-2)*(i-2)) / time.Duration(test.count*test.count)
 				cuts := []time.Duration{cut, whole * time.Duration(i%7) / 28}
-				if i < 2 {
+				// Some do not depend on the time: they break with the first output, and
+				// the command waits until that is noticed.
+				held, goOn, cutNow := i >= 2 && i%5 == 0, "", func() {}
+				if i < 2 || held {
 					cuts = nil
+				}
+				if held {
+					goOn = filepath.Join(b.home, fmt.Sprint("go-on-", i))
 				}
 				timers, breaking := []*time.Timer{}, sync.WaitGroup{}
 				// One that is under way must not end a connection of the next run.
@@ -189,18 +200,28 @@ func TestBrokenAtAnyTime(t *testing.T) {
 						return b.connect(ctx)
 					}
 					connection, err := b.connect(ctx)
-					if err != nil || len(cuts) == 0 {
+					if b.server != nil {
+						cutNow = b.server.Break
+					}
+					if err != nil || b.server != nil || !held && len(cuts) == 0 {
 						return connection, err
 					}
 					w := weak(t, connection, silent)
 					silenced = append(silenced, w)
+					if cutNow = w.break1; held {
+						return w, nil
+					}
 					time.AfterFunc(cuts[0], w.break1)
 					cuts = cuts[1:]
 					return w, nil
 				}
 				notices := []Notice{}
-				p.Connect, p.Patience, p.Notify = connect, 20*time.Second, func(n Notice) { notices = append(notices, n) }
-				c, runs := counted(b, i, fmt.Sprintf("i=0; while [ $i -lt 30 ]; do echo line $i; i=$((i+1)); sleep 0.003; done; echo %d > made; exit 5", i))
+				p.Connect, p.Patience, p.Notify = connect, 20*time.Second, func(n Notice) {
+					if notices = append(notices, n); held {
+						_ = os.WriteFile(goOn, nil, 0600)
+					}
+				}
+				c, runs := counted(b, i, fmt.Sprintf("i=0; while [ $i -lt 30 ]; do echo line $i; i=$((i+1)); sleep 0.003; done; while [ -n %q ] && [ ! -e %q ]; do sleep 0.01; done; echo %d > made; exit 5", goOn, goOn, i))
 				run, err := p.Prepare(t.Context(), c)
 				if err != nil {
 					t.Fatal(err)
@@ -215,10 +236,19 @@ func TestBrokenAtAnyTime(t *testing.T) {
 				} else if err != nil {
 					t.Fatal(err)
 				}
-				out := bytes.Buffer{}
-				result, err := run.Execute(t.Context(), connection, nil, &out, io.Discard)
+				out, first := bytes.Buffer{}, sync.Once{}
+				result, err := run.Execute(t.Context(), connection, nil, writer(func(text []byte) error {
+					if held {
+						first.Do(func() { cutNow() })
+					}
+					_, err := out.Write(text)
+					return err
+				}), io.Discard)
 				run.Close()
 				calm()
+				if held && (!result.Started || len(notices) != 2) {
+					t.Fatalf("cut with the first output: %+v %v %v", result, err, notices)
+				}
 				if i < 2 {
 					whole = time.Since(began)
 				}
@@ -239,7 +269,7 @@ func TestBrokenAtAnyTime(t *testing.T) {
 					time.Sleep(silence + 50*time.Millisecond)
 				}
 			}
-			if t.Log(seen); seen["started true, reconnected true"] == 0 || b.server == nil && seen["started false, reconnected false"] == 0 {
+			if t.Log(seen); b.server == nil && seen["started false, reconnected false"] == 0 {
 				t.Error("the connection did not break at all of these moments")
 			}
 			for _, w := range silenced {
@@ -249,6 +279,79 @@ func TestBrokenAtAnyTime(t *testing.T) {
 			b.settled(p)
 		})
 	}
+}
+
+// TestBrokenWithoutTheAnswer breaks the connection when the host had the time to
+// start the command, but its answers did not arrive from some place on.
+func TestBrokenWithoutTheAnswer(t *testing.T) {
+	b := newBuilder(t)
+	try := func(t *testing.T, id int, after int64) (int64, bool) {
+		p := repository(t)
+		// It still runs when that is known here.
+		goOn := filepath.Join(b.home, fmt.Sprint("known-", id))
+		c, runs := counted(b, id, fmt.Sprintf("echo up; until [ -e %q ]; do sleep 0.01; done; sleep 0.1; echo there > made; exit 5", goOn))
+		var w *fragile
+		// arrived is how much did until the first output.
+		arrived, early := atomic.Int64{}, atomic.Bool{}
+		out, notices := bytes.Buffer{}, []Notice{}
+		p.Connect = func(ctx context.Context) (Connection, error) {
+			connection, err := b.connect(ctx)
+			if err != nil || w != nil {
+				return connection, err
+			}
+			w = weak(t, connection, false)
+			w.left.Store(after)
+			w.before = func() {
+				for i := 0; i < 50 && runs() == 0; i++ {
+					time.Sleep(10 * time.Millisecond)
+				}
+				early.Store(runs() != 0 && arrived.Load() == 0)
+			}
+			w.limited.Store(true)
+			return w, nil
+		}
+		p.Notify = func(n Notice) { notices = append(notices, n) }
+		run, err := p.Prepare(t.Context(), c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer run.Close()
+		connection, err := p.Connect(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := run.Execute(t.Context(), connection, nil, writer(func(text []byte) error {
+			arrived.CompareAndSwap(0, after-w.left.Load())
+			_, _ = out.Write(text)
+			return os.WriteFile(goOn, nil, 0600)
+		}), io.Discard)
+		made, _ := os.ReadFile(filepath.Join(p.Folder, "made"))
+		if result.Started {
+			if err != nil || result.Code != 5 || out.String() != "up\n" || string(made) != "there\n" || runs() != 1 {
+				t.Errorf("without the answer after %d: %+v %v, ran %d times, made %q, %v\n%s", after, result, err, runs(), made, notices, out.String())
+			}
+		} else if err == nil || runs() != 0 || out.Len() != 0 || early.Load() {
+			t.Errorf("without the answer after %d: %v, ran %d times\n%s", after, err, runs(), out.String())
+		}
+		return arrived.Load(), early.Load()
+	}
+	all, _ := try(t, 0, math.MaxInt64)
+	early := atomic.Int32{}
+	const count = 40
+	t.Run("after", func(t *testing.T) {
+		for i := range count {
+			t.Run(fmt.Sprint(i), func(t *testing.T) {
+				t.Parallel()
+				if _, before := try(t, i+1, all*int64(i)/count); before {
+					early.Add(1)
+				}
+			})
+		}
+	})
+	if t.Logf("%d bytes, %d of %d started before that was known", all, early.Load(), count); early.Load() == 0 {
+		t.Error("the command never started before the answer")
+	}
+	b.restart()
 }
 
 // TestBrokenWhileReceiving breaks the connection at many places while the result

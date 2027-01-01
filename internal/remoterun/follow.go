@@ -71,10 +71,9 @@ func (r *Run) Execute(ctx context.Context, connection Connection, in io.Reader, 
 	case !prepared.complete():
 		waiting.forget()
 		return result, err
-	default:
-		// The host can have everything, and then the command started.
-		l.signal("TERM")
 	}
+	// After an error, the host can still have everything. Then the command started
+	// and goes on. The exchange after it settles what is missing here.
 	return l.finish(ctx, result, err)
 }
 

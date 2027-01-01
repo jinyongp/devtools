@@ -29,16 +29,25 @@ const lockMark = "devtools "
 
 // lock takes one of Git's lock files. It waits for a running Git command.
 func (r *repository) lock(ctx context.Context, path string) (func(), error) {
+	// The mark tells a later exchange who left the file behind. It is complete
+	// before the lock exists, as this process can end at any moment.
+	file, err := newFile(path)
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(file.Name())
+	_, err = file.WriteString(lockMark + r.owner)
+	if err = firstError(err, file.Close()); err != nil {
+		return nil, err
+	}
 	path += ".lock"
 	for waited := false; ; {
-		file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0666)
+		err := os.Link(file.Name(), path)
+		if err != nil && !errors.Is(err, fs.ErrExist) {
+			// Some file systems have no links.
+			err = r.mark(path)
+		}
 		if err == nil {
-			// The mark tells a later exchange who left the file behind.
-			_, err = file.WriteString(lockMark + r.owner)
-			if err = firstError(err, file.Close()); err != nil {
-				_ = os.Remove(path)
-				return nil, err
-			}
 			return sync.OnceFunc(func() { _ = os.Remove(path) }), nil
 		}
 		if !errors.Is(err, fs.ErrExist) {
@@ -54,6 +63,19 @@ func (r *repository) lock(ctx context.Context, path string) (func(), error) {
 			return nil, err
 		}
 	}
+}
+
+// mark creates a lock file and writes the mark to it.
+func (r *repository) mark(path string) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0666)
+	if err != nil {
+		return err
+	}
+	_, err = file.WriteString(lockMark + r.owner)
+	if err = firstError(err, file.Close()); err != nil {
+		_ = os.Remove(path)
+	}
+	return err
 }
 
 func (r *repository) wait(ctx context.Context, path string, waited *bool) error {

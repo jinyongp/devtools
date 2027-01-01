@@ -302,6 +302,39 @@ func TestLocks(t *testing.T) {
 	})
 }
 
+// TestLockNamesItsOwner looks at the lock while an exchange takes it. One that is
+// killed at any moment must not leave a lock that seems to belong to Git.
+func TestLockNamesItsOwner(t *testing.T) {
+	t.Parallel()
+	r := &repository{owner: "owner"}
+	path := filepath.Join(t.TempDir(), "index")
+	done := make(chan error)
+	go func() {
+		var err error
+		for range 2000 {
+			var release func()
+			if release, err = r.lock(t.Context(), path); err != nil {
+				break
+			}
+			release()
+		}
+		done <- err
+	}()
+	for {
+		select {
+		case err := <-done:
+			if left, listErr := os.ReadDir(filepath.Dir(path)); err != nil || listErr != nil || len(left) != 0 {
+				t.Fatal(err, left, listErr)
+			}
+			return
+		default:
+		}
+		if data, err := os.ReadFile(path + ".lock"); err == nil && string(data) != lockMark+"owner" {
+			t.Fatalf("the lock holds %q", data)
+		}
+	}
+}
+
 func TestStateThatMovesMeanwhile(t *testing.T) {
 	t.Parallel()
 	s := sent(t)

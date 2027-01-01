@@ -81,11 +81,17 @@ func (s *sides) exchange() (Result, foldersync.Result, error) {
 	s.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
+	// Nothing takes that long, so this tells what it waits for.
+	stuck := time.AfterFunc(55*time.Second, func() {
+		stacks := make([]byte, 1<<20)
+		s.t.Logf("%s", stacks[:runtime.Stack(stacks, true)])
+	})
+	defer stuck.Stop()
 	here, there := newOnce(), newOnce()
 	rules := foldersync.Rules{Exclude: s.exclude}
 	git := Local{
 		Folder: s.folder, Private: s.private, Lock: filepath.Join(s.private, "lock"), Remote: "build", Index: s.index,
-		Excluded: rules.Excluder(), Settled: here.wait,
+		Excluded: rules.Excluder(), Settled: here.wait, Waiting: func(lock string) { s.t.Logf("waits for %q", lock) },
 	}.Begin(ctx)
 	rules.Open = git.Open
 	files := foldersync.Local{Folder: s.folder, Private: s.private, Kept: filepath.Join(s.private, "kept"), Settled: func(f foldersync.Files) {

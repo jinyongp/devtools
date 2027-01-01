@@ -21,6 +21,8 @@ type git struct {
 	env  []string
 	// search is the search path for the programs that Git starts.
 	search string
+	// version is how it calls itself.
+	version string
 }
 
 // Missing tells why there is no usable Git on a side.
@@ -70,7 +72,17 @@ func gitIn(ctx context.Context, search string) (*git, error) {
 	if major, minor := versionOf(version); major < oldest[0] || major == oldest[0] && minor < oldest[1] {
 		return nil, Missing(fmt.Sprintf("Git %s is too old, %d.%d or newer is needed", version, oldest[0], oldest[1]))
 	}
+	g.version = version
 	return g, nil
+}
+
+// Version returns the version of the Git that this process finds, or Missing.
+func Version(ctx context.Context) (string, error) {
+	g, err := findGit(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	return g.version, nil
 }
 
 // programs returns the files with a name in a search path.

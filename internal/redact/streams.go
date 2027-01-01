@@ -1,11 +1,13 @@
 package redact
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"sync"
 	"sync/atomic"
 
 	"github.com/jinyongp/devtools/internal/terminal"
@@ -26,6 +28,10 @@ type Streams struct {
 	failed    *atomic.Bool
 	cancel    context.CancelFunc
 	fileSinks []*fileSink
+
+	// mu protects matcher, and patterns, from which a larger one is made.
+	mu       *sync.Mutex
+	patterns [][]byte
 }
 
 func (Streams) Format(s fmt.State, _ rune) { io.WriteString(s, "[REDACTED]") }
@@ -63,7 +69,7 @@ func Protect(ctx context.Context, patterns [][]byte, plan Plan, out, diagnostic 
 		diagnostic = io.Discard
 	}
 	child, cancel := context.WithCancel(ctx)
-	streams := &Streams{Out: out, Err: diagnostic, Plan: plan, Context: child, failed: &atomic.Bool{}, cancel: cancel}
+	streams := &Streams{Out: out, Err: diagnostic, Plan: plan, Context: child, failed: &atomic.Bool{}, cancel: cancel, mu: &sync.Mutex{}}
 	for _, pattern := range patterns {
 		if len(pattern) > 0 && len(pattern) < 4 {
 			streams.Plan.ShortSecrets = true
@@ -79,6 +85,9 @@ func Protect(ctx context.Context, patterns [][]byte, plan Plan, out, diagnostic 
 	}
 
 	streams.matcher = matcher
+	for _, pattern := range patterns {
+		streams.patterns = append(streams.patterns, bytes.Clone(pattern))
+	}
 	filterFile := func(destination io.Writer, effective Mode, reason string) io.Writer {
 		if file, ok := destination.(*os.File); ok && effective == Redacted && reason != "capture" {
 			sink := newFileSink(child, terminal.ForwardedOutput(file), func() { streams.failed.Store(true); cancel() })
@@ -100,6 +109,31 @@ func Protect(ctx context.Context, patterns [][]byte, plan Plan, out, diagnostic 
 		streams.Err = notifyingWriter{streams.errWriter, streams.failed, cancel}
 	}
 	return streams, nil
+}
+
+// Add protects more values, before they can appear in the output.
+func (s *Streams) Add(patterns [][]byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.matcher == nil || len(patterns) == 0 {
+		return nil
+	}
+	all := s.patterns
+	for _, pattern := range patterns {
+		all = append(all, bytes.Clone(pattern))
+	}
+	matcher, err := New(all)
+	if err != nil {
+		return err
+	}
+	for _, writer := range []*Writer{s.outWriter, s.errWriter} {
+		if writer != nil {
+			err = errors.Join(err, writer.replace(matcher))
+		}
+	}
+	s.matcher.Destroy()
+	s.matcher, s.patterns = matcher, all
+	return err
 }
 
 // Close must follow process output completion. If the process could not obtain
@@ -131,7 +165,13 @@ func (s *Streams) Close(abort bool) error {
 			}
 		}
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.matcher.Destroy()
+	for _, pattern := range s.patterns {
+		clear(pattern)
+	}
+	s.patterns = nil
 	if s.failed.Load() {
 		return ErrOutput
 	}

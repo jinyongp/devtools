@@ -45,7 +45,7 @@ type Request struct {
 
 // Result tells what an exchange changed.
 type Result struct {
-	// Sent and Received count files and links, without inputs and outputs.
+	// Sent and Received count files and links. Received leaves out the outputs.
 	Sent, Received int
 	// Outputs are the requested outputs that changed here.
 	Outputs []string
@@ -573,6 +573,9 @@ func (r *run) planInputs(message *push, final Entries) {
 		sent[e.Path], message.Sent = true, append(message.Sent, e.Path)
 		if !exists || !have.same(e) {
 			message.Inputs = append(message.Inputs, changeEntry{Entry: e, Content: needsContent(&have, &e)})
+			if e.Kind != Directory && !have.sameContent(e) {
+				r.result.Sent++
+			}
 		}
 	}
 	for _, path := range r.answer.Sent {

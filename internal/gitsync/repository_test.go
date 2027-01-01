@@ -46,6 +46,23 @@ func TestTop(t *testing.T) {
 	}
 }
 
+// TestIgnores tells projects apart from a repository around them that only keeps
+// other files.
+func TestIgnores(t *testing.T) {
+	p := newProject(t)
+	p.write(".gitignore=/[af]* kept/x=1 apart/x=1 forced/x=1")
+	p.git("add", ".gitignore", "kept")
+	p.git("add", "--force", "forced")
+	for folder, want := range map[string]bool{"kept": false, "apart": true, "forced": false} {
+		if got := Ignores(t.Context(), p.folder, filepath.Join(p.folder, folder)); got != want {
+			t.Errorf("%s: %v", folder, got)
+		}
+	}
+	if Ignores(t.Context(), testfs.TempDir(t), p.folder) {
+		t.Error("a folder without a repository ignores nothing")
+	}
+}
+
 // needs skips a test with an older Git, which lacks what it uses.
 func needs(t *testing.T, major, minor int) {
 	t.Helper()

@@ -123,6 +123,16 @@ func (w *Writer) Write(p []byte) (int, error) {
 		w.failed = err
 		return n, err
 	}
+	n, err := w.scan(p)
+	if err == nil {
+		err = w.flush()
+	}
+	w.failed = err
+	return n, err
+}
+
+// scan masks what it can decide about and keeps the rest.
+func (w *Writer) scan(p []byte) (int, error) {
 	capacity := uint64(len(w.pending))
 	for i, value := range p {
 		w.pending[w.position%capacity] = value
@@ -152,16 +162,38 @@ func (w *Writer) Write(p []byte) (int, error) {
 				break
 			}
 			if err := w.commit(); err != nil {
-				w.failed = err
 				return i + 1, err
 			}
 		}
 	}
-	if err := w.flush(); err != nil {
-		w.failed = err
-		return len(p), err
-	}
 	return len(p), nil
+}
+
+// replace continues with another matcher, which also decides about what is
+// still withheld.
+func (w *Writer) replace(matcher *Matcher) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed || w.released || w.aborted.Load() || !matcher.retain() {
+		return ErrClosed
+	}
+	withheld := make([]byte, 0, w.position-w.consumed)
+	for at := w.consumed; at < w.position; at++ {
+		withheld = append(withheld, w.pending[at%uint64(len(w.pending))])
+	}
+	defer clear(withheld)
+	w.matcher.release()
+	clear(w.pending)
+	capacity := max(1, matcher.longest)
+	w.matcher, w.pending, w.matches = matcher, make([]byte, capacity), make([]uint32, capacity)
+	w.position, w.consumed, w.at = 0, 0, 0
+	if w.failed != nil || len(withheld) == 0 {
+		return nil
+	}
+	if _, w.failed = w.scan(withheld); w.failed == nil {
+		w.failed = w.flush()
+	}
+	return w.failed
 }
 
 // Close is an actual EOF, not an idle timer. Abort drops pending bytes instead

@@ -87,6 +87,12 @@ type Command struct {
 	// finds the profile that a name there means here. Only Profile gets an answer.
 	Answer    func(context.Context, ValuesRequest) (*values.Snapshot, *protocol.Error)
 	ProfileOf func(name string) (string, *protocol.Error)
+	// Hide learns secret values before they can be in the output: those that a
+	// "dvt run" in the command gets, and all of them for an earlier command.
+	Hide func(secrets []string) error
+	// Started is called once the command runs, before its output. It gets what was
+	// sent for it, which is nothing for an earlier command.
+	Started func(Exchanged)
 	// Note is kept here until the result arrived, for the process that gets it.
 	// It must not have secrets.
 	Note json.RawMessage
@@ -125,9 +131,10 @@ func joined[T comparable](list, next []T) []T {
 type Result struct {
 	// ID finds the command again while its result is not here.
 	ID string
-	// Started is set when the command ran, and Code is its exit code.
-	Started bool
-	Code    int
+	// Started is set when the command ran, and Ended when it is over with the exit
+	// code Code.
+	Started, Ended bool
+	Code           int
 	// Left are variables that name something which exists only here.
 	Left []string
 	// Lost is how much output is gone, because nobody was connected.
@@ -145,6 +152,9 @@ var (
 	// ErrUnknown reports a command that the host does not hold any more, after a
 	// restart for example. What it changed is here.
 	ErrUnknown = errors.New("the host does not know how the command ended")
+	// ErrNeverStarted reports a connection that broke before the command started.
+	// It did not run and will not.
+	ErrNeverStarted = errors.New("the connection was lost before the command started")
 )
 
 // LostError reports a connection that did not come back while a command ran, or
@@ -370,6 +380,8 @@ type local struct {
 	console *console
 	// waiting is the note here that the result did not arrive yet.
 	waiting *slot
+	// sent is the exchange before the command.
+	sent Exchanged
 	// earlier is set for a command that another process started, and quiet when
 	// only its result is wanted.
 	earlier, quiet bool
@@ -582,6 +594,11 @@ func (l *local) take(r report) {
 		if l.hello = r.Hello; l.earlier && l.started == nil {
 			// The signals before belong to the process that started it.
 			l.signaled = r.Hello.Signals
+			if hide := l.run.command.Hide; hide != nil {
+				if err := hide(r.Hello.Secrets); err != nil {
+					l.left = err
+				}
+			}
 		}
 	case r.Gone != nil:
 		l.missing = r.Gone
@@ -625,6 +642,12 @@ func (l *local) answer(request valuesRequest) {
 		snapshot.Destroy()
 		portable.Profile = request.Profile
 		reply.Snapshot = &portable
+		if hide := l.run.command.Hide; hide != nil {
+			if err := hide(reply.secrets()); err != nil {
+				reply.Snapshot = nil
+				reply.Failure = failureOf(protocol.NewError("redaction_unavailable", "The output could not be protected with these values: "+err.Error()+".", 3, nil))
+			}
+		}
 	}
 	l.order(func() { l.answers = append(l.answers, reply) })
 }
@@ -706,6 +729,9 @@ func (l *local) wait(ctx context.Context) error {
 // show hands the terminal to the command. The returned function takes it back
 // after the output.
 func (l *local) show(ctx context.Context) func() {
+	if started := l.run.command.Started; started != nil {
+		started(l.sent)
+	}
 	resume := progress.Suspend(ctx)
 	done := make(chan struct{})
 	if l.earlier {

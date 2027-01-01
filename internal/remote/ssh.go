@@ -51,8 +51,13 @@ const (
 	reuseFor  = 10 * time.Minute
 )
 
-// UnreachableError reports a host that did not answer.
-type UnreachableError struct{ Reason string }
+// UnreachableError reports a host that no connection can be made to.
+type UnreachableError struct {
+	Reason string
+	// Silent is set for a host that gave no answer at all, as one that is off. To
+	// find that out takes long.
+	Silent bool
+}
 
 func (e *UnreachableError) Error() string { return "the host did not answer: " + e.Reason }
 
@@ -213,7 +218,7 @@ func (c *Client) Connect(ctx context.Context) (*Session, error) {
 	}
 	switch {
 	case errors.Is(err, errNoAnswer):
-		return nil, &UnreachableError{Reason: "the login did not finish within " + loginWait.String()}
+		return nil, &UnreachableError{Reason: "the login did not finish within " + loginWait.String(), Silent: true}
 	case errors.Is(err, errNoHello):
 		return nil, &NotReadyError{Reason: err.Error()}
 	}
@@ -465,7 +470,7 @@ func (s *Session) refused() error {
 		"new control master", "Control master terminated", "from master failed", "master hello exchange failed", "master alive",
 	} {
 		if strings.Contains(text, part) {
-			return &UnreachableError{Reason: reason}
+			return &UnreachableError{Reason: reason, Silent: strings.Contains(text, "timed out")}
 		}
 	}
 	return &LoginError{Reason: reason}

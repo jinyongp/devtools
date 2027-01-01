@@ -99,6 +99,22 @@ func Top(folder string) (string, bool) {
 	}
 }
 
+// Ignores reports whether a repository leaves a folder in it out, as one that
+// only keeps the settings in a home directory does with the projects there.
+func Ignores(ctx context.Context, top, folder string) bool {
+	g, err := findGit(ctx, nil)
+	directory, found := directoryOf(top)
+	if err != nil || !found {
+		return false
+	}
+	r := newRepository(g, top, directory)
+	if _, err := r.run(ctx, nil, "check-ignore", "-q", "--", folder); err != nil {
+		return false
+	}
+	managed, err := r.run(ctx, nil, "ls-files", "-z", "--", folder)
+	return err == nil && len(managed) == 0
+}
+
 func newRepository(g *git, folder, directory string) *repository {
 	return &repository{git: g, folder: folder, directory: directory, common: commonOf(directory), index: filepath.Join(directory, "index"), format: "sha1"}
 }

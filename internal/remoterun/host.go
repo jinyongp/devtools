@@ -84,6 +84,9 @@ func Main(ctx context.Context, arguments []string, version, commit string, in io
 	if len(arguments) == 1 && arguments[0] == "hold" {
 		return hold(ctx)
 	}
+	if len(arguments) == 1 && arguments[0] == "look" {
+		return around(ctx, out)
+	}
 	return remote.Program{Version: version, Commit: commit, Serve: serve}.Main(ctx, arguments, in, out)
 }
 
@@ -144,6 +147,8 @@ func serve(ctx context.Context, sender string, connection io.ReadWriter) error {
 			}
 		case withdrawStream:
 			serve = func() { h.exchange(o).begin.set(struct{}{}, errWithdrawn) }
+		case inspectStream:
+			serve = func() { h.inspect(stream) }
 		default:
 			return errors.New("the stream is unknown")
 		}
@@ -470,10 +475,7 @@ func (h *host) launch(ctx context.Context, run string) (_ net.Conn, err error) {
 		return nil, err
 	}
 	defer log.Close()
-	shell := os.Getenv("SHELL")
-	if shell == "" {
-		shell = "/bin/sh"
-	}
+	shell := loginShell()
 	command := exec.Command(shell)
 	command.Args = append(loginArguments(shell), "-c", `exec "$`+programVariable+`" __remote hold`)
 	command.Env = append(os.Environ(), programVariable+"="+h.program, holdVariable+"="+run+" "+h.sender)

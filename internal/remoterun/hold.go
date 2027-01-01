@@ -65,7 +65,9 @@ type holder struct {
 	ended              *outcome
 	gone               *gone
 	asked              []*question
-	finished           bool
+	// secrets are the values that the command, or a "dvt run" in it, got.
+	secrets  []string
+	finished bool
 }
 
 // client is the other side while it is connected.
@@ -308,6 +310,11 @@ func (h *holder) take(c *client, o order) {
 	switch {
 	case o.Start != nil && h.start == nil:
 		h.start, c.shown = o.Start, 0
+		for _, v := range o.Start.Values {
+			if v.Secret {
+				h.secrets = append(h.secrets, v.Value)
+			}
+		}
 	case o.Start != nil:
 		// It runs already. Nothing starts twice.
 		c.shown = 0
@@ -351,6 +358,7 @@ func (h *holder) take(c *client, o order) {
 		for _, q := range h.asked {
 			if q.request.ID == o.Values.ID && !q.answered {
 				q.answered = true
+				h.secrets = append(h.secrets, o.Values.secrets()...)
 				q.answer <- *o.Values
 			}
 		}
@@ -396,6 +404,7 @@ func (h *holder) news(c *client) []report {
 		greeting := &hello{Version: messageVersion, Received: h.received, Signals: h.signaled, Running: h.ended == nil && h.refused == nil}
 		if h.start != nil {
 			greeting.Input, greeting.Output, greeting.Errors = h.start.Input, h.start.Output, h.start.Errors
+			greeting.Secrets = h.secrets
 		}
 		list = append(list, report{Hello: greeting})
 	}

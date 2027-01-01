@@ -811,7 +811,7 @@ func TestPatience(t *testing.T) {
 	out := writer(func([]byte) error { began = time.Now(); b.offline(true); b.cut(); return nil })
 	result, err := run.Execute(t.Context(), connection, nil, out, io.Discard)
 	var lost *LostError
-	if took := time.Since(began); !errors.As(err, &lost) || !result.Started || took < 300*time.Millisecond || took > 3*time.Second {
+	if took := time.Since(began); !errors.As(err, &lost) || !result.Started || result.Ended || took < 300*time.Millisecond || took > 3*time.Second {
 		t.Fatalf("%+v %v after %v", result, err, took)
 	}
 	b.offline(false)
@@ -880,7 +880,7 @@ func TestStoppedWhileReceiving(t *testing.T) {
 	})
 	result, err := run.Execute(t.Context(), connection, nil, out, io.Discard)
 	release()
-	if !errors.Is(err, ErrDetached) || !result.Started || result.Code != 3 {
+	if !errors.Is(err, ErrDetached) || !result.Ended || result.Code != 3 {
 		t.Fatalf("%+v %v", result, err)
 	}
 	if _, err := os.Lstat(filepath.Join(p.Folder, "made")); err == nil {

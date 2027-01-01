@@ -42,6 +42,8 @@ const (
 	// search path that a login gives.
 	valuesStream = "values"
 	pathStream   = "path"
+	// inspectStream asks what a command would find on the host.
+	inspectStream = "inspect"
 )
 
 // opening is first in each stream.
@@ -204,6 +206,9 @@ type hello struct {
 	Running bool
 	// Input, Output and Errors tell which of the three are a terminal there.
 	Input, Output, Errors bool
+	// Secrets are the values that must not appear in the output. The process that
+	// follows the command now can be another one than before.
+	Secrets []string
 }
 
 // gone is what is left of a command that did not end by itself. Without Started,
@@ -243,6 +248,19 @@ type valuesAnswer struct {
 	ID       int
 	Snapshot *values.Portable
 	Failure  *failure
+}
+
+// secrets are the values that the output can have because of an answer.
+func (a *valuesAnswer) secrets() []string {
+	list := []string{}
+	if a.Snapshot != nil {
+		for _, e := range a.Snapshot.Entries {
+			if e.Kind == values.Secret {
+				list = append(list, e.Value)
+			}
+		}
+	}
+	return list
 }
 
 // failure carries an error of devtools.

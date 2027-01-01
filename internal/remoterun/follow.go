@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -61,10 +62,14 @@ func (r *Run) Execute(ctx context.Context, connection Connection, in io.Reader, 
 	defer stop()
 	prepared := r.prepared
 	r.prepared = nil
-	finished := progress.Begin(ctx, "Sending source to "+r.project.Host)
+	finished := progress.Begin(ctx, "Sending files to "+r.project.Host)
 	result := Result{ID: o.Run}
 	result.Sent, err = prepared.run(ctx, first, o)
+	l.sent = result.Sent
 	finished()
+	if err != nil && first.Err() != nil {
+		err = fmt.Errorf("%w: %w", ErrNeverStarted, err)
+	}
 	switch {
 	case err == nil:
 		l.told()
@@ -121,7 +126,7 @@ func (p Project) Collect(ctx context.Context, connection Connection, e Earlier) 
 		c.Running, err = true, nil
 	case errors.Is(err, ErrUnknown):
 		c.Unknown, err = true, nil
-	case errors.Is(err, errNeverStarted):
+	case errors.Is(err, ErrNeverStarted):
 		err = nil
 	}
 	return c, err
@@ -185,6 +190,39 @@ func (p Project) Stop(ctx context.Context, connection Connection, id string) (bo
 		waiting.forget()
 	}
 	return answer.Where == running, nil
+}
+
+// Inspect asks a host what a command in the folder would find there. Only the
+// names and paths of the environment are sent.
+func (p Project) Inspect(ctx context.Context, connection Connection, environment []string) (Inspection, error) {
+	defer connection.Close()
+	question := inspection{Roots: p.roots(Command{Environment: environment})}
+	for _, v := range Variables(environment, question.Roots) {
+		if v.Value = ""; len(v.Paths) > 0 {
+			question.Environment = append(question.Environment, v)
+		}
+	}
+	answer := Inspection{}
+	stream, err := mux.New(connection).Open()
+	if err != nil {
+		return answer, err
+	}
+	defer context.AfterFunc(ctx, connection.Close)()
+	s := wire.New(stream)
+	err = writeOpening(stream, opening{Kind: inspectStream, Folder: p.copied()})
+	if err == nil {
+		err = errors.Join(s.Send(question), s.Flush())
+	}
+	if err == nil {
+		err = s.Receive(&answer)
+	}
+	if err != nil && ctx.Err() != nil {
+		err = context.Cause(ctx)
+	}
+	if err == nil && answer.Failure != nil {
+		err = answer.Failure.error()
+	}
+	return answer, err
 }
 
 // link is one connection to the process that holds the command.
@@ -255,9 +293,8 @@ const (
 )
 
 var (
-	errPatience     = errors.New("the host was out of reach for too long")
-	errRunning      = errors.New("the command still runs")
-	errNeverStarted = errors.New("the connection was lost before the command started")
+	errPatience = errors.New("the host was out of reach for too long")
+	errRunning  = errors.New("the command still runs")
 )
 
 // again asks the host what is left of a command whose process there ended
@@ -392,7 +429,7 @@ func (l *local) finish(ctx context.Context, result Result, failed error) (Result
 		result.Started, result.Left = true, started.Left
 	}
 	if ended != nil {
-		result.Code = ended.Code
+		result.Ended, result.Code = true, ended.Code
 	}
 	switch {
 	case refused != nil || gone != nil && !gone.Started:
@@ -407,7 +444,7 @@ func (l *local) finish(ctx context.Context, result Result, failed error) (Result
 		case refused != nil:
 			return result, l.run.refusal(refused)
 		}
-		return result, errNeverStarted
+		return result, ErrNeverStarted
 	case ended == nil && gone == nil:
 		return result, left
 	}

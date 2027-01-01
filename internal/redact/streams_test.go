@@ -145,3 +145,58 @@ func TestRealFileBackpressureCancellationReleasesProducer(t *testing.T) {
 		t.Fatal("unfiltered bytes reached OS pipe")
 	}
 }
+
+func TestValuesThatComeLater(t *testing.T) {
+	plan, _ := Resolve(Policy{Stderr: Raw}, false, false, false)
+	for _, test := range []struct{ name, first, later, before, after, want string }{
+		{"no pattern before", "", "SECRET", "ab", "cSECRETd", "abc[REDACTED]d"},
+		{"what is withheld belongs to the new one", "TOKEN", "TOKYO", "a TOK", "YO b", "a [REDACTED] b"},
+		{"what is withheld belongs to the old one", "TOKEN", "TOKYO", "a TOK", "EN b", "a [REDACTED] b"},
+		{"what is withheld has the new one", "TOKEN", "OK", "a TOK", " b", "a T[REDACTED] b"},
+		{"what is withheld is neither", "TOKEN", "SECRET", "a TOK", " b", "a TOK b"},
+		{"a longer one", "ab", "abcdefghijkl", "ab abcdefghijk", "l ab", "[REDACTED] [REDACTED]cdefghijkl [REDACTED]"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var out, diagnostic bytes.Buffer
+			streams, err := Protect(context.Background(), [][]byte{[]byte(test.first)}, plan, &out, &diagnostic)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, err := range []error{write(streams.Out, test.before), streams.Add([][]byte{[]byte(test.later)}), write(streams.Out, test.after), write(streams.Err, test.later), streams.Close(false)} {
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if out.String() != test.want || diagnostic.String() != test.later {
+				t.Fatalf("%q, %q", out.String(), diagnostic.String())
+			}
+			if err := streams.Add([][]byte{[]byte("another")}); !errors.Is(err, ErrClosed) {
+				t.Fatal(err)
+			}
+		})
+	}
+	text := "x TOKEN y SECRET z"
+	for split := range len(text) {
+		var out bytes.Buffer
+		streams, err := Protect(context.Background(), [][]byte{[]byte("TOKEN")}, plan, &out, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(write(streams.Out, text[:split]), streams.Add([][]byte{[]byte("SECRET")}), write(streams.Out, text[split:]), streams.Close(false)); err != nil {
+			t.Fatal(err)
+		}
+		if want := "x [REDACTED] y [REDACTED] z"; split <= 10 && out.String() != want {
+			t.Fatalf("%d: %q", split, out.String())
+		}
+	}
+	plan, _ = Resolve(Policy{Mode: Raw}, false, false, false)
+	streams, err := Protect(context.Background(), nil, plan, io.Discard, io.Discard)
+	if err != nil || streams.Add([][]byte{[]byte("SECRET")}) != nil {
+		t.Fatal(err)
+	}
+}
+
+func write(to io.Writer, text string) error {
+	_, err := io.WriteString(to, text)
+	return err
+}

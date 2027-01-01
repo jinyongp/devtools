@@ -15,9 +15,10 @@ import (
 
 type terminalSize = terminal.Size
 
-// leadSession makes sure that Ctrl-Break for the command reaches nothing else.
+// leadSession makes sure that Ctrl-Break for the command reaches nothing else, and
+// that Ctrl-C reaches the command.
 func leadSession() error {
-	return errors.Join(process.RequireDedicatedConsole(), process.SurviveLogoff())
+	return errors.Join(process.RequireDedicatedConsole(), process.SurviveLogoff(), process.HearCtrlC())
 }
 
 // again returns a command that runs another part of devtools on the host, and

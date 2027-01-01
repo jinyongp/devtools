@@ -3,14 +3,17 @@ package remoterun
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jinyongp/devtools/internal/terminal"
 	"github.com/jinyongp/devtools/internal/testssh"
+	"golang.org/x/sys/windows"
 )
 
 // TestServerThatLetsNothingLeave has an SSH server that ends every program with
@@ -58,6 +61,41 @@ func TestCommandInAConsole(t *testing.T) {
 	t.Logf("%q", out.String())
 	if err != nil || result.Code != 5 || result.Received.Files.Received != 1 || !strings.Contains(out.String(), "90") || !strings.Contains(out.String(), "20") {
 		t.Fatalf("%+v %v", result, err)
+	}
+	b.forgotten()
+}
+
+// TestCtrlCInAConsole ends programs of Windows, which do not ask for Ctrl-C.
+func TestCtrlCInAConsole(t *testing.T) {
+	b, p := newBuilder(t), folder(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	run, err := p.Prepare(ctx, Command{Arguments: []string{"cmd", "/c", "echo there> made & echo ready & ping -n 50 127.0.0.1 > nul"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer run.Close()
+	run.start.Input, run.start.Output, run.start.Errors, run.start.Size = true, true, true, terminal.Size{Columns: 90, Rows: 20}
+	connection, err := b.connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, keys := io.Pipe()
+	defer keys.Close()
+	out, began, press := bytes.Buffer{}, time.Time{}, sync.Once{}
+	show := writer(func(text []byte) error {
+		if out.Write(text); strings.Contains(out.String(), "ready") {
+			press.Do(func() {
+				began = time.Now()
+				// ping starts after that line.
+				time.AfterFunc(time.Second, func() { _, _ = keys.Write([]byte("\x03")) })
+			})
+		}
+		return nil
+	})
+	result, err := run.Execute(ctx, connection, in, show, show)
+	if err != nil || uint32(result.Code) != uint32(windows.STATUS_CONTROL_C_EXIT) || result.Received.Files.Received != 1 || time.Since(began) > 20*time.Second {
+		t.Fatalf("%+v %v after %v: %q", result, err, time.Since(began), out.String())
 	}
 	b.forgotten()
 }

@@ -66,6 +66,16 @@ func SurviveLogoff() error {
 	return nil
 }
 
+// HearCtrlC ends that this process ignores Ctrl-C. The SSH server of Windows
+// starts its sessions like that, and every program passes it on to those that it
+// starts.
+func HearCtrlC() error {
+	if ok, _, err := setConsoleCtrlHandler.Call(0, 0); ok == 0 {
+		return err
+	}
+	return nil
+}
+
 func answerLogoff(event uintptr) uintptr {
 	if event == windows.CTRL_LOGOFF_EVENT {
 		return 1

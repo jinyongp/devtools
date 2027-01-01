@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -149,6 +150,11 @@ func (p *project) describe() string {
 	p.t.Helper()
 	text := &strings.Builder{}
 	show := func(name string, arguments ...string) {
+		// Starting a program takes long on Windows. The others tell the same in
+		// other words, or about what does not depend on the system.
+		if runtime.GOOS == "windows" && !slices.Contains([]string{"unrefreshed", "head", "refs", "status", "index", "stash", "submodules"}, name) {
+			return
+		}
 		output, err := p.command(arguments...).CombinedOutput()
 		fmt.Fprintf(text, "== %s\n%s", name, strings.ReplaceAll(string(output), p.folder, "FOLDER"))
 		if err != nil {
@@ -256,8 +262,9 @@ func snapshot(t *testing.T, folder string) map[string]string {
 			found[relative] = fmt.Sprintf("%v %v %s", info.Mode(), at, data)
 		} else if item.IsDir() {
 			at := info.ModTime().UnixNano()
-			if strings.HasSuffix(filepath.ToSlash(relative), ".git/lfs/tmp") {
-				// Every start of Git LFS uses it.
+			if strings.HasSuffix(filepath.ToSlash(relative), ".git/lfs/tmp") || runtime.GOOS == "windows" {
+				// Every start of Git LFS uses it. Windows notes the time of a
+				// directory some time after the change.
 				at = 0
 			}
 			found[relative] = fmt.Sprintf("%v %v", info.Mode(), at)

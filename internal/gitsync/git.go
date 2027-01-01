@@ -90,8 +90,9 @@ func gitEnvironment(parent []string) []string {
 // ends with its connection, so an interrupted one is asked to clean up.
 func (g *git) command(ctx context.Context, directory string, arguments ...string) *exec.Cmd {
 	command := exec.CommandContext(ctx, g.path, append([]string{
-		// Hooks can be files or, since Git 2.54, settings.
-		"-c", "core.hooksPath=/dev/null", "-c", "hook.reference-transaction.enabled=false",
+		// Hooks can be files or, since Git 2.54, settings. Git LFS creates missing
+		// ones, but nothing can be below a file.
+		"-c", "core.hooksPath=" + g.path, "-c", "hook.reference-transaction.enabled=false",
 		"-c", "hook.post-index-change.enabled=false", "-c", "hook.pre-auto-gc.enabled=false", "-c", "core.fsmonitor=false",
 		// Another Git command can hold a lock for a moment.
 		"-c", "core.filesRefLockTimeout=1000", "-c", "core.packedRefsTimeout=1000", "-c", "reftable.lockTimeout=1000",

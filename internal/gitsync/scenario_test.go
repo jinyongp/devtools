@@ -150,8 +150,11 @@ func follow(t *testing.T, build func() *project, operations ...operation) *sides
 		if len(result.Saved)+len(result.HeadKept)+len(result.IndexKept)+len(result.LeftHere)+len(result.LeftThere) > 0 {
 			t.Fatalf("%s: %+v", operation.name, result)
 		}
-		compare(t, operation.name+" (here and as if run here)", places.Replace(p.describe()), places.Replace(reference.describe()))
-		s.equal(operation.name + " (here and there)")
+		here := p.describe()
+		compare(t, operation.name+" (here and as if run here)", places.Replace(here), places.Replace(reference.describe()))
+		compare(t, operation.name+" (here and there)", here, s.there.describe())
+		p.sound()
+		s.there.sound()
 		before := snapshot(t, p.folder)
 		s.sync()
 		untouched(t, operation.name, p.folder, before)

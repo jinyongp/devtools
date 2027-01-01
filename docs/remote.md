@@ -6,9 +6,9 @@
 폴더를 그대로 보내고, 명령의 출력과 종료 코드, 바뀐 파일을 여기로 가져온다. 어떤 명령이든 같은
 방식으로 실행하며 커밋하거나 푸시할 필요가 없다.
 
-protocol 33 이상의 Linux와 macOS 빌드에서 쓸 수 있다. 다른 컴퓨터도 Linux나 macOS여야 한다.
-Windows에서는 WSL에서 쓴다. 그쪽에는 SSH 서버만 있으면 된다. devtools는 처음 연결할 때 지금
-쓰는 것과 같은 버전을 자동으로 보낸다.
+protocol 33 이상의 Linux와 macOS 빌드에서 쓸 수 있고, Windows에서는 WSL에서 쓴다. 명령을 실행할 다른
+컴퓨터는 Linux, macOS, [Windows 11](#windows-컴퓨터에서-실행하기) 중 무엇이든 된다. 그쪽에는 SSH
+서버만 있으면 된다. devtools는 처음 연결할 때 지금 쓰는 것과 같은 버전을 자동으로 보낸다.
 
 ## 처음 설정하기
 
@@ -159,6 +159,33 @@ devtools remote stop
 끊긴 동안의 출력은 그 컴퓨터의 메모리에 마지막 8 MiB까지 둔다. 넘치면 버린 양을 알린다. 그 컴퓨터가
 다시 시작하면 명령의 결과는 알 수 없고, 바뀐 파일만 가져온다.
 
+## Windows 컴퓨터에서 실행하기
+
+사용하는 방법과 설정은 같다. 그쪽 Windows에서 한 번 OpenSSH 서버를 켠다. 관리자 권한으로 연 PowerShell에서
+실행한다.
+
+```powershell
+Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
+Set-Service sshd -StartupType Automatic
+Start-Service sshd
+```
+
+로그인할 공개 키는 그 사용자의 `.ssh\authorized_keys`에 넣는다. 관리자 계정이면 Windows는 대신
+`C:\ProgramData\ssh\administrators_authorized_keys`를 읽는다.
+
+- 명령은 Windows의 프로그램으로 실행된다. `exec = ["sh", "-c", "..."]`는 그쪽 `PATH`에 `sh`가 있을 때만
+  된다. 로그인 셸의 설정은 읽지 않고, SSH 서버의 기본 셸이 cmd든 PowerShell이든 결과는 같다.
+- 파일은 바이트 그대로 오가므로 줄바꿈이 바뀌지 않는다. Windows에 없는 실행 권한은 여기의 것이 남는다.
+- `aux`나 `a:b`처럼 Windows에서 쓸 수 없는 이름, `README`와 `readme`처럼 대소문자만 다른 이름이 있으면
+  실행하기 전에 알리고 멈춘다.
+- 프로젝트에 심볼릭 링크가 있으면 그쪽 사용자가 관리자이거나 Windows 설정의 개발자 모드가 켜져 있어야 한다.
+- Git은 커밋과 스테이징 같은 Git 상태를 주고받을 때만 필요하다.
+- 경로가 260자를 넘으면 열지 못하는 프로그램이 있다. 사본은 `.local\share\devtools-remote` 아래에 있어
+  여기보다 경로가 길다.
+- 여러 경로를 `:`로 이은 환경변수는 `;`로 바꾸지 않고 그대로 보낸다.
+- SSH 서버의 기본 셸을 Git의 `bash.exe`로 바꿨으면 연결이 끝날 때 명령도 끝나므로 시작하지 않고 알린다.
+  cmd나 PowerShell로 둔다.
+
 ## 저장되는 곳
 
 | 위치 | 내용 |
@@ -184,7 +211,8 @@ devtools remote stop
   있어도 마지막 1초 안에 저장한 파일은 수정된 것으로 보일 수 있다.
 - 그쪽에 Git이 없으면 파일만 보내고 한 줄로 알린다. 명령이 그쪽에서 만든 저장소를 여기에 둘 수 없을 때도
   파일만 가져오고 알린다.
-- 대소문자만 다른 두 파일처럼 그쪽에 만들 수 없는 이름이 있으면 실행하기 전에 알리고 멈춘다.
+- 대소문자만 다른 두 파일처럼 그쪽에 만들 수 없는 이름이 있으면 실행하기 전에 알리고 멈춘다. 그런
+  브랜치나 태그는 여기에만 남는다.
 - 같은 프로젝트의 명령 여러 개를 동시에 실행할 수 있다. 여기에서처럼 한 폴더를 함께 쓴다.
 - 대답 없이 끊긴 연결은 30초 안에 알아챈다.
 - systemd의 `KillUserProcesses=yes`를 쓰는 컴퓨터에서는 연결이 끊기면 명령도 끝난다. `remote check`가

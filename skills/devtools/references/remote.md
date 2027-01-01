@@ -1,6 +1,6 @@
 # Run commands on another computer
 
-Available from protocol 33 on Linux and macOS, to Linux and macOS hosts over SSH.
+Available from protocol 33 on Linux and macOS, to Linux, macOS and Windows 11 hosts over SSH.
 Discover `schema remote check` and the `on` option of `schema command run` first.
 Native Windows builds and Docker mode cannot start remote runs; WSL can.
 
@@ -12,6 +12,8 @@ Native Windows builds and Docker mode cannot start remote runs; WSL can.
 - Only a failed connection moves on to the next place. Login, platform and transfer errors stop.
 - Commands with `serve`, `bind` or `compose`, and everything started with `process` or `project`, run here. `--proxy`, `--no-proxy` and `--replace` do not combine with a host.
 - `remote check [NAME]` reports state, system, Git and omitted variables without running a command. It copies the same devtools build there, so treat it as a write on that host.
+
+On a Windows host, `exec` runs programs of Windows; `sh` exists only when it is on the search path there. `remote_source_unsupported` lists names or links in `facts.remote_names` that the host cannot hold; nothing ran. Let the user choose between renaming, `exclude` and, for links, Developer Mode there.
 
 Adding or changing `[remote]` sends the folder and the shell variables to that host. Do it only when the user asked for that host. Every user of the same `devtools.toml` needs a build that knows these fields.
 

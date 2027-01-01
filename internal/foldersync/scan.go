@@ -2,6 +2,7 @@ package foldersync
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"io"
@@ -253,6 +254,10 @@ func (s *scanner) directory(path string, outer *scope) {
 		if isGitDirectory(child.Name()) {
 			continue
 		}
+		if isTemporary(child.Name()) {
+			s.discard(joined(path, child.Name()), child)
+			continue
+		}
 		name, isDirectory := joined(path, child.Name()), child.IsDir()
 		if s.rules != nil && (s.rules.excluded(name, isDirectory) || inner.ignored(name, isDirectory)) {
 			continue
@@ -275,6 +280,33 @@ func (s *scanner) directory(path string, outer *scope) {
 	s.mu.Lock()
 	s.found = append(s.found, local...)
 	s.mu.Unlock()
+}
+
+const temporaryPrefix = ".devtools-"
+
+// TemporaryName returns a name for something in a folder that is not complete.
+// Scans leave it out.
+func TemporaryName() string { return temporaryPrefix + rand.Text() }
+
+func isTemporary(name string) bool {
+	rest, found := strings.CutPrefix(name, temporaryPrefix)
+	return found && len(rest) == len(rand.Text()) && strings.Trim(rest, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") == ""
+}
+
+// abandoned is the age at which something incomplete belongs to no running
+// exchange any more.
+const abandoned = time.Hour
+
+// discard removes what a killed exchange left behind.
+func (s *scanner) discard(path string, item fs.DirEntry) {
+	info, err := item.Info()
+	if err != nil {
+		return
+	}
+	stamp := stampOf(info)
+	if s.started.Sub(time.Unix(0, max(info.ModTime().UnixNano(), stamp.change))) > abandoned {
+		_ = os.RemoveAll(s.path(path))
+	}
 }
 
 func joined(directory, name string) string {

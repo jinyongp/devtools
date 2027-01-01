@@ -207,12 +207,13 @@ func (r *run) run() (Result, error) {
 		base = r.answer.Base.records(r.kept.Base)
 	}
 	r.remote = patched(base.entries(), r.answer.Changed, r.answer.Removed)
-	// What an interrupted exchange applied here came from the remote side.
+	// What an interrupted exchange applied here came from the remote side. The
+	// rest is not here yet.
+	local := r.seen.entries()
 	common := stored{Base: base, Writing: r.kept.Writing, Removing: r.kept.Removing}
-	common.resume(r.remote)
+	common.resume(local)
 	r.base = common.Base.entries()
 
-	local := r.seen.entries()
 	p := merge(r.base, local, r.remote)
 	if r.adds(p.toRemote) {
 		if names := r.answer.Traits.unsupported(p.final, r.inputs.entries()); len(names) > 0 {

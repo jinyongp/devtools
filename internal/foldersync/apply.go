@@ -317,7 +317,7 @@ func install(received, target string, mode fs.FileMode, at time.Time) error {
 		return err
 	}
 	defer source.Close()
-	temporary, err := os.CreateTemp(filepath.Dir(target), ".devtools-*")
+	temporary, err := os.OpenFile(filepath.Join(filepath.Dir(target), TemporaryName()), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}

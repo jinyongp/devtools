@@ -143,3 +143,32 @@ func TestSelectionMatchesGit(t *testing.T) {
 		}
 	}
 }
+
+func TestScanLeavesOutWhatIsIncomplete(t *testing.T) {
+	folder := testfs.TempDir(t)
+	one, two := TemporaryName(), TemporaryName()
+	put(t, folder, "x=1 .devtools-notes=1 d/"+one+"=1 "+two+"/HEAD=1")
+	for _, test := range []struct {
+		later time.Duration
+		left  bool
+	}{{0, true}, {2 * abandoned, false}} {
+		scan := newScanner(t.Context(), folder)
+		scan.started = scan.started.Add(test.later)
+		found, err := scan.selected(Rules{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		paths := []string{}
+		for _, r := range found {
+			paths = append(paths, r.Path)
+		}
+		if got := strings.Join(paths, " "); got != ".devtools-notes d x" {
+			t.Fatalf("found %s", got)
+		}
+		for _, name := range []string{"d/" + one, two} {
+			if exists(filepath.Join(folder, name)) != test.left {
+				t.Fatalf("%s after %v", name, test.later)
+			}
+		}
+	}
+}

@@ -33,17 +33,20 @@ type sides struct {
 
 func newSides(t *testing.T, files string) *sides {
 	t.Helper()
-	root := testfs.TempDir(t)
-	s := &sides{
-		t:      t,
-		local:  Local{Folder: filepath.Join(root, "here"), Private: filepath.Join(root, "private"), Kept: filepath.Join(root, "kept")},
-		remote: Remote{Directory: filepath.Join(root, "remote")},
-	}
+	s := sidesIn(t, testfs.TempDir(t))
 	if err := os.Mkdir(s.local.Folder, 0700); err != nil {
 		t.Fatal(err)
 	}
 	put(t, s.local.Folder, files)
 	return s
+}
+
+func sidesIn(t *testing.T, root string) *sides {
+	return &sides{
+		t:      t,
+		local:  Local{Folder: filepath.Join(root, "here"), Private: filepath.Join(root, "private"), Kept: filepath.Join(root, "kept")},
+		remote: Remote{Directory: filepath.Join(root, "remote")},
+	}
 }
 
 // put creates files from "path=content" and directories from "path/" words, and
@@ -725,6 +728,56 @@ func TestInterruptedExchangeCompletes(t *testing.T) {
 		if left, _ := filepath.Glob(filepath.Join(s.remote.Directory, "incoming-*")); len(left) != 0 {
 			t.Fatalf("step %d: %v was left behind", cut, left)
 		}
+	}
+}
+
+// TestExchangeAfterAKilledOne starts from what a process leaves behind that ended
+// after it noted what to apply here, and before it applied all of it.
+func TestExchangeAfterAKilledOne(t *testing.T) {
+	for _, test := range []struct{ name, here, there, want, kept string }{
+		{"nothing applied", "", "", "changed=2 new=1", ""},
+		{"applied", "changed=2 new=1 -gone", "", "changed=2 new=1", ""},
+		{"applied and changed there again", "changed=2 new=1 -gone", "changed=3 -new", "changed=3", ""},
+		{"partly applied and changed there again", "changed=2", "changed=3 new=3", "changed=3 new=3", ""},
+		{"changed here", "changed=mine new=mine", "", "changed=mine new=mine", "changed new"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := newSides(t, "changed=1 gone=1")
+			s.sync(Request{})
+			put(t, s.remote.Folder(), "changed=2 new=1 -gone")
+			scan := newScanner(t.Context(), s.remote.Folder())
+			found, err := scan.selected(Rules{}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(s.local.Private, "state")
+			kept := loadStored(file)
+			kept.Writing, kept.Removing = found.entries(), []string{"gone"}
+			if err := kept.save(file, false); err != nil {
+				t.Fatal(err)
+			}
+			put(t, s.local.Folder, test.here)
+			for _, e := range kept.Writing {
+				path := filepath.Join(s.local.Folder, e.Path)
+				if data, err := os.ReadFile(path); err == nil && sha256.Sum256(data) == e.Digest {
+					// Applied files have the time of the other side.
+					if err := os.Chtimes(path, modified(e), modified(e)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			put(t, s.remote.Folder(), test.there)
+			result := s.sync(Request{})
+			paths := []string{}
+			for _, item := range result.Kept {
+				paths = append(paths, item.Path)
+			}
+			if got := strings.Join(paths, " "); got != test.kept {
+				t.Fatalf("kept %q", got)
+			}
+			s.expect("here", s.local.Folder, test.want)
+			s.expect("there", s.remote.Folder(), test.want)
+		})
 	}
 }
 

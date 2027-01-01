@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/jinyongp/devtools/internal/gitignore"
 )
@@ -21,6 +22,9 @@ type Rules struct {
 	// Repositories are the Git repositories in the folder. A .git entry that is
 	// not listed starts a repository with its .gitignore files only.
 	Repositories []Repository
+	// Open answers for a .git entry that is not listed, with the files that Git
+	// manages there. Each side has its own. Calls can run in parallel.
+	Open func(root string) (Repository, []string, error)
 	// Tracked lists files that Git manages although one of its patterns matches.
 	Tracked []string
 }
@@ -46,11 +50,27 @@ func (r Rules) check(folder string) error {
 	return ErrExcludeMissing
 }
 
+// Excluder tells for the files of the folder whether remote.exclude leaves them
+// out.
+func (r Rules) Excluder() func(path string) bool {
+	s := r.selector()
+	if s.exclude.Empty() {
+		return func(string) bool { return false }
+	}
+	return s.excludedAbove
+}
+
 // selector evaluates the rules while the folder is read from the top down.
 type selector struct {
-	exclude      gitignore.Patterns
-	excludeRoot  string
+	exclude     gitignore.Patterns
+	excludeRoot string
+	open        func(root string) (Repository, []string, error)
+
+	mu           sync.Mutex
 	repositories map[string]repository
+	// opened and managed come from open.
+	opened  []Repository
+	managed []string
 }
 
 type repository struct {
@@ -62,12 +82,41 @@ func (r Rules) selector() *selector {
 	s := &selector{
 		exclude:      gitignore.Parse([]byte(strings.Join(r.Exclude, "\n")), false),
 		excludeRoot:  r.ExcludeRoot,
+		open:         r.Open,
 		repositories: map[string]repository{},
 	}
 	for _, item := range r.Repositories {
-		s.repositories[item.Root] = repository{patterns: gitignore.Parse(item.Patterns, item.IgnoreCase), foldCase: item.IgnoreCase}
+		s.repositories[item.Root] = item.parse()
 	}
 	return s
+}
+
+func (r Repository) parse() repository {
+	return repository{patterns: gitignore.Parse(r.Patterns, r.IgnoreCase), foldCase: r.IgnoreCase}
+}
+
+// repository returns what is known about a repository. It asks for one that is
+// not listed when it has a .git entry.
+func (s *selector) repository(root string, hasGit bool) (repository, bool, error) {
+	s.mu.Lock()
+	known, listed := s.repositories[root]
+	s.mu.Unlock()
+	if listed || !hasGit || s.open == nil {
+		return known, listed, nil
+	}
+	opened, managed, err := s.open(root)
+	if err != nil {
+		return known, false, err
+	}
+	known = opened.parse()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.repositories[root] = known
+	s.opened = append(s.opened, opened)
+	for _, path := range managed {
+		s.managed = append(s.managed, joined(root, path))
+	}
+	return known, true, nil
 }
 
 // scope holds the patterns that apply inside one directory. Outside every
@@ -83,7 +132,10 @@ type scope struct {
 // enter returns the scope for the content of a directory. hasGit and hasIgnore
 // report a .git entry and a regular .gitignore file in it.
 func (s *selector) enter(folder, directory string, outer *scope, hasGit, hasIgnore bool) (*scope, error) {
-	known, listed := s.repositories[directory]
+	known, listed, err := s.repository(directory, hasGit)
+	if err != nil {
+		return nil, err
+	}
 	if hasGit || listed {
 		outer = &scope{root: directory, repository: known}
 	} else if outer == nil {
@@ -94,7 +146,7 @@ func (s *selector) enter(folder, directory string, outer *scope, hasGit, hasIgno
 	}
 	data, err := os.ReadFile(filepath.Join(folder, filepath.FromSlash(directory), ".gitignore"))
 	if err != nil {
-		return nil, err
+		return nil, &PathError{Path: joined(directory, ".gitignore"), Err: err}
 	}
 	patterns := gitignore.Parse(data, outer.foldCase)
 	if patterns.Empty() {
@@ -110,6 +162,16 @@ func (s *selector) excluded(path string, directory bool) bool {
 		return false
 	}
 	return s.exclude.Match(below(path, s.excludeRoot), directory) == gitignore.Ignored
+}
+
+// excludedAbove applies remote.exclude to a path and its parents.
+func (s *selector) excludedAbove(path string) bool {
+	for i := range path {
+		if path[i] == '/' && s.excluded(path[:i], true) {
+			return true
+		}
+	}
+	return s.excluded(path, false)
 }
 
 // ignored applies the patterns of the repository, the most specific first.

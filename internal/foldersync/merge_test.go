@@ -204,8 +204,8 @@ func TestValidPath(t *testing.T) {
 		"": false, ".": false, "..": false, "../a": false, "a/../b": false, "/a": false, "a//b": false, "a/": false, "a\x00b": false,
 		".git": false, ".git/config": false, "a/.GIT/hooks/x": false, ".g\u200cit/config": false,
 	} {
-		if validPath(path) != want {
-			t.Errorf("validPath(%q) is %v", path, !want)
+		if ValidPath(path) != want {
+			t.Errorf("ValidPath(%q) is %v", path, !want)
 		}
 	}
 }

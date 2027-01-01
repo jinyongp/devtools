@@ -36,17 +36,17 @@ func (e *PathError) Unwrap() error { return e.Err }
 // scan that finds the same state does not read the file again.
 type record struct {
 	Entry
-	stamp stamp
+	stamp Stamp
 	// unsettled records are read again by the next scan.
 	unsettled bool
 }
 
-// stamp is the state that the file system reports. Only its mode is set for
-// directories.
-type stamp struct {
-	size, time, change int64
-	node               uint64
-	mode               uint16
+// Stamp is the state that the file system reports. A file with the same stamp
+// was not changed. Only the mode is set for directories.
+type Stamp struct {
+	Size, Time, Change int64
+	Node               uint64
+	Mode               uint16
 }
 
 type records []record
@@ -85,6 +85,8 @@ type scanner struct {
 	mu    sync.Mutex
 	found records
 	err   error
+	// tracked are the files that Git manages although a pattern matches.
+	tracked []string
 	// reads counts the files that had to be read.
 	reads atomic.Int64
 }
@@ -97,7 +99,7 @@ func (s *scanner) fail(path string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.err == nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		if known := (*PathError)(nil); errors.As(err, &known) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			s.err = err
 		} else {
 			s.err = &PathError{Path: path, Err: err}
@@ -122,42 +124,45 @@ func (s *scanner) selected(rules Rules, also records) (records, error) {
 	s.rules = rules.selector()
 	s.wait.Go(func() { s.directory("", nil) })
 	s.wait.Wait()
-	if s.err != nil {
-		return nil, s.err
-	}
-	missing := []string{}
-	if len(rules.Tracked) > 0 || len(also) > 0 {
-		seen := make(map[string]bool, len(s.found))
-		for i := range s.found {
-			seen[s.found[i].Path] = true
-		}
-		for _, path := range rules.Tracked {
-			if validPath(path) && !seen[path] && !s.excludedAbove(path) {
-				for p := path; p != "" && !seen[p]; p = parent(p) {
-					seen[p], missing = true, append(missing, p)
-				}
-			}
-		}
-		for i := range also {
-			if path := also[i].Path; !seen[path] {
-				seen[path], missing = true, append(missing, path)
-			}
-		}
+	managed := append(slices.Clone(rules.Tracked), s.rules.managed...)
+	if s.err != nil || len(managed)+len(also) == 0 {
+		return s.read(nil)
 	}
 	// A file renamed in letter case only is not there under its old name.
 	names := newSpelling(s.folder)
-	missing = slices.DeleteFunc(missing, func(path string) bool { return !names.exact(path) })
-	return s.read(missing)
-}
-
-// excludedAbove applies remote.exclude to a path and its parents.
-func (s *scanner) excludedAbove(path string) bool {
-	for i := range path {
-		if path[i] == '/' && s.rules.excluded(path[:i], true) {
-			return true
+	seen, missing, counted := make(map[string]bool, len(s.found)), []string{}, 0
+	count := func() {
+		for ; counted < len(s.found); counted++ {
+			seen[s.found[counted].Path] = true
 		}
 	}
-	return s.rules.excluded(path, false)
+	count()
+	for done := 0; done < len(managed); {
+		next := managed[done:]
+		done = len(managed)
+		for _, path := range next {
+			if !ValidPath(path) || seen[path] || s.rules.excludedAbove(path) || !names.exact(path) {
+				continue
+			}
+			s.tracked = append(s.tracked, path)
+			for p := path; p != "" && !seen[p]; p = parent(p) {
+				seen[p], missing = true, append(missing, p)
+			}
+			// A submodule below an ignored directory.
+			if _, err := os.Lstat(s.path(path + "/.git")); err == nil {
+				s.wait.Go(func() { s.directory(path, nil) })
+			}
+		}
+		s.wait.Wait()
+		count()
+		managed = append(managed, s.rules.managed[len(managed)-len(rules.Tracked):]...)
+	}
+	for i := range also {
+		if path := also[i].Path; !seen[path] && names.exact(path) {
+			seen[path], missing = true, append(missing, path)
+		}
+	}
+	return s.read(missing)
 }
 
 // everything returns all entries at and below the roots and the single ones,
@@ -245,7 +250,7 @@ func (s *scanner) directory(path string, outer *scope) {
 			hasIgnore = hasIgnore || child.Name() == ".gitignore" && child.Type().IsRegular()
 		}
 		if inner, err = s.rules.enter(s.folder, path, outer, hasGit, hasIgnore); err != nil {
-			s.fail(joined(path, ".gitignore"), err)
+			s.fail(path, err)
 			return
 		}
 	}
@@ -303,8 +308,8 @@ func (s *scanner) discard(path string, item fs.DirEntry) {
 	if err != nil {
 		return
 	}
-	stamp := stampOf(info)
-	if s.started.Sub(time.Unix(0, max(info.ModTime().UnixNano(), stamp.change))) > abandoned {
+	stamp := StampOf(info)
+	if s.started.Sub(time.Unix(0, max(info.ModTime().UnixNano(), stamp.Change))) > abandoned {
 		_ = os.RemoveAll(s.path(path))
 	}
 }
@@ -326,10 +331,10 @@ func describe(path string, info fs.FileInfo) (record, bool) {
 	r := record{Entry: Entry{Path: path}}
 	switch mode := info.Mode(); {
 	case mode.IsRegular():
-		r.Kind, r.Mode, r.Size, r.Time, r.stamp = File, uint16(mode.Perm()), info.Size(), info.ModTime().UnixNano(), stampOf(info)
+		r.Kind, r.Mode, r.Size, r.Time, r.stamp = File, uint16(mode.Perm()), info.Size(), info.ModTime().UnixNano(), StampOf(info)
 	case mode.IsDir():
 		r.Kind, r.Mode = Directory, uint16(mode.Perm())
-		r.stamp.mode = r.Mode
+		r.stamp.Mode = r.Mode
 	case mode&fs.ModeSymlink != 0:
 		r.Kind = Link
 	default:
@@ -364,14 +369,14 @@ func (s *scanner) digest() {
 func (s *scanner) reuse(r *record) bool {
 	for _, known := range s.known {
 		old, ok := known.find(r.Path)
-		if !ok || old.Kind != r.Kind || old.stamp == (stamp{}) {
+		if !ok || old.Kind != r.Kind || old.stamp == (Stamp{}) {
 			continue
 		}
 		// Not every file system stores the permissions that it was given.
-		if old.stamp.mode == r.stamp.mode {
+		if old.stamp.Mode == r.stamp.Mode {
 			r.Mode = old.Mode
 		}
-		if r.Kind != File || old.stamp.time != r.stamp.time || old.Size != r.Size {
+		if r.Kind != File || old.stamp.Time != r.stamp.Time || old.Size != r.Size {
 			continue
 		}
 		// A file system can store a coarser time than the one that was sent.
@@ -409,7 +414,7 @@ func (s *scanner) readContent(r *record) {
 	}
 	r.Size = size
 	digest.Sum(r.Digest[:0])
-	r.unsettled = s.started.Sub(time.Unix(0, r.stamp.time)) < settle
+	r.unsettled = s.started.Sub(time.Unix(0, r.stamp.Time)) < settle
 }
 
 func (s *scanner) vanished(r *record, err error) {

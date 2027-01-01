@@ -114,14 +114,14 @@ func (list records) MarshalBinary() ([]byte, error) {
 		if r.Kind == Link {
 			continue
 		}
-		b = binary.AppendUvarint(b, uint64(r.stamp.mode))
+		b = binary.AppendUvarint(b, uint64(r.stamp.Mode))
 		if r.Kind != File {
 			continue
 		}
-		b = binary.AppendVarint(b, r.stamp.size)
-		b = binary.AppendVarint(b, r.stamp.time)
-		b = binary.AppendVarint(b, r.stamp.change)
-		b = binary.AppendUvarint(b, r.stamp.node)
+		b = binary.AppendVarint(b, r.stamp.Size)
+		b = binary.AppendVarint(b, r.stamp.Time)
+		b = binary.AppendVarint(b, r.stamp.Change)
+		b = binary.AppendUvarint(b, r.stamp.Node)
 		if r.unsettled {
 			b = append(b, 1)
 		} else {
@@ -141,10 +141,10 @@ func (list *records) UnmarshalBinary(b []byte) error {
 	for i, e := range entries {
 		result[i].Entry = e
 		if e.Kind != Link {
-			result[i].stamp.mode = uint16(r.uvarint())
+			result[i].stamp.Mode = uint16(r.uvarint())
 		}
 		if e.Kind == File {
-			result[i].stamp = stamp{mode: result[i].stamp.mode, size: r.varint(), time: r.varint(), change: r.varint(), node: r.uvarint()}
+			result[i].stamp = Stamp{Mode: result[i].stamp.Mode, Size: r.varint(), Time: r.varint(), Change: r.varint(), Node: r.uvarint()}
 			result[i].unsettled = r.bytes(1)[0] != 0
 		}
 	}

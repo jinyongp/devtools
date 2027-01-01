@@ -177,9 +177,9 @@ func (r *reader) entry(previous string) Entry {
 	return e
 }
 
-// validPath accepts only paths that stay inside the folder and outside Git's
+// ValidPath accepts only paths that stay inside the folder and outside Git's
 // own directories. The other side is not trusted to send such paths.
-func validPath(path string) bool {
+func ValidPath(path string) bool {
 	for name := range strings.SplitSeq(path, "/") {
 		if name == "" || name == "." || name == ".." || isGitDirectory(name) {
 			return false

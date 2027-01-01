@@ -15,12 +15,17 @@ import (
 // belongs to one sending folder.
 type Remote struct {
 	Directory string
-	// Tracked lists files of the copy that Git manages although a pattern
-	// matches. It is nil when there is no Git.
-	Tracked func(ctx context.Context, folder string) ([]string, error)
+	// Tracked lists the files that Git manages in the repositories of the copy. It
+	// is nil when there is no Git.
+	Tracked func(repositories []Repository) ([]string, error)
+	// Open answers for a repository that a command made in the copy, as it does in
+	// the rules.
+	Open func(root string) (Repository, []string, error)
 	// Started are the outputs that existed when the command started. One that is
 	// gone afterwards was deleted by the command.
 	Started []string
+	// Settled is called when the files of the exchange are in place.
+	Settled func(Files)
 }
 
 // Folder is where commands run.
@@ -46,7 +51,7 @@ const flushEach = 64
 func (r Remote) Serve(ctx context.Context, connection io.ReadWriter) error {
 	s := newStream(connection)
 	var ask hello
-	if err := s.receive(&ask); err != nil {
+	if err := s.Receive(&ask); err != nil {
 		return err
 	}
 	unlock, err := r.lock(ctx, s)
@@ -59,7 +64,7 @@ func (r Remote) Serve(ctx context.Context, connection io.ReadWriter) error {
 	if err != nil {
 		return s.refuse(err)
 	}
-	if err := errors.Join(s.send(answer), s.flush()); err != nil {
+	if err := errors.Join(s.Send(answer), s.Flush()); err != nil {
 		return err
 	}
 	if err := e.deliver(); err != nil {
@@ -69,12 +74,12 @@ func (r Remote) Serve(ctx context.Context, connection io.ReadWriter) error {
 	if err != nil {
 		result = done{Failure: failureOf(err)}
 	}
-	return errors.Join(err, s.send(result), s.flush())
+	return errors.Join(err, s.Send(result), s.Flush())
 }
 
 // refuse reports an error before the exchange changed anything.
 func (s *stream) refuse(err error) error {
-	return errors.Join(err, s.send(state{Failure: failureOf(err)}), s.flush())
+	return errors.Join(err, s.Send(state{Failure: failureOf(err)}), s.Flush())
 }
 
 // lock also creates the private directory.
@@ -84,7 +89,7 @@ func (r Remote) lock(ctx context.Context, s *stream) (func(), error) {
 	if err != nil || free {
 		return unlock, err
 	}
-	if err := errors.Join(s.send(state{Waiting: true}), s.flush()); err != nil {
+	if err := errors.Join(s.Send(state{Waiting: true}), s.Flush()); err != nil {
 		return nil, err
 	}
 	return maintenance.LockExclusive(ctx, path)
@@ -122,8 +127,9 @@ func (e *remoteExchange) prepare() (state, error) {
 		}
 	}
 	rules := e.ask.Rules
+	rules.Open = e.Open
 	if e.Tracked != nil {
-		tracked, err := e.Tracked(e.ctx, folder)
+		tracked, err := e.Tracked(rules.Repositories)
 		if err != nil {
 			return state{}, err
 		}
@@ -146,7 +152,7 @@ func (e *remoteExchange) prepare() (state, error) {
 	}
 	answer.Changed, answer.Removed = difference(e.kept.Base.entries(), e.now)
 	for _, path := range slices.Concat(e.ask.Inputs, e.ask.Outputs) {
-		if !validPath(path) {
+		if !ValidPath(path) {
 			return state{}, &PathError{Path: path, Err: errors.New("the path is invalid")}
 		}
 	}
@@ -181,7 +187,7 @@ func (e *remoteExchange) prepare() (state, error) {
 // what both sides have in common afterwards.
 func (e *remoteExchange) deliver() error {
 	var ask fetch
-	if err := e.stream.receive(&ask); err != nil {
+	if err := e.stream.Receive(&ask); err != nil {
 		return err
 	}
 	// Without a request the other side does not read but goes on sending.
@@ -194,7 +200,7 @@ func (e *remoteExchange) deliver() error {
 		if !selected {
 			r, found := e.extra.find(path)
 			if !found {
-				if err := e.stream.send(chunk{Last: true, Gone: true}); err != nil {
+				if err := e.stream.Send(chunk{Last: true, Gone: true}); err != nil {
 					return err
 				}
 				continue
@@ -203,7 +209,7 @@ func (e *remoteExchange) deliver() error {
 		}
 		actual, exists, err := e.stream.sendFile(e.Folder(), entry)
 		if err != nil {
-			return errors.Join(err, e.stream.send(chunk{Last: true, Failure: failureOf(err)}), e.stream.flush())
+			return errors.Join(err, e.stream.Send(chunk{Last: true, Failure: failureOf(err)}), e.stream.Flush())
 		}
 		switch {
 		case !selected:
@@ -214,7 +220,7 @@ func (e *remoteExchange) deliver() error {
 		}
 	}
 	e.now = settleSent(e.now, e.kept.Base.entries(), sent, gone)
-	return e.stream.flush()
+	return e.stream.Flush()
 }
 
 // settleSent replaces entries that changed while they were sent. A file that
@@ -238,7 +244,7 @@ func settleSent(now, base, sent Entries, gone map[string]bool) Entries {
 // accept receives everything first and then changes the copy.
 func (e *remoteExchange) accept() (done, error) {
 	var change push
-	if err := e.stream.receive(&change); err != nil {
+	if err := e.stream.Receive(&change); err != nil {
 		return done{}, err
 	}
 	e.now = settleSent(e.now, e.kept.Base.entries(), nil, pathsOf(change.Left))
@@ -247,7 +253,7 @@ func (e *remoteExchange) accept() (done, error) {
 	files := 0
 	for _, list := range [][]changeEntry{change.Write, change.Inputs} {
 		for _, c := range list {
-			if !validPath(c.Entry.Path) {
+			if !ValidPath(c.Entry.Path) {
 				box.failed = &PathError{Path: c.Entry.Path, Err: errors.New("the path is invalid")}
 			}
 			if c.Content {
@@ -287,6 +293,7 @@ func (e *remoteExchange) apply(change push, box *inbox, files int) (done, error)
 	}
 	if len(wanted)+len(change.Remove)+len(change.Inputs)+len(change.RemoveInputs)+len(e.ask.Inputs)+len(e.ask.Outputs) == 0 &&
 		e.reads == 0 && slices.Equal(e.now, e.kept.Base.entries()) && e.kept.State != "" && slices.Equal(change.Sent, e.kept.Sent) {
+		e.settled(e.kept.Base, nil)
 		return done{State: e.kept.State}, nil
 	}
 	next := e.kept
@@ -326,7 +333,17 @@ func (e *remoteExchange) apply(change push, box *inbox, files int) (done, error)
 		next.Extra = next.Extra.merged(nil, applied.without(final))
 	}
 	next.State = final.identity()
-	return done{State: next.State, Busy: busy}, next.save(e.file, true)
+	if err := next.save(e.file, true); err != nil {
+		return done{}, err
+	}
+	e.settled(next.Base, applied)
+	return done{State: next.State, Busy: busy}, nil
+}
+
+func (e *remoteExchange) settled(list, written records) {
+	if e.Settled != nil {
+		e.Settled(Files{lists: []records{list}, written: written})
+	}
 }
 
 // change applies the removals and then the writes, and returns the paths that

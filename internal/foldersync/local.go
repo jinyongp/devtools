@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,6 +25,9 @@ type Local struct {
 	Kept string
 	// Waiting is called when another exchange of the same folder is running.
 	Waiting func()
+	// Settled is called when the files here are final and their content was sent,
+	// before the remote side has them in place.
+	Settled func(Files)
 }
 
 // Request describes one exchange.
@@ -119,8 +123,10 @@ func (x *Exchange) read(ctx context.Context) error {
 		return err
 	}
 	x.reads = scan.reads.Load()
+	rules := &x.request.Rules
+	rules.Repositories, rules.Tracked = append(slices.Clone(rules.Repositories), scan.rules.opened...), scan.tracked
 	for _, path := range slices.Concat(x.request.Inputs, x.request.Outputs) {
-		if !validPath(path) {
+		if !ValidPath(path) {
 			return &PathError{Path: path, Err: errors.New("the path must stay inside the project")}
 		}
 	}
@@ -146,7 +152,7 @@ func (x *Exchange) read(ctx context.Context) error {
 func (x *Exchange) Run(ctx context.Context, connection io.ReadWriter) (Result, error) {
 	s := newStream(connection)
 	ask := hello{State: x.kept.State, Rules: x.request.Rules, Inputs: x.request.Inputs, Outputs: x.request.Outputs}
-	if err := errors.Join(s.send(ask), s.flush()); err != nil {
+	if err := errors.Join(s.Send(ask), s.Flush()); err != nil {
 		return Result{}, err
 	}
 	answer, err := x.answer(s)
@@ -160,7 +166,7 @@ func (x *Exchange) Run(ctx context.Context, connection io.ReadWriter) (Result, e
 func (x *Exchange) answer(s *stream) (state, error) {
 	for {
 		var answer state
-		if err := s.receive(&answer); err != nil {
+		if err := s.Receive(&answer); err != nil {
 			return answer, err
 		}
 		if answer.Failure != nil {
@@ -179,7 +185,7 @@ func (x *Exchange) answer(s *stream) (state, error) {
 func (s state) check() error {
 	for _, list := range []Entries{s.Base, s.Changed, s.Inputs, s.Outputs} {
 		for i, e := range list {
-			if !validPath(e.Path) || e.Kind < File || e.Kind > Link || i > 0 && list[i-1].Path >= e.Path {
+			if !ValidPath(e.Path) || e.Kind < File || e.Kind > Link || i > 0 && list[i-1].Path >= e.Path {
 				return &PathError{Remote: true, Path: e.Path, Err: errors.New("the remote side sent an invalid path")}
 			}
 		}
@@ -306,13 +312,13 @@ func (r *run) fetch(box *inbox, p plan, outputs outputPlan) (Entries, map[string
 			ask.Paths = append(ask.Paths, c.Entry.Path)
 		}
 	}
-	if err := r.stream.send(ask); err != nil {
+	if err := r.stream.Send(ask); err != nil {
 		return nil, nil, err
 	}
 	if len(ask.Paths) == 0 {
 		return nil, nil, nil
 	}
-	if err := r.stream.flush(); err != nil {
+	if err := r.stream.Flush(); err != nil {
 		return nil, nil, err
 	}
 	changed, gone := Entries{}, map[string]bool{}
@@ -486,7 +492,7 @@ func (r *run) send(p plan, a *applier) error {
 		}
 	}
 	r.planInputs(&message, p.final)
-	if err := r.stream.send(message); err != nil {
+	if err := r.stream.Send(message); err != nil {
 		return err
 	}
 	sent, gone := Entries{}, map[string]bool{}
@@ -512,11 +518,19 @@ func (r *run) send(p plan, a *applier) error {
 			sent = append(sent, entry)
 		}
 	}
-	if err := r.stream.flush(); err != nil {
+	if err := r.stream.Flush(); err != nil {
 		return err
 	}
+	if r.Settled != nil {
+		other := maps.Clone(gone)
+		for _, e := range sent {
+			other[e.Path] = true
+		}
+		written := a.records()
+		r.Settled(Files{lists: []records{written, r.seen}, written: written, other: other})
+	}
 	var result done
-	if err := r.stream.receive(&result); err != nil {
+	if err := r.stream.Receive(&result); err != nil {
 		return err
 	}
 	if result.Failure != nil {

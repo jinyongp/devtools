@@ -61,7 +61,7 @@ func TestSelectionMatchesGit(t *testing.T) {
 		folder := testfs.TempDir(t)
 		outer := patterns()
 		write(global, outer)
-		rules, want := Rules{}, []string{}
+		rules, want, tracked := Rules{}, []string{}, map[string][]string{}
 		var fill func(directory string, depth int)
 		fill = func(directory string, depth int) {
 			for _, name := range names {
@@ -107,13 +107,26 @@ func TestSelectionMatchesGit(t *testing.T) {
 				}
 			}
 			for _, path := range git(at, "ls-files", "-z", "--cached", "--ignored", "--exclude-standard") {
-				rules.Tracked = append(rules.Tracked, joined(root, path))
+				tracked[root] = append(tracked[root], joined(root, path))
+			}
+		}
+		// Every other round finds the repositories itself.
+		visited := roots
+		if round%2 == 1 {
+			known := rules.Repositories
+			rules.Repositories, visited = nil, nil
+			rules.Open = func(root string) (Repository, []string, error) {
+				i := slices.IndexFunc(known, func(r Repository) bool { return r.Root == root })
+				return known[i], git(filepath.Join(folder, filepath.FromSlash(root)), "ls-files", "-z", "--cached"), nil
 			}
 		}
 		// Git names a repository in a repository with a slash and leaves its
 		// content to that repository.
 		var ask func(root string)
 		ask = func(root string) {
+			if rules.Open != nil {
+				visited = append(visited, root)
+			}
 			for _, path := range git(filepath.Join(folder, filepath.FromSlash(root)), "ls-files", "-z", "--cached", "--others", "--exclude-standard") {
 				if inner, ok := strings.CutSuffix(path, "/"); ok {
 					ask(joined(root, inner))
@@ -123,8 +136,13 @@ func TestSelectionMatchesGit(t *testing.T) {
 			}
 		}
 		ask("")
-		// A tracked file is sent wherever its repository is.
-		want = append(want, rules.Tracked...)
+		// A tracked file is sent although a pattern matches.
+		for _, root := range visited {
+			want = append(want, tracked[root]...)
+			if rules.Open == nil {
+				rules.Tracked = append(rules.Tracked, tracked[root]...)
+			}
+		}
 		slices.Sort(want)
 		want = slices.Compact(want)
 

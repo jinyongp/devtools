@@ -243,7 +243,7 @@ func (a *applier) write(e Entry, received string, force bool) error {
 	if err != nil {
 		return err
 	}
-	a.applied[e.Path] = record{Entry: e, stamp: stampOf(info)}
+	a.applied[e.Path] = record{Entry: e, stamp: StampOf(info)}
 	return nil
 }
 
@@ -294,7 +294,7 @@ func (a *applier) finish() error {
 		}
 		if r, written := a.applied[path]; written {
 			if info, err := os.Lstat(a.path(path)); err == nil {
-				r.stamp.mode = uint16(info.Mode().Perm())
+				r.stamp.Mode = uint16(info.Mode().Perm())
 				a.applied[path] = r
 			}
 		}

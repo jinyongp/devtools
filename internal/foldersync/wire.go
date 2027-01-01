@@ -1,10 +1,7 @@
 package foldersync
 
 import (
-	"bufio"
-	"compress/flate"
 	"crypto/sha256"
-	"encoding/gob"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -12,37 +9,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/jinyongp/devtools/internal/wire"
 )
 
-// stream sends compressed messages over the connection of the caller. Both
-// sides run the same build, so the messages carry no version.
-type stream struct {
-	plain      *bufio.Writer
-	compressed *flate.Writer
-	out        *gob.Encoder
-	in         *gob.Decoder
-}
+// stream sends the messages and files of an exchange.
+type stream struct{ *wire.Stream }
 
-func newStream(connection io.ReadWriter) *stream {
-	s := &stream{plain: bufio.NewWriterSize(connection, 64<<10)}
-	// The level is valid, so there is no error.
-	s.compressed, _ = flate.NewWriter(s.plain, flate.BestSpeed)
-	s.out = gob.NewEncoder(s.compressed)
-	s.in = gob.NewDecoder(bufio.NewReaderSize(flate.NewReader(bufio.NewReaderSize(connection, 64<<10)), 64<<10))
-	return s
-}
-
-func (s *stream) send(message any) error { return s.out.Encode(message) }
-
-func (s *stream) flush() error { return errors.Join(s.compressed.Flush(), s.plain.Flush()) }
-
-func (s *stream) receive(message any) error {
-	err := s.in.Decode(message)
-	if errors.Is(err, io.EOF) {
-		err = io.ErrUnexpectedEOF
-	}
-	return err
-}
+func newStream(connection io.ReadWriter) *stream { return &stream{wire.New(connection)} }
 
 // hello starts an exchange and asks for the state of the remote copy.
 type hello struct {
@@ -139,7 +113,7 @@ const chunkSize = 64 << 10
 func (s *stream) sendFile(folder string, e Entry) (Entry, bool, error) {
 	file, err := os.Open(filepath.Join(folder, filepath.FromSlash(e.Path)))
 	if errors.Is(err, fs.ErrNotExist) {
-		return e, false, s.send(chunk{Last: true, Gone: true})
+		return e, false, s.Send(chunk{Last: true, Gone: true})
 	}
 	if err != nil {
 		return e, false, &PathError{Path: e.Path, Err: err}
@@ -151,7 +125,7 @@ func (s *stream) sendFile(folder string, e Entry) (Entry, bool, error) {
 		digest.Write(buffer[:n])
 		size += int64(n)
 		if n > 0 {
-			if err := s.send(chunk{Data: buffer[:n]}); err != nil {
+			if err := s.Send(chunk{Data: buffer[:n]}); err != nil {
 				return e, false, err
 			}
 		}
@@ -172,7 +146,7 @@ func (s *stream) sendFile(folder string, e Entry) (Entry, bool, error) {
 		}
 		sent.Mode, sent.Time = uint16(info.Mode().Perm()), info.ModTime().UnixNano()
 	}
-	return sent, true, s.send(chunk{Last: true, Entry: sent})
+	return sent, true, s.Send(chunk{Last: true, Entry: sent})
 }
 
 // inbox holds received files until all of them arrived.
@@ -215,7 +189,7 @@ func (b *inbox) receiveFile(s *stream, path string, flush bool) (Entry, bool, er
 	var part chunk
 	for {
 		part = chunk{Data: part.Data[:0]}
-		if err := s.receive(&part); err != nil {
+		if err := s.Receive(&part); err != nil {
 			return Entry{}, false, err
 		}
 		if part.Last {

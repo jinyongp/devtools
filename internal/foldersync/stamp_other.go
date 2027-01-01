@@ -4,6 +4,6 @@ package foldersync
 
 import "io/fs"
 
-func stampOf(info fs.FileInfo) stamp {
-	return stamp{size: info.Size(), time: info.ModTime().UnixNano(), mode: uint16(info.Mode().Perm())}
+func StampOf(info fs.FileInfo) Stamp {
+	return Stamp{Size: info.Size(), Time: info.ModTime().UnixNano(), Mode: uint16(info.Mode().Perm())}
 }

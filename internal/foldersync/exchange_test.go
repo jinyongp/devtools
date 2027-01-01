@@ -192,14 +192,14 @@ func (e end) close() {
 }
 
 // wire counts every use of a connection.
-type wire struct {
+type cable struct {
 	end
 	mu    sync.Mutex
 	steps int
 	sides *sides
 }
 
-func (w *wire) step() error {
+func (w *cable) step() error {
 	w.mu.Lock()
 	w.steps++
 	step := w.steps
@@ -214,14 +214,14 @@ func (w *wire) step() error {
 	return nil
 }
 
-func (w *wire) Read(b []byte) (int, error) {
+func (w *cable) Read(b []byte) (int, error) {
 	if err := w.step(); err != nil {
 		return 0, err
 	}
 	return w.end.Read(b[:min(len(b), grain)])
 }
 
-func (w *wire) Write(b []byte) (int, error) {
+func (w *cable) Write(b []byte) (int, error) {
 	written := 0
 	for len(b) > 0 {
 		if err := w.step(); err != nil {
@@ -264,7 +264,7 @@ func (s *sides) exchange(request Request) (Result, int, error) {
 	defer prepared.Close()
 	up, down := newPipe(), newPipe()
 	here, there := end{in: down, out: up}, end{in: up, out: down}
-	connection := &wire{end: here, sides: s}
+	connection := &cable{end: here, sides: s}
 	stop := context.AfterFunc(ctx, here.close)
 	defer stop()
 	served := make(chan error, 1)
@@ -630,13 +630,56 @@ func TestExchangeMakesOutputsEqual(t *testing.T) {
 	}
 }
 
+func TestExchangeOpensRepositoriesThatItFinds(t *testing.T) {
+	s := newSides(t, ".git/HEAD= .gitignore=ignored a=1 inner/.git/HEAD= inner/a=1 inner/b=1 inner/skip=1 ignored/sub/.git=x ignored/sub/c=1 ignored/sub/d=1 ignored/e=1 x=1 x2=1")
+	var mu sync.Mutex
+	opened := []string{}
+	rules := Rules{Open: func(root string) (Repository, []string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		opened = append(opened, root)
+		switch root {
+		case "":
+			return Repository{Patterns: []byte("x\nx2\n")}, []string{"a", "x", "ignored/sub", "deleted"}, nil
+		case "inner":
+			return Repository{Root: root, Patterns: []byte("b\nskip\n")}, []string{"b"}, nil
+		default:
+			return Repository{Root: root, Patterns: []byte("d\n")}, nil, nil
+		}
+	}}
+	seen := map[string]bool{}
+	settled := func(side, folder string) func(Files) {
+		return func(files Files) {
+			mu.Lock()
+			defer mu.Unlock()
+			for _, path := range []string{"a", "x", "inner/b", "ignored/sub/c"} {
+				info, err := os.Lstat(filepath.Join(folder, filepath.FromSlash(path)))
+				if stamp, _, found := files.Stamp(path); err != nil || !found || stamp != StampOf(info) {
+					t.Errorf("%s: %s: %+v %v %v", side, path, stamp, found, err)
+				}
+				seen[side+path] = true
+			}
+		}
+	}
+	s.local.Settled, s.remote.Settled = settled("here ", s.local.Folder), settled("there ", s.remote.Folder())
+	const want = ".gitignore=ignored a=1 ignored/ ignored/sub/ ignored/sub/c=1 inner/ inner/a=1 inner/b=1 x=1"
+	for range 2 {
+		s.sync(Request{Rules: rules})
+		s.expect("there", s.remote.Folder(), want)
+	}
+	slices.Sort(opened)
+	if got := fmt.Sprint(opened); got != "[  ignored/sub ignored/sub inner inner]" || len(seen) != 8 {
+		t.Fatalf("opened %s, settled %v", got, seen)
+	}
+}
+
 func TestExchangeSendsTrackedFilesThatAPatternMatches(t *testing.T) {
 	s := newSides(t, ".gitignore=ignored ignored/tracked=1 ignored/other=1 x=1")
 	rules := Rules{Repositories: []Repository{{Patterns: []byte("x\n")}}, Tracked: []string{"ignored/tracked", "missing"}}
 	s.sync(Request{Rules: rules})
 	s.expect("tracked", s.remote.Folder(), ".gitignore=ignored ignored/ ignored/tracked=1")
 	put(t, s.remote.Folder(), "ignored/tracked=2 ignored/made=1")
-	s.remote.Tracked = func(context.Context, string) ([]string, error) { return []string{"ignored/tracked"}, nil }
+	s.remote.Tracked = func([]Repository) ([]string, error) { return []string{"ignored/tracked"}, nil }
 	s.sync(Request{Rules: rules})
 	s.expect("tracked change", s.local.Folder, ".gitignore=ignored ignored/ ignored/other=1 ignored/tracked=2 x=1")
 	rules.Exclude = []string{"tracked"}

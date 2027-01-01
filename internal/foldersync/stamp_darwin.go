@@ -5,10 +5,10 @@ import (
 	"syscall"
 )
 
-func stampOf(info fs.FileInfo) stamp {
-	s := stamp{size: info.Size(), time: info.ModTime().UnixNano(), mode: uint16(info.Mode().Perm())}
+func StampOf(info fs.FileInfo) Stamp {
+	s := Stamp{Size: info.Size(), Time: info.ModTime().UnixNano(), Mode: uint16(info.Mode().Perm())}
 	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
-		s.change, s.node = stat.Ctimespec.Nano(), stat.Ino
+		s.Change, s.Node = stat.Ctimespec.Nano(), stat.Ino
 	}
 	return s
 }

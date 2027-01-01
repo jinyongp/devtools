@@ -45,7 +45,7 @@ func preparationFailure(ctx context.Context, c Command, parent []string, mode st
 	if strings.Contains(exe, "${") {
 		unknown = "binding_unresolved"
 	}
-	checks := doctor.CheckRequirements(ctx, doctor.Input{Profile: c.Project.Profile, Command: c.Name, Directory: c.Directory, Env: c.Env, Requirements: c.Requirements, State: state, Inject: c.Inject, CheckInjection: true, Executable: exe, ExecutableOffset: c.Invocation.ExecutableOffset, Args: c.Arguments(), Environment: parent, EnvironmentUnknown: unknown, Mode: mode, ReadyExec: readyArguments(c), Source: commandSource(c)})
+	checks := doctor.CheckRequirements(ctx, doctor.Input{Profile: c.Project.Profile, Command: c.Name, Directory: c.Directory, Env: c.Env, Requirements: c.Requirements, State: state, Inject: c.Inject, CheckInjection: true, Executable: exe, ExecutableOffset: c.Invocation.ExecutableOffset, Args: c.Arguments(), Environment: parent, EnvironmentUnknown: unknown, Mode: mode, ReadyExec: readyArguments(c), Source: CommandSource(c)})
 	for i := range checks {
 		if checks[i].Status == "unknown" && (checks[i].Reason == "environment_unresolved" || checks[i].Reason == "binding_unresolved") {
 			checks[i].BlockedBy = []string{"c1"}

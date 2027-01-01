@@ -19,7 +19,7 @@ var mutationCommands = []string{
 	"proxy start", "proxy stop", "proxy setup", "proxy teardown", "proxy prune", "proxy configure", "proxy restart", "proxy hosts apply", "proxy hosts remove", "proxy hosts recover",
 	"expose start", "expose stop", "proxy add", "proxy rm", "proxy clear", "proxy up", "proxy down", "proxy ca init", "proxy ca export", "proxy trust", "proxy untrust",
 	"backup keygen", "backup configure", "backup create", "backup restore", "profile diff", "profile transfer prepare", "profile export", "profile import",
-	"process start", "process stop", "process restart", "project up", "project restart", "project down", "cleanup apply", "cleanup restore", "cleanup purge", "update",
+	"remote stop", "process start", "process stop", "process restart", "project up", "project restart", "project down", "cleanup apply", "cleanup restore", "cleanup purge", "update",
 }
 
 var taskCommands = []string{

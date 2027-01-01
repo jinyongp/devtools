@@ -263,7 +263,7 @@ func (a *App) explainCommand(_ context.Context, _ IO, r Request) (any, *protocol
 	if s := r.Options["bundle"]; s != "" {
 		resolved.Selection = s
 	}
-	details := describeProjectCommand(resolved.Name, p.Commands[resolved.Name], p.Requirements)
+	details := describeProjectCommand(p, resolved.Name)
 	details.Selection = resolved.Selection
 	details.Env = resolved.Env
 	details.Inject = resolved.Inject
@@ -290,6 +290,6 @@ func (a *App) explainCommand(_ context.Context, _ IO, r Request) (any, *protocol
 			unresolved = append(unresolved, map[string]any{"code": "dynamic_input_unresolved", "reason": "requires_preflight", "message": "Runtime value/network inputs are resolved by doctor and execution preflight.", "target": map[string]any{"kind": "command", "name": resolved.Name, "profile": p.Profile}, "sources": []configcontract.Source{}, "facts": map[string]any{"field": field}, "remedies": []protocol.Remedy{diagnosis}})
 		}
 	}
-	item := map[string]any{"name": details.Name, "exec": details.Exec, "inject": details.Inject, "env": details.Env, "selection": details.Selection, "output": map[string]any{"mode": details.Output.Mode, "stdout": details.Output.Stdout, "stderr": details.Output.Stderr}, "values_update": details.ValuesUpdate, "serve": details.Serve, "bind": details.Bind, "ready": details.Ready, "requirements": details.Requirements}
+	item := map[string]any{"name": details.Name, "exec": details.Exec, "inject": details.Inject, "env": details.Env, "selection": details.Selection, "output": map[string]any{"mode": details.Output.Mode, "stdout": details.Output.Stdout, "stderr": details.Output.Stderr}, "values_update": details.ValuesUpdate, "serve": details.Serve, "bind": details.Bind, "ready": details.Ready, "requirements": details.Requirements, "run_on": details.RunOn, "inputs": details.Inputs, "outputs": details.Outputs}
 	return map[string]any{"config_path": p.ConfigPath, "revision": s.Revision, "profile": p.Profile, "directory": filepath.Dir(p.ConfigPath), "item": item, "provenance": p.Document.ProvenanceFor(resolved.Name, overrides), "unresolved": unresolved}, nil
 }

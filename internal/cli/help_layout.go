@@ -15,7 +15,7 @@ type helpSection struct {
 // Unlisted commands remain visible so adding a command cannot hide it from help.
 var helpSections = map[string][]helpSection{
 	"": {
-		{"Project & execution", "init project instance command run process"},
+		{"Project & execution", "init project instance command run remote process"},
 		{"Values & protection", "profile env variable secret bundle import vault values"},
 		{"Networking & sharing", "port proxy expose"},
 		{"Tasks & coordination", "task"},
@@ -57,6 +57,7 @@ var helpOrders = map[string]string{
 	"command":          "list inspect env run",
 	"profile":          "list inspect diff export import transfer",
 	"proxy hosts":      "status recover preview apply remove",
+	"remote":           "check attach stop",
 	"secret":           "list set generate unset",
 	"values execution": "list status prepare approve deliver report cancel",
 	"values runner":    "address show register unregister",

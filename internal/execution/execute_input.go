@@ -2,7 +2,6 @@ package execution
 
 import (
 	"context"
-	"errors"
 	"io"
 	"time"
 
@@ -11,7 +10,6 @@ import (
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/redact"
 	"github.com/jinyongp/devtools/internal/values"
-	"github.com/jinyongp/devtools/internal/vault"
 )
 
 func (p Prepared) executeInput(ctx context.Context, runner process.Runner, in io.Reader, out, diagnostic io.Writer, suspendProgress bool) (code int, failure *protocol.Error) {
@@ -48,32 +46,16 @@ func (p Prepared) executeInput(ctx context.Context, runner process.Runner, in io
 		}
 		resume()
 	}()
-	var admission *vault.LaunchAdmission
-	var admissionErr error
 	admissionCtx, cancelAdmission := context.WithDeadline(ctx, p.Input.metadata.PrepareDeadline)
 	defer cancelAdmission()
 	finishAdmission := progress.Begin(ctx, "Authorizing the prepared execution inputs")
 	defer finishAdmission()
-	if ticket := p.Input.metadata.Values.Public; ticket != nil {
-		admission, admissionErr = vault.BeginPublicLaunch(admissionCtx, input.VaultDirectory, p.Input.metadata.InputID, *ticket)
-	} else if ticket := p.Input.metadata.Values.Launch; ticket != nil {
-		client, err := vault.OpenSessionClient(input.VaultDirectory)
-		if err != nil {
-			return 0, values.VaultError(ctx, err)
-		}
-		admission, admissionErr = client.BeginLaunch(admissionCtx, p.Input.metadata.InputID, *ticket)
+	admission, admissionErr := beginLaunch(admissionCtx, input.VaultDirectory, p.Input.metadata.InputID, p.Input.metadata.Values)
+	if admissionErr != nil {
+		return 0, admissionFailure(ctx, admissionCtx.Err(), admissionErr)
 	}
-	admissionContextErr := admissionCtx.Err()
 	cancelAdmission()
 	finishAdmission()
-	if admissionErr != nil {
-		if condition := protocol.ContextError(admissionContextErr); condition != nil &&
-			(errors.Is(admissionErr, vault.ErrLockPending) || errors.Is(admissionErr, admissionContextErr)) {
-			condition.Details = map[string]any{"phase": "prepare", "facts": map[string]any{"resource": "execution input admission"}}
-			return 0, condition
-		}
-		return 0, values.VaultError(ctx, admissionErr)
-	}
 	if admission != nil {
 		finish := func(outcome string) error {
 			finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)

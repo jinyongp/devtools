@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -522,6 +524,26 @@ func (a *App) completionNames(source string, query completionQuery) []string {
 					names = append(names, *item.Alias)
 				}
 			}
+		}
+		return names
+	}
+	if source == string(completeRemoteRun) {
+		return a.remoteRunNames(query, dir)
+	}
+	if source == string(completePlace) || source == string(completeRemoteHost) {
+		p, e := a.resolveStoredProject(dir, "")
+		if e != nil || p.Remote == nil {
+			return nil
+		}
+		names := slices.Sorted(maps.Keys(p.Remote.Hosts))
+		if query.Descriptions != nil {
+			for name, host := range p.Remote.Hosts {
+				query.Descriptions[name] = "host in " + host.HostEnv
+			}
+			query.Descriptions[project.Local] = "this computer"
+		}
+		if source == string(completePlace) {
+			names = append(names, project.Local)
 		}
 		return names
 	}

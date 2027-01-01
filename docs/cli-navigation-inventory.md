@@ -4,7 +4,8 @@ Baseline: `46dfba1417e00b793fc2a5d2c3c4864d8ba1b28f`, 198 canonical commands.
 Protocol 23 adds `cleanup maintain`, bringing the current catalog to 199.
 Protocol 29 adds the Docker mode service commands `docker serve`,
 `docker serve check`, `docker controller` and `docker controller check`, and later
-`docker entrance` and `docker entrance register`.
+`docker entrance` and `docker entrance register`. Protocol 33 adds `remote check`,
+`remote attach` and `remote stop`.
 Aliases resolve through the same registry entry. This inventory classifies every
 entry; `TestNavigationInventoryCoversRegistry` rejects missing and duplicate names.
 The protocol 23 behavior is defined in [the plan](cli-navigation-recovery-plan.md).
@@ -79,6 +80,7 @@ values inspect
 values status
 values runner address
 values runner show
+remote check
 task show
 task next
 task context
@@ -148,6 +150,7 @@ help
 version
 schema
 command run
+remote attach
 config schema
 docker serve
 docker controller
@@ -280,6 +283,7 @@ profile transfer prepare
 profile import
 profile rename
 process start
+remote stop
 process stop
 process restart
 project up

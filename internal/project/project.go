@@ -34,6 +34,7 @@ type Config struct {
 	Commands     map[string]Command `toml:"commands,omitempty"`
 	Compose      *ComposeSettings   `toml:"compose,omitempty"`
 	Ingress      *Ingress           `toml:"ingress,omitempty"`
+	Remote       *Remote            `toml:"remote,omitempty"`
 }
 
 type Command struct {
@@ -52,6 +53,9 @@ type Command struct {
 	Exec          []string           `toml:"exec"`
 	Inject        bool               `toml:"inject,omitempty"`
 	Env           string             `toml:"env,omitempty"`
+	RunOn         []string           `toml:"run_on,omitempty"`
+	Inputs        []string           `toml:"inputs,omitempty"`
+	Outputs       []string           `toml:"outputs,omitempty"`
 }
 
 // ValueUpdatePolicy defaults to notification and never affects foreground runs.
@@ -79,6 +83,7 @@ type Context struct {
 	DockerProxies map[string]Proxy `json:"-"`
 	Compose       *ComposeSettings `json:"-"`
 	Ingress       *Ingress         `json:"-"`
+	Remote        *Remote          `json:"-"`
 }
 
 const ProfilePattern = `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`
@@ -191,6 +196,7 @@ func parseTyped(data []byte, path, root string) (Context, *protocol.Error) {
 		issues = append(issues, registryIssue(reason, source, message))
 	}
 	validateDocker(config, requirements, add)
+	validateRemote(config, add)
 	if !ValidProfile(config.Profile) {
 		add("invalid_value", []string{"profile"}, "A valid profile identifier is required.")
 	}
@@ -259,7 +265,7 @@ func parseTyped(data []byte, path, root string) (Context, *protocol.Error) {
 		return Context{}, e
 	}
 	hostProxies, dockerProxies := splitProxies(config.Proxies)
-	return Context{Bundle: config.Bundle, Profile: config.Profile, Source: "file", ConfigPath: path, Root: root, Commands: config.Commands, Requirements: config.Requirements, Ports: config.Ports, Proxies: hostProxies, DockerProxies: dockerProxies, EnvFiles: config.EnvFiles, Compose: config.Compose, Ingress: config.Ingress}, nil
+	return Context{Bundle: config.Bundle, Profile: config.Profile, Source: "file", ConfigPath: path, Root: root, Commands: config.Commands, Requirements: config.Requirements, Ports: config.Ports, Proxies: hostProxies, DockerProxies: dockerProxies, EnvFiles: config.EnvFiles, Compose: config.Compose, Ingress: config.Ingress, Remote: config.Remote}, nil
 }
 
 func ioError(path string, cause error) *protocol.Error {

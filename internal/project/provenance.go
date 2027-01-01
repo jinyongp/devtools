@@ -55,7 +55,7 @@ func (d *Document) ProvenanceFor(name string, overrides map[string]configcontrac
 		out = append(out, Provenance{Path: path, Sources: sources})
 	}
 	commandPath := []string{"commands", name}
-	for _, field := range []string{"exec", "inject", "env", "bundle", "output", "stdout", "stderr", "values_update", "serve", "bind"} {
+	for _, field := range []string{"exec", "inject", "env", "bundle", "output", "stdout", "stderr", "values_update", "serve", "bind", "run_on", "inputs", "outputs"} {
 		path := append(append([]string{}, commandPath...), field)
 		sources := []configcontract.Source{}
 		if _, ok := declaredAt(d.Raw, path); ok {
@@ -63,6 +63,10 @@ func (d *Document) ProvenanceFor(name string, overrides map[string]configcontrac
 		} else if field == "bundle" {
 			if _, ok := d.Raw["bundle"]; ok {
 				sources = append(sources, d.Source([]string{"bundle"}))
+			}
+		} else if field == "run_on" && d.Context.Commands[name].Movable() {
+			if _, ok := declaredAt(d.Raw, []string{"remote", field}); ok {
+				sources = append(sources, d.Source([]string{"remote", field}))
 			}
 		}
 		if source, ok := overrides[field]; ok {

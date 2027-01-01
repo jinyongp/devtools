@@ -96,7 +96,7 @@ func (s *configScope) dependencies(id declaration) map[string]any {
 	}
 	visit(id)
 	if id[0] == "commands" {
-		for _, k := range []string{"bundle", "profile", "env_files"} {
+		for _, k := range []string{"bundle", "profile", "env_files", "remote"} {
 			result[k] = s.raw[k]
 		}
 		if table(table(s.raw, "commands"), id[1])["compose"] != nil {

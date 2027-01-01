@@ -16,11 +16,11 @@ var detailFieldMembership = map[string]map[string]string{
 	},
 	"command explain": {
 		"":     "config_path directory item profile provenance revision unresolved",
-		"item": "bind env exec inject name output ready requirements selection serve values_update",
+		"item": "bind env exec inject inputs name output outputs ready requirements run_on selection serve values_update",
 	},
 	"command inspect": {
 		"":     "item profile values",
-		"item": "bind compose env exec inject mode name output ready requirements selection serve values_update",
+		"item": "bind compose env exec inject inputs mode name output outputs ready requirements run_on selection serve values_update",
 	},
 	"config inspect": {
 		"": "config_path document format revision",

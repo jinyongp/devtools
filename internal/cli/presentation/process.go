@@ -146,7 +146,7 @@ func processCleanupErrorView(e, details map[string]any) (cliui.Document, bool) {
 		cliui.Field{Label: cliui.Literal("Execution ID"), Value: display(target["id"])},
 		cliui.Field{Label: cliui.Literal("Cleanup"), Value: cliui.Literal(label)},
 	)}
-	blocks = append(blocks, errorScope(target)...)
+	blocks = append(blocks, errorScope(target, nil)...)
 	if details["effects"] == "unknown" {
 		message := "Preparation may have saved port assignments or changed network settings."
 		switch details["phase"] {

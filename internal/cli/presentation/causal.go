@@ -59,7 +59,7 @@ func causalErrorView(e map[string]any) (cliui.Document, bool) {
 	}
 	blocks := []cliui.Block{cliui.Stack(first...)}
 	if report["scope"] != "storage" {
-		blocks = append(blocks, errorScope(target)...)
+		blocks = append(blocks, errorScope(target, facts)...)
 	}
 	if len(roots) == 1 {
 		root := roots[0]
@@ -153,14 +153,17 @@ func errorLine(message string) cliui.Block {
 	return cliui.Paragraph(cliui.Text{Flow: cliui.Prose, Spans: []cliui.Span{{Text: "Error: ", Role: cliui.Failure}, {Text: message}}})
 }
 
-func errorScope(target map[string]any) []cliui.Block {
-	return errorScopeWithMode(target, false)
+func errorScope(target, facts map[string]any) []cliui.Block {
+	return errorScopeWithMode(target, facts, false)
 }
 
-func errorScopeWithMode(target map[string]any, foreground bool) []cliui.Block {
+func errorScopeWithMode(target, facts map[string]any, foreground bool) []cliui.Block {
 	var fields []cliui.Field
-	for _, pair := range [][2]string{{"profile", "Profile"}, {"directory", "Directory"}, {"env", "Environment"}, {"bundle", "Bundle"}, {"mode", "Mode"}} {
+	for _, pair := range [][2]string{{"remote_host", "Host"}, {"profile", "Profile"}, {"directory", "Directory"}, {"env", "Environment"}, {"bundle", "Bundle"}, {"mode", "Mode"}} {
 		value, exists := target[pair[0]].(string)
+		if pair[0] == "remote_host" {
+			value, exists = facts[pair[0]].(string)
+		}
 		if !exists {
 			continue
 		}
@@ -516,7 +519,7 @@ func doctorReport(data map[string]any, heading bool) diagnosticOutput {
 	if mode := text(data["mode"]); mode != "" {
 		target["mode"] = mode
 	}
-	blocks = append(blocks, errorScopeWithMode(target, true)...)
+	blocks = append(blocks, errorScopeWithMode(target, nil, true)...)
 	blocks = []cliui.Block{cliui.Stack(blocks...)}
 	var failed, actions []any
 	affected := map[string][]string{}

@@ -34,6 +34,10 @@ func purposeView(d Definition, data map[string]any) (cliui.Document, bool) {
 		return transferView(data, true), true
 	case "values status":
 		return syncStatusView(data), true
+	case "remote check":
+		return remoteCheckView(data), true
+	case "remote stop":
+		return remoteStopView(data), true
 	case "values unlink":
 		return unlinkView(data), true
 	case "project status":

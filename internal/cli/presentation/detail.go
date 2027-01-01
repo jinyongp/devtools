@@ -134,7 +134,7 @@ func detailRemainder(data map[string]any, consumed map[string]bool, prefix strin
 			}
 		}
 		flush()
-		sectionLabel := map[string]string{"serve": "Services", "bind": "Bindings", "ready": "Readiness", "output": "Output policy", "provenance": "Provenance", "unresolved": "Unresolved", "document": "Declared configuration"}[key]
+		sectionLabel := map[string]string{"serve": "Services", "bind": "Bindings", "ready": "Readiness", "output": "Output policy", "run_on": "Runs on", "inputs": "Inputs", "outputs": "Outputs", "provenance": "Provenance", "unresolved": "Unresolved", "document": "Declared configuration"}[key]
 		if sectionLabel == "" {
 			sectionLabel = title(key)
 		}

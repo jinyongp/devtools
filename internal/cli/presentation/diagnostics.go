@@ -78,7 +78,8 @@ func conciseError(e map[string]any, inputs []InputHint) cliui.Document {
 			}
 		}
 	}
-	if name != "" && kind != "" && name != text(details["operation"]) && reason != "unknown_command" && reason != "unknown_option" && !mentionsTarget(message, name) {
+	remote := aboutRemote(text(e["code"]), facts)
+	if !remote && name != "" && kind != "" && name != text(details["operation"]) && reason != "unknown_command" && reason != "unknown_option" && !mentionsTarget(message, name) {
 		label, known := map[string]string{"command": "", "profile": "Profile ", "variable": "Variable ", "secret": "Secret ", "environment": "Environment ", "process": "Process ", "execution": "Execution "}[kind]
 		if !known {
 			label = "Resource "
@@ -104,16 +105,21 @@ func conciseError(e map[string]any, inputs []InputHint) cliui.Document {
 		blocks = append(blocks, cliui.Paragraph(cliui.Words("Did you mean "+strings.Join(choices, " or ")+"?")))
 	}
 	// Scope is useful for a failed operation, but adds nothing to a parse typo.
-	if text(facts["provider"]) != "" {
+	if remote {
+		// The message has it all.
+	} else if text(facts["provider"]) != "" {
 		blocks = append(blocks, syncErrorBlocks(target, facts)...)
 	} else if reason != "unknown_command" && reason != "unknown_option" {
-		blocks = append(blocks, errorScope(target)...)
+		blocks = append(blocks, errorScope(target, facts)...)
 		blocks = append(blocks, selectedFields(target, "config_path"))
 		blocks = append(blocks, diagnosticLocations(details)...)
 		blocks = append(blocks, diagnosticFacts(facts)...)
 	}
-	blocks = append(blocks, recoveryNotes(details)...)
-	blocks = append(blocks, launchRecoveryNotes(e, details, facts)...)
+	blocks = append(blocks, remoteFacts(facts)...)
+	if !remote {
+		blocks = append(blocks, recoveryNotes(details)...)
+		blocks = append(blocks, launchRecoveryNotes(e, details, facts)...)
+	}
 	if conflicts, ok := facts["import_items"].([]any); ok && len(conflicts) > 0 {
 		var names []string
 		for _, value := range conflicts {

@@ -95,6 +95,19 @@ var reviewedExamples = map[string][]helpExample{
 		{Purpose: "Replace a running project service in this terminal", Command: "devtools run --replace dev:web"},
 		{Purpose: "Common values layer", Command: "devtools run --env '' dev:web"},
 		{Purpose: "Direct program", Command: "devtools run -- node --version"},
+		{Purpose: "On another computer", Command: "devtools run --on builder build"},
+	},
+	"remote check": {
+		{Purpose: "Every host of this project", Command: "devtools remote check"},
+		{Purpose: "One host", Command: "devtools remote check builder"},
+	},
+	"remote attach": {
+		{Purpose: "Follow a command whose connection was lost", Command: "devtools remote attach"},
+		{Purpose: "One of several commands", Command: "devtools remote attach REMOTE_RUN_ID"},
+	},
+	"remote stop": {
+		{Purpose: "End a command that still runs there", Command: "devtools remote stop"},
+		{Purpose: "One of several commands", Command: "devtools remote stop REMOTE_RUN_ID"},
 	},
 	"command add": {
 		{Purpose: "Preview a command", Command: "devtools command add dev:web --dry-run -- node scripts/dev.mjs"},

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jinyongp/devtools/internal/configcontract"
 	"github.com/jinyongp/devtools/internal/doctor"
 	"github.com/jinyongp/devtools/internal/ports"
 	"github.com/jinyongp/devtools/internal/process"
@@ -319,15 +318,8 @@ func (p Prepared) Checks(ctx context.Context, parentEnvironment []string, forceE
 		Environment:      parentEnvironment,
 		PathOverride:     p.PathOverride,
 		SearchOverrides:  p.SearchOverrides,
-		Source:           commandSource(p.Command),
+		Source:           CommandSource(p.Command),
 	})
-}
-
-func commandSource(c Command) func([]string) configcontract.Source {
-	if c.Project.Document == nil {
-		return nil
-	}
-	return func(path []string) configcontract.Source { return c.Project.Document.CommandSource(c.Name, path) }
 }
 
 // validateInjectedKeyspace is shared by cold start and live-process validation.
@@ -471,7 +463,7 @@ func Validate(ctx context.Context, command Command, dependencies Dependencies, p
 		SearchOverrides:  searchOverrides,
 		Mode:             "managed",
 		ReadyExec:        readyArguments(command),
-		Source:           commandSource(command),
+		Source:           CommandSource(command),
 	})
 	if !ChecksPassed(checks) {
 		return doctor.FailureFor(checks, command.Diagnostic("managed"))

@@ -2,6 +2,7 @@ package presentation
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -28,6 +29,7 @@ type Omission struct{ Path, Rule string }
 type ViewColumn struct{ Path, Label, Display string }
 
 var readViews = map[string]Definition{
+	"remote check":         {Family: "list", Title: "Hosts", Required: []Requirement{{"items", "array"}, {"items.*.name", "string"}, {"items.*.host_env", "string"}, {"items.*.state", "string"}}},
 	"process request show": {Family: "detail", Title: "Saved process request", Required: []Requirement{{"item", "object"}, {"item.state", "string"}, {"item.request_id", "string"}}},
 	"project request show": {Family: "detail", Title: "Saved project request", Required: []Requirement{{"item", "object"}, {"item.state", "string"}, {"item.request_id", "string"}}},
 	"version":              {Family: "detail", Title: "Version", Required: []Requirement{{"version", "string"}, {"commit", "string"}, {"protocol_version", "number"}}},
@@ -35,17 +37,17 @@ var readViews = map[string]Definition{
 		Family: "list", Title: "Commands",
 		Required:     []Requirement{{"profile", "string"}, {"items", "array"}, {"items.*.name", "string"}, {"items.*.exec", "strings"}, {"items.*.inject", "boolean"}, {"items.*.env", "string"}, {"items.*.serve", "strings"}},
 		Columns:      []ViewColumn{{"name", "Command", ""}, {"exec", "Exec", "command_exec"}},
-		Optional:     []string{"items.*.selection", "items.*.values_update", "items.*.output", "items.*.mode", "items.*.compose"},
-		KnownOmitted: []Omission{{"items.*.serve", "empty-array"}, {"items.*.values_update", "notify"}, {"items.*.output", "default-output"}, {"items.*.mode", "host"}, {"items.*.compose", "null"}},
+		Optional:     []string{"items.*.selection", "items.*.values_update", "items.*.output", "items.*.mode", "items.*.compose", "items.*.run_on"},
+		KnownOmitted: []Omission{{"items.*.serve", "empty-array"}, {"items.*.values_update", "notify"}, {"items.*.output", "default-output"}, {"items.*.mode", "host"}, {"items.*.compose", "null"}, {"items.*.run_on", "local"}},
 	},
 	"command inspect": {
 		Family: "command", Title: "Command",
 		Required:     []Requirement{{"profile", "string"}, {"item", "object"}, {"item.name", "string"}, {"item.exec", "strings"}, {"item.env", "string"}, {"item.inject", "boolean"}},
-		Optional:     []string{"values", "item.selection", "item.serve", "item.bind", "item.requirements", "item.ready", "item.output", "item.values_update", "item.mode", "item.compose"},
-		KnownOmitted: []Omission{{"item.serve", "empty-array"}, {"item.bind", "empty-object"}, {"item.ready", "null"}, {"item.requirements", "empty-requirements"}, {"item.values_update", "notify"}, {"item.output", "default-output"}, {"item.mode", "host"}, {"item.compose", "null"}},
+		Optional:     []string{"values", "item.selection", "item.serve", "item.bind", "item.requirements", "item.ready", "item.output", "item.values_update", "item.mode", "item.compose", "item.run_on", "item.inputs", "item.outputs"},
+		KnownOmitted: []Omission{{"item.serve", "empty-array"}, {"item.bind", "empty-object"}, {"item.ready", "null"}, {"item.requirements", "empty-requirements"}, {"item.values_update", "notify"}, {"item.output", "default-output"}, {"item.mode", "host"}, {"item.compose", "null"}, {"item.run_on", "local"}, {"item.inputs", "empty-array"}, {"item.outputs", "empty-array"}},
 	},
 	"command explain": {Family: "detail", Title: "Command execution", Required: []Requirement{{"", "object"}},
-		KnownOmitted: []Omission{{"item.requirements", "empty-requirements"}, {"item.output", "default-output"}, {"item.values_update", "notify"}}},
+		KnownOmitted: []Omission{{"item.requirements", "empty-requirements"}, {"item.output", "default-output"}, {"item.values_update", "notify"}, {"item.run_on", "local"}}},
 	"command env":             {Family: "detail", Title: "Command bindings", Required: []Requirement{{"env", "object"}, {"env_keys", "strings"}, {"pending", "array"}}},
 	"config inspect":          {Family: "detail", Title: "Configuration", Required: []Requirement{{"", "object"}}},
 	"project inspect":         {Family: "detail", Title: "Project", Required: []Requirement{{"item", "object"}, {"paths", "object"}}},
@@ -332,6 +334,9 @@ func omit(path string, value any, definition Definition) bool {
 			return value == "notify"
 		case "host":
 			return value == "host"
+		case "local":
+			v, ok := value.([]any)
+			return ok && len(v) == 1 && v[0] == "local"
 		case "default-output":
 			v, ok := value.(map[string]any)
 			return ok && v["mode"] == "auto" && (len(v) == 1 || len(v) == 3 && v["stdout"] == "" && v["stderr"] == "")
@@ -433,6 +438,9 @@ func commandInventoryExecution(row map[string]any) cliui.Text {
 	if served, ok := stringArray(row["serve"]); ok && len(served) > 0 {
 		settings = append(settings, "serves: "+strings.Join(served, ", "))
 	}
+	if places, ok := stringArray(row["run_on"]); ok && !slices.Equal(places, []string{"local"}) {
+		settings = append(settings, "runs on: "+strings.Join(places, ", "))
+	}
 	if output, ok := row["output"].(map[string]any); ok {
 		switch output["mode"] {
 		case "raw":
@@ -511,8 +519,13 @@ func commandInspectView(definition Definition, data map[string]any) (cliui.Docum
 		}
 		fields = append(fields, cliui.Field{Label: cliui.Literal("Value selection"), Value: cliui.Literal(label)})
 	}
+	for _, list := range []struct{ name, label string }{{"run_on", "Runs on"}, {"inputs", "Inputs"}, {"outputs", "Outputs"}} {
+		if items, ok := stringArray(item[list.name]); ok && !omit("item."+list.name, item[list.name], definition) {
+			fields = append(fields, cliui.Field{Label: cliui.Literal(list.label), Value: cliui.Literal(strings.Join(items, ", "))})
+		}
+	}
 	blocks = append(blocks, cliui.Fields(fields...))
-	used := map[string]bool{"name": true, "exec": true, "inject": true, "env": true, "selection": true, "mode": true, "compose": true}
+	used := map[string]bool{"name": true, "exec": true, "inject": true, "env": true, "selection": true, "mode": true, "compose": true, "run_on": true, "inputs": true, "outputs": true}
 	blocks = append(blocks, remaining(item, used, "item", definition)...)
 	if observation, ok := data["values"].(map[string]any); ok {
 		if observation["reason"] == "declared_only" && observation["state"] == "unknown" && observation["delivered"] == nil {

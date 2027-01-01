@@ -216,6 +216,7 @@ func (a *App) commandSummary(name string) string {
 		"port":                    "Manage local port assignments.",
 		"process":                 "Start, inspect, and stop background commands.",
 		"proxy":                   "Route local development servers through a reverse proxy.",
+		"remote":                  "Check other computers, and follow or stop commands there.",
 		"project":                 "Inspect project configuration and profile.",
 		"profile":                 "Export and import encrypted profile state.",
 		"secret":                  "Manage secrets without displaying their values.",

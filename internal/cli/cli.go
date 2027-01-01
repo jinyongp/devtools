@@ -89,6 +89,7 @@ func (c *Command) extendOutput(extend func(schema map[string]any)) {
 
 type App struct {
 	build            string
+	version, commit  string
 	actionContracts  *sync.Map
 	observeOutput    func(IO) presentation.Environment
 	buildDocument    func(string, []byte) (cliui.Document, error)
@@ -145,6 +146,8 @@ func stringSchema() map[string]any { return map[string]any{"type": "string"} }
 func New(version, commit string) *App {
 	a := &App{
 		build:            proxy.RuntimeBuild(version, commit),
+		version:          version,
+		commit:           commit,
 		actionContracts:  &sync.Map{},
 		passphrasePrompt: readTerminalPassphrase,
 		dataDirectory:    userDataDirectory,
@@ -194,6 +197,7 @@ func New(version, commit string) *App {
 	a.registerVault()
 	a.registerTools()
 	a.registerCommands()
+	a.registerRemote()
 	a.registerConfig()
 	a.registerImport()
 	a.registerBundles()

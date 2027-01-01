@@ -48,6 +48,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == cli.RemoteProbeCommand {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		defer stop()
+		version, commit := buildVersion()
+		cli.RunRemoteProbe(ctx, version, commit, os.Args[2:])
+		return
+	}
 	if len(os.Args) == 4 && os.Args[1] == "__values-restart" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		defer stop()

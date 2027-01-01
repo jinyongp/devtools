@@ -11,7 +11,7 @@ import (
 // handlers or mistaking example identities for existing resources.
 func reviewedExampleTokens(t *testing.T, line string) []string {
 	t.Helper()
-	bindings := map[string]string{"REVISION": strings.Repeat("a", 64), "DIGEST": strings.Repeat("b", 64), "PROFILE_REVISION": "17", "INPUT_EXECUTION_ID": strings.Repeat("c", 32), "CURSOR": "inspected-cursor", "VERSION": "0.38.0"}
+	bindings := map[string]string{"REVISION": strings.Repeat("a", 64), "DIGEST": strings.Repeat("b", 64), "PROFILE_REVISION": "17", "INPUT_EXECUTION_ID": strings.Repeat("c", 32), "REMOTE_RUN_ID": strings.Repeat("d", 32), "CURSOR": "inspected-cursor", "VERSION": "0.38.0"}
 	for i, key := range []string{"REQUEST_UUID", "PREVIOUS_REQUEST_UUID", "EXECUTION_ID", "WS_ID", "TASK_ID", "RUN_ID", "VALIDATION_ID", "BASIS_ID", "RECORD_ID", "RUNNER_ID", "RUNNER_INSTANCE_ID", "EXPOSURE_ID", "PLAN_ID", "CANDIDATE_ID", "ARCHIVE_ID", "PREREQ_TASK_ID", "PREREQ_WS_ID"} {
 		bindings[key] = fmt.Sprintf("%08x-0000-4000-8000-000000000001", i+1)
 	}
@@ -57,7 +57,7 @@ func TestReviewedExamplesCoverEveryCanonicalCommand(t *testing.T) {
 			count++
 		}
 	}
-	if count != 363 {
+	if count != 370 {
 		t.Fatal("reviewed example inventory changed without a contract update", count)
 	}
 }

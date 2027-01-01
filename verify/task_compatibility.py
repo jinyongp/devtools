@@ -29,7 +29,7 @@ def exercise(old, new, home):
         return ["--request-id", str(uuid.uuid4())]
 
     assert api(old, "version")["protocol_version"] == 29
-    assert api(new, "version")["protocol_version"] == 32
+    assert api(new, "version")["protocol_version"] == 33
     scope = ["--profile", "previous"]
     empty = ["task", "claim", *scope, *request()]
     assert not api(old, *empty)["claimed"]

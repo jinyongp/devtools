@@ -290,19 +290,13 @@ func Materialize(ctx context.Context, snapshot *AuthenticatedSnapshot, dependenc
 	}
 	patterns := [][]byte{}
 	if plan.command.Inject && prepared.State != nil {
-		metadata, err := prepared.State.List(values.Secret, plan.command.Env)
+		secrets, err := secretValues(prepared.State, plan.command.Env)
 		if err != nil {
 			prepared.Release()
 			return Prepared{}, err
 		}
-		original, err := prepared.State.Environment(plan.command.Env)
-		if err != nil {
-			prepared.Release()
-			return Prepared{}, err
-		}
-		for _, item := range metadata {
-			value := original[item.Key]
-			if delivered, ok := process.EnvironmentValue(prepared.Injected, item.Key); ok && value == delivered && value != "" {
+		for key, value := range secrets {
+			if delivered, ok := process.EnvironmentValue(prepared.Injected, key); ok && value == delivered && value != "" {
 				patterns = append(patterns, []byte(value))
 			}
 		}

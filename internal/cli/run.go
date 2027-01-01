@@ -12,6 +12,7 @@ import (
 	"github.com/jinyongp/devtools/internal/network"
 	"github.com/jinyongp/devtools/internal/ports"
 	"github.com/jinyongp/devtools/internal/process"
+	"github.com/jinyongp/devtools/internal/project"
 	"github.com/jinyongp/devtools/internal/protocol"
 	"github.com/jinyongp/devtools/internal/redact"
 	"github.com/jinyongp/devtools/internal/services"
@@ -21,7 +22,8 @@ import (
 
 func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ any, failure *protocol.Error) {
 	var command execution.Command
-	if len(request.Args) == 1 && dockerMode() {
+	on, placed := request.Options["on"]
+	if len(request.Args) == 1 && dockerMode() && (!placed || on == project.Local) {
 		return a.dockerRun(ctx, streams, request)
 	}
 	if len(request.Args) == 1 {
@@ -51,6 +53,12 @@ func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ an
 			return nil, argumentError("Supply a configured command name or an executable after --.", "command")
 		}
 		p, err := a.resolveStoredProject(".", request.Options["profile"])
+		if err == nil && placed && request.Options["profile"] != "" {
+			// The profile alone does not need the file that has the hosts.
+			profile := p.Profile
+			p, err = a.resolveStoredProject(".", "")
+			p.Profile = profile
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -83,6 +91,12 @@ func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ an
 	replace := request.Options["replace"] == "true"
 	if replace && (len(command.Serve) == 0 || process.HasRunner(ctx)) {
 		return nil, argumentError("--replace requires a configured, Devtools-controlled command with declared services.", "replace")
+	}
+	if result, err, handled := a.runElsewhere(ctx, streams, request, command, command.Name != "" && mode != network.PrepareOff); handled {
+		if err != nil {
+			return nil, err
+		}
+		return result, nil
 	}
 	if result, err, handled := forwardForegroundService(ctx, streams, command); handled {
 		return result, err
@@ -140,12 +154,8 @@ func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ an
 		}
 	}
 	prepared, err := a.prepareExecution(prepareCtx, command, serving, streams)
-	if err != nil && err.Code == "migration_required" && err.Details["domain"] == "values" && command.NeedsValues() {
-		if data, condition := a.dataDirectory(); condition == nil {
-			if values.UpgradeProfileForExecution(prepareCtx, filepath.Dir(data), command.Project.Profile) == nil {
-				prepared, err = a.prepareExecution(prepareCtx, command, serving, streams)
-			}
-		}
+	if err != nil && command.NeedsValues() && a.upgradedForExecution(prepareCtx, command.Project.Profile, err) {
+		prepared, err = a.prepareExecution(prepareCtx, command, serving, streams)
 	}
 	if err != nil {
 		return nil, err
@@ -193,6 +203,16 @@ func (a *App) runCommand(ctx context.Context, streams IO, request Request) (_ an
 		return nil, err
 	}
 	return processResult{ExitCode: exit}, nil
+}
+
+// upgradedForExecution brings values of an older version up to date after they
+// were the reason for a failure. It reports true when another try makes sense.
+func (a *App) upgradedForExecution(ctx context.Context, profile string, failure *protocol.Error) bool {
+	if failure.Code != "migration_required" || failure.Details["domain"] != "values" {
+		return false
+	}
+	data, condition := a.dataDirectory()
+	return condition == nil && values.UpgradeProfileForExecution(ctx, filepath.Dir(data), profile) == nil
 }
 
 func foregroundTrackingDenied(condition *protocol.Error) bool {

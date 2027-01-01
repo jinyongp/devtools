@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:devtools:config-contract:protocol-32",
-  "title": "Project configuration, editing and diagnostic contract (protocol 32)",
+  "$id": "urn:devtools:config-contract:protocol-33",
+  "title": "Project configuration, editing and diagnostic contract (protocol 33)",
   "description": "Protocol-13 configuration, editing and diagnostic structures. Transport requires strict Unicode and signed-64-bit decimal integer tokens. x-maxUtf8Bytes asserts a UTF-8 byte constraint; x-npmRange asserts bounded nonempty npm SemVer range syntax. Linked normative contracts define references, state and filesystem checks.",
   "$ref": "#/$defs/Project",
   "$defs": {
@@ -729,6 +729,34 @@
             "$ref": "#/$defs/Tool"
           },
           "default": {}
+        },
+        "run_on": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Name"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^\\x00]*$",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "default": []
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^\\x00]*$",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "default": []
         }
       },
       "required": [],
@@ -885,6 +913,120 @@
           "anyOf": [
             {
               "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "minProperties": 1
+    },
+    "RemoteHost": {
+      "type": "object",
+      "properties": {
+        "host_env": {
+          "$ref": "#/$defs/ValueKey"
+        }
+      },
+      "required": ["host_env"],
+      "additionalProperties": false
+    },
+    "RemoteHostPatch": {
+      "type": "object",
+      "properties": {
+        "host_env": {
+          "$ref": "#/$defs/ValueKey"
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "minProperties": 1
+    },
+    "Remote": {
+      "type": "object",
+      "properties": {
+        "run_on": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Name"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^\\x00]*$",
+            "minLength": 1
+          }
+        },
+        "hosts": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/Name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/RemoteHost"
+          }
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "RemotePatch": {
+      "type": "object",
+      "properties": {
+        "run_on": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Name"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exclude": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[^\\x00]*$",
+                "minLength": 1
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hosts": {
+          "anyOf": [
+            {
+              "type": "object",
+              "propertyNames": {
+                "$ref": "#/$defs/Name"
+              },
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/RemoteHostPatch"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
             },
             {
               "type": "null"
@@ -1131,6 +1273,53 @@
                   }
                 ]
               }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "run_on": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Name"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[^\\x00]*$",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outputs": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[^\\x00]*$",
+                "minLength": 1
+              },
+              "uniqueItems": true
             },
             {
               "type": "null"
@@ -1435,6 +1624,9 @@
         },
         "ingress": {
           "$ref": "#/$defs/Ingress"
+        },
+        "remote": {
+          "$ref": "#/$defs/Remote"
         }
       },
       "required": [
@@ -1504,6 +1696,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/IngressPatch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "remote": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RemotePatch"
             },
             {
               "type": "null"
@@ -3178,6 +3380,24 @@
         },
         "requirements": {
           "$ref": "#/$defs/EffectiveRequirements"
+        },
+        "run_on": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -3191,7 +3411,10 @@
         "serve",
         "bind",
         "ready",
-        "requirements"
+        "requirements",
+        "run_on",
+        "inputs",
+        "outputs"
       ],
       "additionalProperties": false
     },
@@ -3425,7 +3648,7 @@
       "type": "object",
       "properties": {
         "protocol_version": {
-          "const": 32
+          "const": 33
         },
         "schema": {
           "type": "object"

@@ -29,6 +29,9 @@ const (
 	completeWorkstream      completionSource = "workstream"
 	completeValidation      completionSource = "validation"
 	completeRun             completionSource = "run"
+	completePlace           completionSource = "place"
+	completeRemoteHost      completionSource = "remote-host"
+	completeRemoteRun       completionSource = "remote-run"
 )
 
 func taskFieldCompletion(field, targetKind string) completionSource {

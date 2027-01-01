@@ -23,6 +23,7 @@ type projectCommandSummary struct {
 	Inject       bool                    `json:"inject"`
 	Env          string                  `json:"env"`
 	Serve        []string                `json:"serve"`
+	RunOn        []string                `json:"run_on"`
 }
 
 type projectCommandBinding struct {
@@ -59,6 +60,9 @@ type projectCommandDetails struct {
 	Bind         map[string]projectCommandBinding `json:"bind"`
 	Requirements projectCommandRequirements       `json:"requirements"`
 	Ready        *projectCommandReady             `json:"ready"`
+	RunOn        []string                         `json:"run_on"`
+	Inputs       []string                         `json:"inputs"`
+	Outputs      []string                         `json:"outputs"`
 }
 
 func projectCommandSummarySchema() map[string]any {
@@ -73,7 +77,8 @@ func projectCommandSummarySchema() map[string]any {
 		"inject":        map[string]any{"type": "boolean"},
 		"env":           stringSchema(),
 		"serve":         map[string]any{"type": "array", "items": stringSchema()},
-	}, "name", "mode", "compose", "exec", "inject", "env", "serve")
+		"run_on":        map[string]any{"type": "array", "items": stringSchema()},
+	}, "name", "mode", "compose", "exec", "inject", "env", "serve", "run_on")
 }
 
 // A Compose target's exec is an optional override of the image command.
@@ -116,7 +121,9 @@ func projectCommandDetailsSchema() map[string]any {
 	fields["bind"] = map[string]any{"type": "object", "additionalProperties": binding}
 	fields["requirements"] = projectCommandRequirementsSchema()
 	fields["ready"] = ready
-	return object(fields, "name", "mode", "compose", "exec", "inject", "env", "serve", "bind", "requirements", "ready")
+	fields["inputs"] = map[string]any{"type": "array", "items": stringSchema()}
+	fields["outputs"] = map[string]any{"type": "array", "items": stringSchema()}
+	return object(fields, "name", "mode", "compose", "exec", "inject", "env", "serve", "bind", "requirements", "ready", "run_on", "inputs", "outputs")
 }
 
 func (a *App) registerCommands() {
@@ -166,6 +173,7 @@ func (a *App) registerCommands() {
 		if a.commands[index].Name == "command run" {
 			a.commands[index].Options = append(a.commands[index].Options, outputOptions()...)
 			a.commands[index].Options = append(a.commands[index].Options, Option{Name: "bundle", Pattern: project.ProfilePattern, Completion: completeSelection, Description: "Select all, none, or one shared value bundle; overrides command and project selection."})
+			a.commands[index].Options = append(a.commands[index].Options, Option{Name: "on", Pattern: project.ProfilePattern, Completion: completePlace, Description: "Run on a host of [remote.hosts], or on this computer with local; overrides run_on."})
 			a.commands[index].Options = append(a.commands[index].Options, Option{Name: "proxy", Boolean: true, Description: "Require matching declared routes and prepare them, including disabled routes; false skips preparation."})
 			a.commands[index].Options = append(a.commands[index].Options, Option{Name: "no-proxy", Boolean: true, Description: "Skip proxy preparation; existing routes and listeners remain unchanged."})
 			a.commands[index].Options = append(a.commands[index].Options, Option{Name: "replace", Boolean: true, Description: "Start this service command in the current terminal, replacing its verified execution in this project if one is running."})
@@ -185,7 +193,7 @@ func (a *App) listProjectCommands(_ context.Context, _ IO, request Request) (any
 	sort.Strings(names)
 	commands := make([]projectCommandSummary, 0, len(names))
 	for _, name := range names {
-		summary := summarizeProjectCommand(name, p.Commands[name])
+		summary := summarizeProjectCommand(p, name)
 		resolved, e := execution.ResolveConfigured(p, name, nil, nil)
 		if e != nil {
 			return nil, e
@@ -202,11 +210,10 @@ func (a *App) inspectProjectCommand(ctx context.Context, _ IO, request Request) 
 		return nil, err
 	}
 	name := request.Args[0]
-	command, exists := p.Commands[name]
-	if !exists {
+	if _, exists := p.Commands[name]; !exists {
 		return nil, protocol.NewError("command_not_found", "The selected project command is not defined.", 3, nil)
 	}
-	details := describeProjectCommand(name, command, p.Requirements)
+	details := describeProjectCommand(p, name)
 	resolved, e := execution.ResolveConfigured(p, name, nil, nil)
 	if e != nil {
 		return nil, e
@@ -224,7 +231,8 @@ func (a *App) inspectProjectCommand(ctx context.Context, _ IO, request Request) 
 	return map[string]any{"profile": p.Profile, "item": details, "values": observation}, nil
 }
 
-func summarizeProjectCommand(name string, command project.Command) projectCommandSummary {
+func summarizeProjectCommand(p project.Context, name string) projectCommandSummary {
+	command := p.Commands[name]
 	return projectCommandSummary{
 		ValuesUpdate: command.ValueUpdatePolicy(),
 		Output:       redact.Policy{Mode: command.Output, Stdout: command.Stdout, Stderr: command.Stderr}.Normalize(),
@@ -235,10 +243,12 @@ func summarizeProjectCommand(name string, command project.Command) projectComman
 		Inject:       command.Inject,
 		Env:          command.Env,
 		Serve:        append([]string{}, command.Serve...),
+		RunOn:        p.Places(command),
 	}
 }
 
-func describeProjectCommand(name string, command project.Command, requirements project.Requirements) projectCommandDetails {
+func describeProjectCommand(p project.Context, name string) projectCommandDetails {
+	command := p.Commands[name]
 	bind := make(map[string]projectCommandBinding, len(command.Bind))
 	for key, binding := range command.Bind {
 		bind[key] = projectCommandBinding{
@@ -264,8 +274,11 @@ func describeProjectCommand(name string, command project.Command, requirements p
 		Env:          command.Env,
 		Serve:        append([]string{}, command.Serve...),
 		Bind:         bind,
-		Requirements: describeProjectCommandRequirements(requirements.Merge(command.Requirements)),
+		Requirements: describeProjectCommandRequirements(p.Requirements.Merge(command.Requirements)),
 		Ready:        ready,
+		RunOn:        p.Places(command),
+		Inputs:       append([]string{}, command.Inputs...),
+		Outputs:      append([]string{}, command.Outputs...),
 	}
 }
 
